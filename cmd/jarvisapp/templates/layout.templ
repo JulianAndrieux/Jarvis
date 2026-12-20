@@ -70,12 +70,20 @@ templ Layout(title string, active string) {
 					--accent: #4a5bdc;
 					--accent-soft: #eef0ff;
 					--radius: 14px;
-					--header-h: 64px;
+					--header-h: 104px;
 					--shadow: 0 1px 3px rgba(20, 30, 60, .06), 0 4px 14px rgba(20, 30, 60, .05);
 				}
 				html.theme-user body { font-size: 15.5px; }
 				html.theme-user .app-nav a { padding: .5rem .95rem; border-radius: 999px; font-size: .95rem; }
 				html.theme-user .app-nav .nav-icon { margin-right: .35rem; }
+				/* Ticket "Barre sections" : deux lignes fixes — marque et actions, puis
+				   les sections sur une ligne qui défile (jamais de retour à la ligne :
+				   56 + 48 px = --header-h, dont dépendent barre latérale et fiche). */
+				html.theme-user .app-header { flex-direction: column; align-items: stretch; gap: 0; padding: 0 1.5rem; }
+				html.theme-user .header-top { display: flex; align-items: center; gap: 1rem; height: 56px; flex: none; }
+				html.theme-user .app-nav { position: relative; flex: none; height: 48px; align-items: center; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 0 -1.5rem; padding: 0 1.5rem; gap: .3rem; scroll-padding: 0 1.5rem; }
+				html.theme-user .app-nav::-webkit-scrollbar { display: none; }
+				html.theme-user .app-nav a { flex: none; white-space: nowrap; padding: .4rem .85rem; }
 				html.theme-user button, html.theme-user .button { border-radius: 10px; padding: .55rem 1rem; }
 				html.theme-user .task-check { padding: 0 .2rem; }
 				.space-link { margin-left: auto; font-size: .85rem; color: var(--muted); padding: .35rem .7rem; border-radius: 8px; border: 1px solid var(--border); }
@@ -93,8 +101,8 @@ templ Layout(title string, active string) {
 				.brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.02rem; color: var(--text); letter-spacing: -.01em; }
 				.brand:hover { text-decoration: none; }
 				.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, var(--accent), #9a5bd5); display: grid; place-items: center; color: #fff; font-size: .8rem; font-weight: 800; }
-				/* Sept entrées depuis le tableau de bord : la barre passe à la
-				   ligne plutôt que d'élargir toute la page en largeur étroite. */
+				/* Admin : une ligne. Application : voir le ticket "Barre sections"
+				   (deux lignes, sections qui défilent). */
 				.app-nav { display: flex; flex-wrap: wrap; gap: .25rem; }
 				.app-nav a { padding: .38rem .8rem; border-radius: 8px; color: var(--text-2); font-weight: 550; font-size: .92rem; }
 				.app-nav a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
@@ -436,6 +444,8 @@ templ Layout(title string, active string) {
 					.doc-preview { height: 70vh; border-right: 0; border-bottom: 1px solid var(--border); }
 					.doc-panel { overflow: visible; padding: 1rem; }
 					.app-header { gap: 1rem; padding: 0 1rem; }
+					html.theme-user .app-header { gap: 0; padding: 0 1rem; }
+					html.theme-user .app-nav { margin: 0 -1rem; padding: 0 1rem; }
 				}
 
 				/* Pages pleine hauteur, deux volets (Classes, Tests) : ex-cmd/codebrowser. */
@@ -719,8 +729,12 @@ templ Layout(title string, active string) {
 					}
 					<a href="/" class="space-link">← Application</a>
 				} else {
-					<a href="/" class="brand"><span class="brand-mark">J</span>Jarvis</a>
-					<nav class="app-nav">
+					<div class="header-top">
+						<a href="/" class="brand"><span class="brand-mark">J</span>Jarvis</a>
+						<button type="button" class="button-ghost sidebar-toggle" title="Afficher / masquer la barre latérale" onclick="jarvisToggleSidebar()">☰</button>
+						<a href="/admin" class="space-link" title="Agents, architecture, code et tests">⚙ Admin</a>
+					</div>
+					<nav class="app-nav" id="app-nav">
 						<a href="/" class={ templ.KV("active", active == "dashboard") }><span class="nav-icon">📊</span>Tableau de bord</a>
 						<a href="/assistant" class={ templ.KV("active", active == "assistant") }><span class="nav-icon">💬</span>Assistant</a>
 						<a href="/notes" class={ templ.KV("active", active == "notes") }><span class="nav-icon">📝</span>Notes</a>
@@ -733,8 +747,15 @@ templ Layout(title string, active string) {
 						<a href="/changes" class={ templ.KV("active", active == "changes") }><span class="nav-icon">✍️</span>Changements</a>
 						<a href="/activity" class={ templ.KV("active", active == "activity") }><span class="nav-icon">🕘</span>Activité</a>
 					</nav>
-					<button type="button" class="button-ghost sidebar-toggle" title="Afficher / masquer la barre latérale" onclick="jarvisToggleSidebar()">☰</button>
-					<a href="/admin" class="space-link" title="Agents, architecture, code et tests">⚙ Admin</a>
+					<script>
+						// Barre des sections sur une ligne qui défile : l'onglet actif
+						// reste visible (scrollLeft : jamais de défilement vertical).
+						(function () {
+							var nav = document.getElementById("app-nav");
+							var a = nav && nav.querySelector("a.active");
+							if (a) { nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2; }
+						})();
+					</script>
 				}
 			</header>
 			if isAdmin(active) {
