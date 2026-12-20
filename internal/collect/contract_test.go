@@ -79,6 +79,19 @@ func storeContract(t *testing.T, s Store, stamp string) {
 	if n, err := s.UpsertArticles(ctx, []news.Article{a1, a2}); err != nil || n != 2 {
 		t.Fatalf("UpsertArticles = %d, %v", n, err)
 	}
+	// Un article sans marché est gardé (rattachement ultérieur) : enregistré
+	// sans erreur, relu sans rattachement, revu sans doublon.
+	if got, err := s.Articles(ctx, ArticleQuery{From: at(20), To: at(20)}); err != nil || len(got) != 1 || got[0].ID != a2.ID || len(got[0].Markets) != 0 {
+		t.Fatalf("article sans marché = %+v, %v", got, err)
+	}
+	again2 := a2
+	again2.Seen = at(31)
+	if n, err := s.UpsertArticles(ctx, []news.Article{again2}); err != nil || n != 0 {
+		t.Fatalf("UpsertArticles (sans marché, déjà vu) = %d, %v ; veut 0 nouveau", n, err)
+	}
+	if got, _ := s.Articles(ctx, ArticleQuery{From: at(20), To: at(20)}); len(got) != 1 || !got[0].Seen.Equal(at(21)) || len(got[0].Markets) != 0 {
+		t.Errorf("article sans marché revu = %+v", got)
+	}
 	// Le même article revu par GDELT, rattaché à un second marché.
 	again := a1
 	again.Via, again.Markets, again.Seen = news.ViaGDELT, []string{"other-" + stamp}, at(30)

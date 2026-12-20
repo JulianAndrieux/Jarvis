@@ -167,12 +167,7 @@ func (s *MongoStore) LastPrice(ctx context.Context, tokenID string) (time.Time, 
 func (s *MongoStore) UpsertArticles(ctx context.Context, arts []news.Article) (int, error) {
 	n := 0
 	for _, a := range arts {
-		onInsert := bson.M{
-			"url": a.URL, "title": a.Title, "summary": a.Summary, "source": a.Source, "lang": a.Lang,
-			"via": a.Via, "published": a.Published, "seen": a.Seen, "date_guessed": a.DateGuessed,
-		}
-		update := bson.M{"$setOnInsert": onInsert, "$addToSet": bson.M{"markets": bson.M{"$each": union(nil, a.Markets)}}}
-		res, err := s.ArticlesC.UpdateOne(ctx, bson.M{"_id": a.ID}, update, options.UpdateOne().SetUpsert(true))
+		res, err := s.ArticlesC.UpdateOne(ctx, bson.M{"_id": a.ID}, articleUpdate(a), options.UpdateOne().SetUpsert(true))
 		if err != nil {
 			return n, fmt.Errorf("collect: article %s : %w", a.ID, err)
 		}
@@ -181,6 +176,22 @@ func (s *MongoStore) UpsertArticles(ctx context.Context, arts []news.Article) (i
 		}
 	}
 	return n, nil
+}
+
+// articleUpdate : la première vue fait foi ($setOnInsert), les
+// rattachements se réunissent ($addToSet). $each doit toujours recevoir un
+// tableau : nil serait encodé null et Mongo refuserait toute l'écriture
+// (l'article sans marché serait perdu).
+func articleUpdate(a news.Article) bson.M {
+	markets := union(nil, a.Markets)
+	if markets == nil {
+		markets = []string{}
+	}
+	onInsert := bson.M{
+		"url": a.URL, "title": a.Title, "summary": a.Summary, "source": a.Source, "lang": a.Lang,
+		"via": a.Via, "published": a.Published, "seen": a.Seen, "date_guessed": a.DateGuessed,
+	}
+	return bson.M{"$setOnInsert": onInsert, "$addToSet": bson.M{"markets": bson.M{"$each": markets}}}
 }
 
 func (s *MongoStore) LinkArticles(ctx context.Context, ids []string, slug string) error {
