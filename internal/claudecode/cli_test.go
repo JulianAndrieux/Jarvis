@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,10 +72,13 @@ func TestCLI_Args(t *testing.T) {
 	c := CLI{Model: "opus"}
 	args := c.args(Request{Prompt: "fais-le", System: "règles", Tools: []string{"Read", "Bash(go test:*)"}, Edit: true, Schema: []byte(`{"type":"object"}`)})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"-p fais-le", "--output-format stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Read,Bash(go test:*)", "--append-system-prompt règles", `--json-schema {"type":"object"}`, "--model opus"} {
+	for _, want := range []string{"-p --output-format stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Read,Bash(go test:*)", "--append-system-prompt règles", `--json-schema {"type":"object"}`, "--model opus"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args lack %q: %q", want, joined)
 		}
+	}
+	if strings.Contains(joined, "fais-le") {
+		t.Errorf("la demande est sur la ligne de commande : %q", joined)
 	}
 	readOnly := strings.Join(CLI{}.args(Request{Prompt: "x", Tools: []string{"Read"}}), " ")
 	for _, unwanted := range []string{"acceptEdits", "--json-schema", "--model"} {
@@ -133,7 +137,7 @@ func TestToolSummary_RelativeThroughSymlinks(t *testing.T) {
 // de la ligne de commande.
 func TestCLI_Args_ToolServerSession(t *testing.T) {
 	args := CLI{}.args(Request{Prompt: "question privée", SystemPrompt: "consignes", NoBuiltins: true,
-		MCPConfig: "/tmp/x/mcp.json", PromptOnStdin: true, Tools: []string{"mcp__jarvis__*"}})
+		MCPConfig: "/tmp/x/mcp.json", Tools: []string{"mcp__jarvis__*"}})
 	joined := strings.Join(args, " ")
 	for _, want := range []string{"--mcp-config /tmp/x/mcp.json", "--system-prompt consignes", "--allowedTools mcp__jarvis__*", "--strict-mcp-config"} {
 		if !strings.Contains(joined, want) {
@@ -158,15 +162,33 @@ func TestCLI_Args_ToolServerSession(t *testing.T) {
 	}
 }
 
-// La demande arrive au binaire par son entrée standard.
+// La demande arrive au binaire par son entrée standard, toujours : un
+// argument est limité à 128 Kio sous Linux (vu en réel : la relecture d'un
+// gros diff échouait avec « argument list too long ») et se lit dans la
+// liste des processus.
 func TestCLI_PromptOnStdinReachesTheBinary(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "claude")
 	script := "#!/bin/sh\n" + `printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$(cat)"` + "\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res, err := CLI{Binary: bin}.Run(context.Background(), Request{Dir: t.TempDir(), Prompt: "bonjour", PromptOnStdin: true}, func(tickets.AgentStep) {})
+	res, err := CLI{Binary: bin}.Run(context.Background(), Request{Dir: t.TempDir(), Prompt: "bonjour"}, func(tickets.AgentStep) {})
 	if err != nil || res.Text != "bonjour" {
 		t.Errorf("Run = %+v, %v", res, err)
+	}
+}
+
+// Une demande plus longue que la limite d'un argument (128 Kio sous Linux)
+// passe : c'est le cas de la relecture d'un gros diff.
+func TestCLI_HugePromptReachesTheBinary(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\n" + `printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' "$(wc -c | tr -d ' ')"` + "\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := strings.Repeat("diff --git a/x b/x\n", 300*1024/19)
+	res, err := CLI{Binary: bin}.Run(context.Background(), Request{Dir: t.TempDir(), Prompt: prompt}, func(tickets.AgentStep) {})
+	if err != nil || res.Text != strconv.Itoa(len(prompt)) {
+		t.Errorf("Run = %+v, %v ; want %d octets lus", res, err, len(prompt))
 	}
 }

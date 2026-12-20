@@ -76,7 +76,7 @@ func TestAssistant_OffersOnlyJarvisToolsBehindAToken(t *testing.T) {
 		t.Errorf("appel d'outil = %d %q", runner.status, runner.toolText)
 	}
 	req := runner.req
-	if !req.NoBuiltins || !req.PromptOnStdin || req.SystemPrompt != "consignes" || req.System != "" || req.Edit || req.Prompt != "question" {
+	if !req.NoBuiltins || req.SystemPrompt != "consignes" || req.System != "" || req.Edit || req.Prompt != "question" {
 		t.Errorf("session = %+v", req)
 	}
 	if len(req.Tools) != 1 || req.Tools[0] != "mcp__jarvis__*" {
