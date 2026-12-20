@@ -30,12 +30,12 @@ func TestFair_TourniquetEntreEnvironnements(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 
-	enqueue := func(env tenancy.EnvID, label string, delay time.Duration) {
+	queued := 0
+	enqueue := func(env tenancy.EnvID, label string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			time.Sleep(delay) // pour fixer l'ordre d'arrivée
 			rel, err := g.AcquireFair(ctx, Documents, env)
 			if err != nil {
 				t.Error(err)
@@ -46,13 +46,17 @@ func TestFair_TourniquetEntreEnvironnements(t *testing.T) {
 			mu.Unlock()
 			rel()
 		}()
+		// L'ordre d'arrivée est fixé en attendant que chacun soit en file
+		// avant de lancer le suivant : un délai fixe ne le garantit pas
+		// sous charge (test vu intermittent).
+		queued++
+		waitPending(t, g, queued)
 	}
-	enqueue("A", "A1", 0)
-	enqueue("A", "A2", 20*time.Millisecond)
-	enqueue("A", "A3", 40*time.Millisecond)
-	enqueue("B", "B1", 60*time.Millisecond)
 	close(start)
-	time.Sleep(150 * time.Millisecond) // tous en attente
+	enqueue("A", "A1")
+	enqueue("A", "A2")
+	enqueue("A", "A3")
+	enqueue("B", "B1")
 	relA()
 	wg.Wait()
 
@@ -87,7 +91,6 @@ func TestFair_FIFODansUnEnvironnement(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			time.Sleep(time.Duration(n) * 20 * time.Millisecond)
 			r, err := g.AcquireFair(ctx, Documents, "A")
 			if err != nil {
 				t.Error(err)
@@ -98,8 +101,8 @@ func TestFair_FIFODansUnEnvironnement(t *testing.T) {
 			mu.Unlock()
 			r()
 		}(i)
+		waitPending(t, g, i) // ordre d'arrivée fixé, sans délai arbitraire
 	}
-	time.Sleep(120 * time.Millisecond)
 	rel()
 	wg.Wait()
 
@@ -198,4 +201,23 @@ func TestFair_BasculeImpossibleRendLaPlace(t *testing.T) {
 		t.Fatalf("la porte est restée occupée : %v", err)
 	}
 	rel()
+}
+
+// waitPending attend que n travaux soient en file d'attente : c'est ce qui
+// fixe l'ordre d'arrivée dans les tests, pas un délai.
+func waitPending(t *testing.T, g *Gate, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		g.mu.Lock()
+		p := g.pending
+		g.mu.Unlock()
+		if p >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d travaux en file, veut %d", p, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
