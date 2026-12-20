@@ -32,10 +32,12 @@ func newFixture(t *testing.T) *fixture {
 	ctx := context.Background()
 	f := &fixture{jobs: webapp.NewFakeStore(), mails: mail.NewFakeStore()}
 	now := func() time.Time { return testNow }
+	jobs := webapp.NewJobManager(f.jobs, nil)
+	jobs.Folders = webapp.NewFakeFolderStore()
 	f.box = &Toolbox{
 		Notes: &notes.Service{Store: notes.NewFakeStore(), Now: now},
 		Mail:  &mail.Service{Store: f.mails, Now: now},
-		Jobs:  webapp.NewJobManager(f.jobs, nil),
+		Jobs:  jobs,
 		Now:   now,
 	}
 	if _, err := f.jobs.Create(ctx, webapp.Job{

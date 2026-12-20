@@ -338,41 +338,6 @@ func fileExt(name string) string {
 	return ""
 }
 
-// handleSubmitFiles accepte un ou plusieurs fichiers de tous types (champ
-// "file" répété) et renvoie une carte de suivi par fichier.
-func (s *Server) handleSubmitFiles(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadTotal)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		http.Error(w, "formulaire invalide : "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	headers := r.MultipartForm.File["file"]
-	if len(headers) == 0 {
-		http.Error(w, "fichier manquant", http.StatusBadRequest)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	for _, h := range headers {
-		if h.Size > maxUploadFileSize {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : fichier trop volumineux (%s, maximum %s).</div></div>`,
-				html.EscapeString(h.Filename), templates.HumanSize(h.Size), templates.HumanSize(maxUploadFileSize))
-			continue
-		}
-		content, err := readUploaded(h)
-		if err != nil {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
-			continue
-		}
-		job, err := s.Jobs.Submit(r.Context(), h.Filename, content)
-		if err != nil {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
-			continue
-		}
-		s.renderJob(w, r, job)
-	}
-}
-
 func readUploaded(h *multipart.FileHeader) ([]byte, error) {
 	f, err := h.Open()
 	if err != nil {

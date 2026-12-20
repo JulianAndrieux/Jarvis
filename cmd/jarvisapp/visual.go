@@ -63,6 +63,9 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// lancerait Claude et agirait sur des données.
 	overrides["assistant"] = "false"
 	overrides["assistant-collection"] = "assistant_check"
+	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
+	// n'en renomme aucun de réel.
+	overrides["folders-collection"] = "folders_check"
 	overrides["auth-config"] = ""
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"

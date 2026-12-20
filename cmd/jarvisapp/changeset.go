@@ -7,6 +7,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 func (s *Server) changesetRoutes(r chi.Router) {
@@ -95,12 +96,21 @@ func (s *Server) renderChanges(w http.ResponseWriter, r *http.Request, conflicts
 		return
 	}
 	view := templates.ChangesView{Committed: committed, Conflicted: conflicted, AutoCommit: s.AutoCommit}
+	// Les dossiers se lisent en chemins (l'arbre tel que je le vois, mes
+	// renommages en attente compris) ; sans arbre lisible, un libellé
+	// neutre plutôt qu'un identifiant brut.
+	var tree *webapp.FolderTree
+	if s.foldersEnabled() {
+		if t, err := s.Jobs.FolderTree(r.Context()); err == nil {
+			tree = t
+		}
+	}
 	for _, op := range ops {
 		e := templates.PendingEntry{
 			ID:    op.ID,
 			Kind:  string(op.Kind),
 			Label: op.Label,
-			What:  describeOp(op),
+			What:  describeFolderOp(op, tree),
 			When:  op.At.Local().Format("02/01 15:04"),
 			Href:  entityHref(op),
 		}

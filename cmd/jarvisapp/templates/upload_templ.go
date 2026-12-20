@@ -10,7 +10,33 @@ import templruntime "github.com/a-h/templ/runtime"
 
 import "strings"
 
-func Upload(docTypes []string) templ.Component {
+// uploadPathsScript : le navigateur réduit le nom d'un fichier envoyé à son
+// dernier composant — le chemin relatif d'un fichier choisi par
+// « webkitdirectory » serait perdu. Le script ajoute, pour chaque fichier
+// du dossier choisi et dans le même ordre, un champ caché « path »
+// (file.webkitRelativePath) ; le serveur apparie dirfile[i] et path[i] et
+// refuse la requête si leurs nombres diffèrent.
+const uploadPathsScript = `
+(function () {
+  var input = document.getElementById('dirfile');
+  var box = document.getElementById('dir-paths');
+  if (!input || !box) return;
+  input.addEventListener('change', function () {
+    box.textContent = '';
+    for (var i = 0; i < input.files.length; i++) {
+      var h = document.createElement('input');
+      h.type = 'hidden';
+      h.name = 'path';
+      h.value = input.files[i].webkitRelativePath || input.files[i].name;
+      box.appendChild(h);
+    }
+    var label = document.getElementById('dropzone-dir');
+    if (label) label.textContent = input.files.length + ' fichier(s) du dossier';
+  });
+})();
+`
+
+func Upload(docTypes []string, folderPaths []string, folder string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -43,30 +69,74 @@ func Upload(docTypes []string) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"page-narrow\"><div class=\"page-title\"><h2>Importer des fichiers</h2><a href=\"/documents\">Voir tous les documents →</a></div><form hx-post=\"/jobs\" hx-target=\"#result\" hx-swap=\"afterbegin\" hx-encoding=\"multipart/form-data\"><div class=\"dropzone\"><input type=\"file\" name=\"file\" id=\"file\" multiple required onchange=\"document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')\"><div class=\"dropzone-icon\">📂</div><div class=\"dropzone-title\">Glisse tes fichiers ici, ou clique pour les choisir</div><div class=\"muted\">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div><div class=\"muted\" id=\"dropzone-file\">Aucun fichier choisi</div></div><div class=\"upload-actions\"><button type=\"submit\" class=\"button-primary\">Importer</button></div></form><p class=\"muted\">Le type de document est déterminé automatiquement (classification). ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"page-narrow\"><div class=\"page-title\"><h2>Importer des fichiers</h2><a href=\"/documents\">Voir tous les documents →</a></div><form hx-post=\"/jobs\" hx-target=\"#result\" hx-swap=\"afterbegin\" hx-encoding=\"multipart/form-data\"><label for=\"folder\">Dossier de destination</label> <input type=\"text\" name=\"folder\" id=\"folder\" list=\"folder-list\" value=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var3 string
+			templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.ResolveAttributeValue(folder)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 40, Col: 82}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" placeholder=\"/ (racine) — par exemple /Factures/2025, créé s'il n'existe pas\"> <datalist id=\"folder-list\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			for _, p := range folderPaths {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<option value=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var4 string
+				templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.ResolveAttributeValue(p)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 43, Col: 23}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"></option>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</datalist><div class=\"dropzone\"><input type=\"file\" name=\"file\" id=\"file\" multiple onchange=\"document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')\"><div class=\"dropzone-icon\">📂</div><div class=\"dropzone-title\">Glisse tes fichiers ici, ou clique pour les choisir</div><div class=\"muted\">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div><div class=\"muted\" id=\"dropzone-file\">Aucun fichier choisi</div></div><p><label for=\"dirfile\">Ou un dossier entier (ses sous-dossiers sont recréés) :</label> <input type=\"file\" name=\"dirfile\" id=\"dirfile\" webkitdirectory multiple> <span class=\"muted\" id=\"dropzone-dir\"></span></p><div id=\"dir-paths\"></div><div class=\"upload-actions\"><button type=\"submit\" class=\"button-primary\">Importer</button></div></form><p class=\"muted\">Le type de document est déterminé automatiquement (classification). ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(docTypes) > 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "Types reconnus aujourd'hui : ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "Types reconnus aujourd'hui : ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var3 string
-				templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(strings.Join(docTypes, ", "))
+				var templ_7745c5c3_Var5 string
+				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(strings.Join(docTypes, ", "))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 34, Col: 64}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 72, Col: 64}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, ".")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, ". ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</p><div id=\"result\"></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "Un fichier déjà présent (même contenu) n'est pas réimporté.</p><div id=\"result\"></div>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templ.Raw("<script>"+uploadPathsScript+"</script>").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

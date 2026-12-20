@@ -206,6 +206,7 @@ func (s *Server) Routes() chi.Router {
 	r.Post("/documents/{id}/comment", s.handleDocumentComment)
 	r.Post("/documents/{id}/reprocess", s.handleDocumentReprocess)
 	r.Delete("/documents/{id}", s.handleDocumentDelete)
+	s.folderRoutes(r)
 
 	// Navigateur de classes + tests (ex-cmd/codebrowser).
 	r.Get("/admin/classes", s.handleClasses)
@@ -259,7 +260,17 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	// Réponse déjà commencée : une erreur de rendu (le client qui ferme la
 	// connexion) se journalise, un http.Error arriverait trop tard
 	// ("superfluous WriteHeader").
-	if err := templates.Upload(s.Registry.Names()).Render(r.Context(), w); err != nil {
+	var paths []string
+	if s.foldersEnabled() {
+		if tree, err := s.Jobs.FolderTree(r.Context()); err == nil {
+			for _, e := range tree.All() {
+				paths = append(paths, e.Path)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "jarvisapp: dossiers : %v\n", err)
+		}
+	}
+	if err := templates.Upload(s.Registry.Names(), paths, r.URL.Query().Get("folder")).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render index: %v\n", err)
 	}
 }
@@ -296,29 +307,6 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, job webapp.Jo
 // (GET /jobs/{id}) — un document en cours de ré-extraction s'actualise
 // donc sans code de polling supplémentaire.
 
-func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
-	search := r.URL.Query().Get("q")
-	typeFilter := r.URL.Query().Get("type")
-	filters := templates.DocumentFilters{Search: search, From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")}
-	query := webapp.ListQuery{Search: search, Format: typeFilter, SummaryOnly: true}
-	query.CreatedFrom, query.CreatedBefore, filters.Error = importDateRange(filters.From, filters.To)
-	jobs, err := s.Jobs.List(r.Context(), query)
-	if err != nil {
-		http.Error(w, "erreur de lecture des documents : "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	rows := make([]templates.DocumentRow, len(jobs))
-	for i, j := range jobs {
-		rows[i] = documentRow(j, "2006-01-02 15:04")
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := templates.DocumentsPage(rows, filters, typeFilters(typeFilter)).Render(r.Context(), w); err != nil {
-		fmt.Fprintf(os.Stderr, "jarvisapp: render documents: %v\n", err)
-	}
-}
-
 // documentRow : l'entrée d'un job dans une grille de documents
 // (bibliothèque, tableau de bord). dateLayout laisse chaque page choisir
 // la longueur de sa date ; l'heure est toujours locale (MongoDB rend les
@@ -332,6 +320,7 @@ func documentRow(j webapp.Job, dateLayout string) templates.DocumentRow {
 		Family:       fam,
 		Ext:          strings.ToUpper(strings.TrimPrefix(fileExt(j.Filename), ".")),
 		HasThumbnail: fam.Pipeline(),
+		FolderID:     j.FolderID,
 	}
 }
 
@@ -389,6 +378,7 @@ func (s *Server) handleDocumentDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := buildResultView(job)
+	view.Folder = s.folderInfo(r, job)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := templates.DocumentDetailPage(job, view, s.Registry.Names()).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render document detail %s: %v\n", id, err)
@@ -462,8 +452,10 @@ func (s *Server) handleDocumentPanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	view := buildResultView(job)
+	view.Folder = s.folderInfo(r, job)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := templates.DocumentPanel(job, buildResultView(job), s.Registry.Names()).Render(r.Context(), w); err != nil {
+	if err := templates.DocumentPanel(job, view, s.Registry.Names()).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render document panel %s: %v\n", id, err)
 	}
 }

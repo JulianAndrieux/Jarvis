@@ -371,7 +371,9 @@ process` — MongoDB reste la source de vérité), `--dpi`/`--vlm-timeout`/
 `--llm-timeout` (mêmes défauts que la CLI), `--module-dir` (racine du
 module pour le navigateur de code, vide = répertoire courant),
 `--watch-dir`/`--watch-interval` (ingestion automatique de PDF déposés
-dans un dossier, jalon 16 ; vide = désactivée), `--concurrency` (pages
+dans un dossier, jalon 16 ; vide = désactivée ; récursive depuis le
+jalon 56, `--watch-max-backlog` borne les documents en attente),
+`--folders-collection` (dossiers de la bibliothèque, jalon 56), `--concurrency` (pages
 traitées en parallèle par document, VLM et extraction — défaut 4, aligné
 sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
@@ -3259,10 +3261,100 @@ décisions : `docs/plan-multi-environnement.md`.
     non ralenti, User-Agent ; collecteur (une seule ligne de journal et une
     seule erreur sur trois passages, état exposé) ; page Marchés.
 
+- **Jalon 56 — dossiers dans Documents, import qui garde l'arborescence
+  (ticket « Documents : dossiers (arborescence) et import qui garde les
+  sous-dossiers ») : fait, testé (contrats Mongo des dossiers passés sur
+  Atlas), en attente de validation utilisateur.**
+  - **`webapp.Folder`** (nouveau, `internal/webapp/folders.go`) : une
+    entité à identifiant (`ParentID`, `Name`, `Version`), par environnement
+    — renommer un dossier ne touche donc aucun document. Un document a au
+    plus un dossier (`Job.FolderID`, vide = racine) ; **les documents
+    existants restent à la racine, sans migration** (champ absent = racine,
+    testé sur Atlas). Chemins calculés par `FolderTree` (fil d'Ariane,
+    descendants, résolution d'un chemin sans casse) ; noms normalisés NFC,
+    sans `/`, uniques parmi leurs frères sans casse — garanti par la base
+    (index unique `{env_id, parent_id, name_key}`, `_id` =
+    environnement/identifiant). `FakeFolderStore` et `MongoFolderStore`
+    (`--folders-collection`, défaut `folders`) passent le même contrat, le
+    contrat d'isolation et la norme « aucune méthode sans portée ».
+  - **Écritures** (`JobManager`, `folder_manager.go`) : créer un dossier est
+    immédiat (une action, comme déposer un fichier) ; **renommer/déplacer un
+    dossier et ranger un document passent par le journal et le changeset**,
+    en écritures ciblées (`SetFolderName`, `SetFolderParent`,
+    `Store.SetFolder` — jamais `Update`). Conflits au commit : dossier
+    supprimé entre-temps, champ modifié, destination supprimée, boucle
+    (`changes.KindFolder`, `FolderApplier`). Le journal et la page des
+    changements montrent des chemins, jamais des identifiants.
+    **Supprimer un dossier est refusé s'il n'est pas vide** (documents ou
+    sous-dossiers, dans la base comme dans mon changeset) — règle retenue :
+    jamais de suppression en cascade ni de documents remontés en silence.
+    Déplacer un dossier dans lui-même ou un descendant : refusé.
+  - **Overlay corrigé au passage** : `List`/`Count` avec des modifications
+    en attente étaient approximatifs au-delà de la limite d'une page ; ils
+    partent désormais de la requête de base et ne corrigent que les
+    documents visés par mon changeset (un document rangé ailleurs disparaît
+    bien du dossier d'origine, même au-delà de 200).
+  - **Doublons** : un fichier dont le SHA-256 existe déjà dans
+    l'environnement n'est ni réimporté ni retraité (« déjà présent dans
+    /X », `Store.FindByHash`, index `env_source_hash`) — upload, dossier
+    entier, API et dossier surveillé. Chercher puis créer est sérialisé
+    (`submitMu`) : deux envois simultanés du même fichier n'en créent qu'un.
+    Limite : deux instances de Jarvis sur la même base ne sont pas
+    sérialisées entre elles.
+  - **UI** : onglet Documents avec l'arbre à gauche (dépliable, nombre de
+    documents par sous-arbre), fil d'Ariane, sous-dossiers, grille du
+    dossier courant ; recherche limitée au dossier et ses sous-dossiers, ou
+    « partout » (les cartes montrent alors leur dossier) ; créer, renommer,
+    déplacer, supprimer ; sélection multiple puis « Déplacer ». Fiche d'un
+    document : son dossier (lien) et de quoi le ranger. Au plus 200
+    documents par vue (le total est dit au-delà).
+  - **Import** : champ « Dossier de destination » (chemin, créé s'il
+    n'existe pas, liste des dossiers existants proposée) ; **dossier
+    entier** (`webkitdirectory`) dont les sous-dossiers sont recréés — le
+    navigateur ne transmet que le nom du fichier, un petit script ajoute le
+    chemin relatif de chacun (champ `path`, même ordre) ; nombres différents
+    = requête refusée, chemin avec `..` refusé.
+  - **API** `POST /api/documents/import` (multipart : `folder`, fichiers
+    `file`, `path` facultatif par fichier) → JSON, un résultat par fichier
+    (`imported`/`duplicate`/`error`, dossier, document existant). Mêmes
+    contrôles que le reste : session (cookie) et origine — un script doit
+    donc présenter le cookie de session ; un jeton d'API reste à faire.
+  - **Dossier surveillé récursif** : `--watch-dir` parcourt ses
+    sous-dossiers (cachés, liens symboliques et dossiers de travail
+    `.processing`/`processed`/`failed`/`duplicates` ignorés) ; le chemin
+    relatif devient le dossier dans la bibliothèque, et le fichier traité
+    est rangé sous le même chemin relatif (`processed/<rel>/…`). Un doublon
+    va dans `duplicates/`. **`--watch-max-backlog`** (défaut 50) : au-delà
+    de ce nombre de documents en attente, les fichiers restent dans le
+    dossier jusqu'au passage suivant — déposer une arborescence de
+    milliers de fichiers ne charge pas tout en mémoire d'un coup.
+  - **Assistant** : `search_documents` accepte `folder` (sous-arbre),
+    `read_document` et les résultats donnent le dossier, `list_folders`
+    (comptes par sous-arbre, 200 au plus), `file_document` (range dans un
+    dossier **existant** ; l'assistant n'en crée ni n'en supprime aucun).
+  - L'essai à blanc et la relecture visuelle écrivent dans `folders_check`
+    (test de garde).
+  - Testé : contrats Fake/Mongo et isolation des dossiers et du champ
+    `folder_id` (Atlas : passés), arbre et chemins, changeset (rangement en
+    attente, conflits, au-delà de 200, comptes), `JobManager` (créer,
+    renommer, déplacer, supprimer, `EnsureFolderPath` concurrent, doublons
+    y compris concurrents et d'un autre environnement), dossier surveillé
+    récursif, pages, actions, import multipart et API, journal et onglet
+    Activité, outils de l'assistant.
+  - **Constat, non corrigé (hors périmètre)** : deux tests d'intégration
+    existants de `MongoStore` échouent sur Atlas, pour des raisons
+    antérieures à ce ticket — `TestMongoStore_IsolationContract` (deux
+    environnements ne peuvent pas avoir un job de même identifiant : `_id`
+    n'est pas préfixé par l'environnement, contrairement aux dossiers) et
+    `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
+    inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
-contre Atlas (`-tags=integration`, `MONGO_URI`), le flux Google avec un
-vrai client OAuth et un navigateur, et un parcours à deux comptes.
+contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
+passent, deux tests anciens échouent (cf. jalon 56) —, le flux Google avec
+un vrai client OAuth et un navigateur, un parcours à deux comptes, et
+l'import d'un dossier entier depuis un vrai navigateur (`webkitdirectory`).
 
 ## Atelier de code (cmd/codebrowser) — travail parallèle, outil de développement
 

@@ -75,6 +75,11 @@ type Job struct {
 	// (ticket "Ajouter commentaire sur document"). Ses mots sont trouvés
 	// par la barre de recherche, comme les tags.
 	Comment string
+	// FolderID est le dossier du document ("" : la racine — et tous les
+	// documents d'avant les dossiers). Écrit par Create (import vers un
+	// dossier) puis seulement par Store.SetFolder, jamais par Update. Le
+	// chemin lisible se calcule par FolderTree.
+	FolderID string
 	// SearchText est le texte du document (natif ou Markdown VLM, cf.
 	// pipeline.Result.SearchText) — recopié ici uniquement pour que
 	// Store.List puisse chercher dedans sans désérialiser tout Result
@@ -190,6 +195,16 @@ type JobManager struct {
 	// session, résolue par le middleware.
 	DefaultScope tenancy.Scope
 
+	// Folders, s'il est donné, porte les dossiers de la bibliothèque ; nil :
+	// pas de dossiers (tout est à la racine, ErrFoldersDisabled).
+	Folders FolderStore
+	// submitMu sérialise « chercher le doublon puis créer » (SubmitFile) :
+	// deux imports simultanés du même fichier ne passent pas tous les deux.
+	submitMu sync.Mutex
+	// folderMu sérialise la création des dossiers d'un chemin
+	// (EnsureFolderPath).
+	folderMu sync.Mutex
+
 	newID func() (string, error) // injectable pour les tests
 }
 
@@ -228,23 +243,36 @@ func (m *JobManager) Submit(ctx context.Context, filename string, content []byte
 // jamais juste après (le traitement, déjà lancé, pourrait réécrire le job
 // entre-temps ; vu en réel au jalon 39).
 func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, content []byte, tags []string) (Job, error) {
+	job, err := m.newJob(filename, content, tags)
+	if err != nil {
+		return Job{}, err
+	}
+	return m.createAndProcess(ctx, job)
+}
+
+// newJob : le job d'un fichier déposé, format et hash détectés.
+func (m *JobManager) newJob(filename string, content []byte, tags []string) (Job, error) {
 	id, err := m.newID()
 	if err != nil {
 		return Job{}, fmt.Errorf("webapp: generate job id: %w", err)
 	}
-
 	head := content
 	if len(head) > 512 {
 		head = head[:512]
 	}
 	f := formats.Detect(filename, head)
-	job := Job{
+	return Job{
 		ID: id, Filename: filename, Content: content, Tags: tags,
 		Status: StatusPending, CreatedAt: time.Now(),
 		Format: string(f.Family), MIME: f.MIME, Size: int64(len(content)),
-		SourceHash: fmt.Sprintf("%x", sha256.Sum256(content)),
-	}
+		SourceHash: sourceHash(content),
+	}, nil
+}
 
+func sourceHash(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
+
+// createAndProcess enregistre job puis lance son traitement.
+func (m *JobManager) createAndProcess(ctx context.Context, job Job) (Job, error) {
 	created, err := m.db(ctx).Create(ctx, job)
 	if err != nil {
 		return Job{}, fmt.Errorf("webapp: create job: %w", err)
@@ -254,6 +282,10 @@ func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, conten
 	// Recorder l'ignore de lui-même.
 	m.Changes.Record(ctx, jobOp(created, "", changes.Create))
 
+	// Le contenu est déjà dans le store (fichier original) et le traitement
+	// le relit à son tour : le garder ici retiendrait en mémoire chaque
+	// fichier en file — des milliers lors d'un import en masse.
+	created.Content = nil
 	go m.process(created, m.runner.RunAuto)
 
 	return created, nil

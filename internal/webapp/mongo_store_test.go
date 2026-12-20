@@ -660,3 +660,41 @@ func TestMongoStore_IsolationContract(t *testing.T) {
 	})
 	storeIsolationContract(t, store, stamp)
 }
+
+// Le champ dossier contre Atlas : filtre de la racine ($exists:false),
+// agrégation CountByFolder, FindByHash.
+func TestMongoStore_JobFolderContract(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("jf-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		ctx := context.Background()
+		for _, env := range []string{"J-" + stamp, "K-" + stamp} {
+			_, _ = store.Collection.DeleteMany(ctx, bson.M{"env_id": env})
+		}
+	})
+	if err := store.EnsureIndexes(context.Background()); err != nil {
+		t.Fatalf("EnsureIndexes : %v", err)
+	}
+	jobFolderContract(t, store, stamp)
+}
+
+// Un document enregistré avant les dossiers, inséré brut sans aucun champ
+// folder_id, est à la racine — sans migration.
+func TestMongoStore_LegacyDocumentWithoutFolderFieldIsAtRoot(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("lg-%d", time.Now().UnixNano())
+	env := "L-" + stamp
+	ctx := context.Background()
+	t.Cleanup(func() { _, _ = store.Collection.DeleteMany(ctx, bson.M{"env_id": env}) })
+	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": "legacy-" + stamp, "env_id": env, "filename": "ancien.pdf", "status": "done", "created_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	s := store.For(envScope(tenancy.EnvID(env)))
+	jobs, err := s.List(ctx, ListQuery{FolderFilter: true, Folders: []string{""}})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("racine = %d documents (err=%v), veut le document ancien", len(jobs), err)
+	}
+	if c, _ := s.CountByFolder(ctx); c[""] != 1 {
+		t.Errorf("CountByFolder = %v", c)
+	}
+}

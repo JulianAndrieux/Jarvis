@@ -36,6 +36,8 @@ const (
 	KindTask     Kind = "tâche"
 	KindTicket   Kind = "ticket"
 	KindEmail    Kind = "email"
+	// KindFolder : un dossier de la bibliothèque de documents.
+	KindFolder Kind = "dossier"
 )
 
 // Action : ce que l'opération fait au champ.
