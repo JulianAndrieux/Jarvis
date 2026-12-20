@@ -91,6 +91,21 @@ func (s *MongoStore) AppendEvent(ctx context.Context, id string, e Event) error 
 	return nil
 }
 
+func (s *MongoStore) SetDeployStarted(ctx context.Context, id string, at time.Time) error {
+	update := bson.M{"$set": bson.M{"deploy_started_at": at, "updated_at": time.Now()}}
+	if at.IsZero() {
+		update = bson.M{"$unset": bson.M{"deploy_started_at": ""}, "$set": bson.M{"updated_at": time.Now()}}
+	}
+	res, err := s.Collection.UpdateByID(ctx, id, update)
+	if err != nil {
+		return fmt.Errorf("tickets: set deploy started %s: %w", id, err)
+	}
+	if res.MatchedCount == 0 {
+		return fmt.Errorf("tickets: set deploy started %s: not found", id)
+	}
+	return nil
+}
+
 func (s *MongoStore) Delete(ctx context.Context, id string) error {
 	res, err := s.Collection.DeleteOne(ctx, bson.M{"_id": id})
 	if err != nil {

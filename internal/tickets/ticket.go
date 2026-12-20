@@ -168,10 +168,15 @@ type Ticket struct {
 	Pushed string `bson:"pushed,omitempty"`
 	// Review : verdict du relecteur sur le diff soumis à la revue (jalon
 	// 36) ; nil sans relecteur.
-	Review    *ReviewResult `bson:"review,omitempty"`
-	CreatedAt time.Time     `bson:"created_at"`
-	UpdatedAt time.Time     `bson:"updated_at"`
-	Events    []Event       `bson:"events,omitempty"`
+	Review *ReviewResult `bson:"review,omitempty"`
+	// DeployStartedAt : instant où Deployer.Deploy a été appelé pour le
+	// déploiement en cours ; nul : le déploiement n'a fait qu'attendre le
+	// calme (rien à vérifier au redémarrage, il peut être repris). Écrit
+	// seulement par Store.SetDeployStarted, jamais par Update.
+	DeployStartedAt time.Time `bson:"deploy_started_at,omitempty"`
+	CreatedAt       time.Time `bson:"created_at"`
+	UpdatedAt       time.Time `bson:"updated_at"`
+	Events          []Event   `bson:"events,omitempty"`
 }
 
 // MaxList borne ce que List ramène : un appelant qui reçoit autant de
@@ -185,12 +190,16 @@ type Store interface {
 	Get(ctx context.Context, id string) (Ticket, bool, error)
 	// Update réécrit titre, besoin, critères, statut et plan. Jamais le fil
 	// (AppendEvent), pour qu'une mise à jour ne perde pas un événement
-	// ajouté entre-temps par l'agent.
+	// ajouté entre-temps par l'agent, ni deploy_started_at
+	// (SetDeployStarted).
 	Update(ctx context.Context, t Ticket) error
 	// List retourne les tickets (du plus récent au plus ancien), filtrés
 	// par statut si status n'est pas vide.
 	List(ctx context.Context, status Status) ([]Ticket, error)
 	AppendEvent(ctx context.Context, id string, e Event) error
+	// SetDeployStarted : écriture ciblée de DeployStartedAt ; at nul
+	// l'efface. Erreur si le ticket n'existe pas.
+	SetDeployStarted(ctx context.Context, id string, at time.Time) error
 	Delete(ctx context.Context, id string) error
 }
 

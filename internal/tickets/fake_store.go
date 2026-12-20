@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // FakeStore est un Store en mémoire, pour les tests.
@@ -38,6 +39,7 @@ func (s *FakeStore) Update(ctx context.Context, t Ticket) error {
 		return fmt.Errorf("tickets: fake store: %s not found", t.ID)
 	}
 	t.Events = existing.Events // comme MongoStore : le fil n'est jamais réécrit
+	t.DeployStartedAt = existing.DeployStartedAt
 	s.tickets[t.ID] = t
 	return nil
 }
@@ -63,6 +65,18 @@ func (s *FakeStore) AppendEvent(ctx context.Context, id string, e Event) error {
 		return fmt.Errorf("tickets: fake store: %s not found", id)
 	}
 	t.Events = append(t.Events, e)
+	s.tickets[id] = t
+	return nil
+}
+
+func (s *FakeStore) SetDeployStarted(ctx context.Context, id string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tickets[id]
+	if !ok {
+		return fmt.Errorf("tickets: fake store: %s not found", id)
+	}
+	t.DeployStartedAt = at
 	s.tickets[id] = t
 	return nil
 }

@@ -2058,7 +2058,14 @@ spécifique à `localhost`.
   - **Confirmation et retour arrière** : la nouvelle version, une fois à
     l'écoute, lit le marqueur et **confirme** (ticket "Déployé", copie de
     travail et branche supprimées) — avant la reprise des tickets
-    orphelins. Si elle s'arrête avant, **le lanceur** (qui surveille le
+    orphelins. Un déploiement interrompu au redémarrage est distingué par
+    `Ticket.DeployStartedAt` (écriture ciblée `Store.SetDeployStarted`,
+    posée juste avant `Deployer.Deploy`, effacée à chaque lancement) :
+    commencé, il revient en revue (« vérifie main ») ; s'il n'avait fait
+    qu'attendre le calme, il est **repris automatiquement**, avec ou sans
+    pilote automatique, un ticket à la fois du plus ancien au plus récent
+    — il réintègre le main qui a avancé et refait vérification et essai à
+    blanc. Si elle s'arrête avant, **le lanceur** (qui surveille le
     PID) rétablit l'ancien binaire (la version fautive gardée en
     `.failed`), note la raison (code de sortie + fin du journal) et le
     relance ; l'ancienne version, au démarrage, **ramène main à l'état
@@ -3188,6 +3195,44 @@ décisions : `docs/plan-multi-environnement.md`.
   pages au plus ; curseur absent ou répété : erreur, jamais une série
   tronquée en silence. `MaxRangeSpan` reste 7 j (la data-api en accepte
   15). Fixture : la réponse réelle du 20/12/2026.
+
+- **Ticket « Pilote automatique : un déploiement en attente ne doit pas
+  être perdu au redémarrage » : fait.** Vu en réel le 20/12/2026 : deux
+  tickets finissent leur développement presque ensemble ; A attend le
+  calme (« Déploiement en attente : 1 autre(s) ticket(s) en cours »), B
+  est déployé et remplace le processus ; au démarrage, `RecoverOrphaned`
+  renvoyait A en revue (« vérifie main ») alors qu'il n'avait rien touché,
+  et le pilote automatique restait bloqué.
+  - `Ticket.DeployStartedAt`, écrit seulement par `Store.SetDeployStarted`
+    (écriture ciblée, `$set`/`$unset` ; `Update` ne le touche jamais, la
+    `FakeStore` non plus) : effacé à chaque `startDeployment`, posé juste
+    avant `Deployer.Deploy`, une fois le calme et la file obtenus. Si la
+    marque ne peut pas être posée, pas de déploiement (on ne saurait pas
+    le retrouver au redémarrage) ; si elle ne peut pas être effacée, on
+    retombe seulement sur le comportement prudent.
+  - `RecoverOrphaned` : analyses et développements orphelins d'abord (en
+    échec, pour que `Busy` ne les voie plus) ; puis, pour chaque ticket en
+    déploiement — marque posée : revue, message inchangé, `Deploy` jamais
+    rappelé ; marque absente : **repris** (événement « Déploiement repris
+    après redémarrage… »), avec ou sans pilote automatique ; marque absente
+    mais déploiement plus configuré : revue, raison dite. Les reprises
+    tournent dans une seule goroutine, du plus ancien au plus récent, et un
+    verrou `Manager.deployMu` (pris après l'attente du calme, jamais avant)
+    garantit un seul `Deploy` à la fois même sans `Gate` ni lanceur. En
+    production, le premier `Deploy` réussi remplace le processus : le
+    suivant est repris au démarrage d'après, sur le main qui a avancé.
+  - Limite assumée : un ticket déjà en déploiement au moment de la mise à
+    jour n'a pas de marque et serait repris même s'il avait commencé —
+    risque faible, `Deploy` réintègre main et revérifie tout, main n'avance
+    qu'en avance rapide.
+  - Testé : contrat Fake/Mongo de la marque (`store_contract_test.go` ;
+    contrat Mongo à passer sur Atlas, `-tags=integration`), reprise d'un
+    déploiement seulement en attente (avec et sans pilote), retour en revue
+    d'un déploiement commencé sans rappel du déployeur, deux reprises
+    séquentielles (jamais deux `Deploy` simultanés, plus ancien d'abord),
+    déploiement plus configuré, marque posée avant `Deploy`, et le scénario
+    réel (échec, relance en attente, « redémarrage » par un second
+    `Manager` sur le même store, reprise).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

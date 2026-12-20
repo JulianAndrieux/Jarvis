@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
@@ -61,6 +63,9 @@ type Manager struct {
 	// déploiement seulement si la vérification de Jarvis et la relecture
 	// ont réussi ; sinon le diff attend sa validation.
 	Autopilot bool
+
+	// deployMu : un seul Deployer.Deploy à la fois, même sans Gate.
+	deployMu sync.Mutex
 }
 
 // agents : les agents du ticket t (ceux du modèle local, ou Claude).
@@ -349,6 +354,12 @@ func (m *Manager) startDeployment(ctx context.Context, id, label string) error {
 	if err != nil {
 		return err
 	}
+	// Nouveau déploiement : il n'a pas encore commencé. Une marque restée
+	// d'une tentative précédente ramènerait seulement au comportement
+	// prudent (retour en revue au redémarrage) : pas une raison d'échouer.
+	if err := m.Store.SetDeployStarted(ctx, id, time.Time{}); err != nil {
+		fmt.Fprintf(os.Stderr, "tickets: %s : marque de déploiement non effacée : %v\n", id, err)
+	}
 	go m.deploy(t)
 	return nil
 }
@@ -391,6 +402,17 @@ func (m *Manager) deploy(t Ticket) {
 	}
 	if release != nil {
 		defer release()
+	}
+	// Pris seulement après l'attente : un ticket qui attend le calme ne
+	// doit pas bloquer les autres sans le dire.
+	m.deployMu.Lock()
+	defer m.deployMu.Unlock()
+	// Au redémarrage, cette marque distingue un déploiement réellement
+	// commencé (à vérifier) d'une simple attente (à reprendre). Sans elle,
+	// pas de déploiement : on ne saurait pas le retrouver.
+	if err := m.Store.SetDeployStarted(ctx, t.ID, time.Now()); err != nil {
+		m.backToReview(ctx, t.ID, "Déploiement non lancé : son début n'a pas pu être enregistré — l'application et main restent comme avant.", err.Error())
+		return
 	}
 	err := m.Deployer.Deploy(ctx, t.ID, func(text, detail string) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: text, Detail: clip(detail, m.detailChars())})
@@ -498,16 +520,58 @@ func (m *Manager) Resurrect(ctx context.Context, id string) error {
 
 // RecoverOrphaned marque en échec les analyses et développements
 // interrompus par un redémarrage (la goroutine qui les menait a disparu
-// avec le process), et renvoie en revue un déploiement interrompu. À
-// appeler après la confirmation d'un déploiement (marqueur).
+// avec le process). Un déploiement interrompu après l'appel à
+// Deployer.Deploy (DeployStartedAt posé) revient en revue ; un déploiement
+// qui n'avait fait qu'attendre le calme est repris — avec ou sans pilote
+// automatique, quelqu'un l'avait demandé —, un ticket à la fois, du plus
+// ancien au plus récent. À appeler après la confirmation d'un déploiement
+// (marqueur) : le ticket qui vient d'être déployé n'est alors plus listé.
 func (m *Manager) RecoverOrphaned(ctx context.Context) (int, error) {
+	n, err := m.recoverAgentWork(ctx)
+	if err != nil {
+		return 0, err
+	}
 	deploying, err := m.Store.List(ctx, Deploying)
 	if err != nil {
 		return 0, err
 	}
+	var resume []Ticket
 	for _, t := range deploying {
-		m.backToReview(ctx, t.ID, "Déploiement interrompu par un redémarrage de l'application — vérifie main (git log) avant de relancer.", "")
+		t, ok, err := m.Store.Get(ctx, t.ID)
+		if err != nil || !ok {
+			continue
+		}
+		switch {
+		case !t.DeployStartedAt.IsZero():
+			m.backToReview(ctx, t.ID, "Déploiement interrompu par un redémarrage de l'application — vérifie main (git log) avant de relancer.", "")
+		case m.Deployer == nil:
+			m.backToReview(ctx, t.ID, "Déploiement interrompu par un redémarrage avant d'avoir commencé, et le déploiement n'est plus configuré sur cette instance — relance-le quand il le sera.", "")
+		default:
+			resume = append(resume, t)
+		}
 	}
+	sort.SliceStable(resume, func(i, j int) bool { return resume[i].CreatedAt.Before(resume[j].CreatedAt) })
+	if len(resume) > 0 {
+		go m.resumeDeployments(resume)
+	}
+	return n + len(deploying), nil
+}
+
+// resumeDeployments reprend, l'un après l'autre, des déploiements qui
+// n'avaient fait qu'attendre le calme. En production, un Deploy réussi
+// remplace le processus : les suivants seront repris au démarrage suivant,
+// sur le main qui aura avancé.
+func (m *Manager) resumeDeployments(ts []Ticket) {
+	ctx := context.Background()
+	for _, t := range ts {
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Déploiement repris après redémarrage de l'application : il n'avait fait qu'attendre le calme, rien n'avait été touché — main sera réintégré, vérification et essai à blanc refaits."})
+		m.deploy(t)
+	}
+}
+
+// recoverAgentWork : analyses et développements interrompus → échec.
+// Traités avant les déploiements, que Busy ne doit plus voir occupés.
+func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 	var list []Ticket
 	for _, st := range []Status{Analyzing, Developing} {
 		l, err := m.Store.List(ctx, st)
@@ -527,7 +591,7 @@ func (m *Manager) RecoverOrphaned(ctx context.Context) (int, error) {
 		}
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Travail de l'agent interrompu par un redémarrage de l'application — relance-le."})
 	}
-	return len(deploying) + len(list), nil
+	return len(list), nil
 }
 
 func (m *Manager) transition(ctx context.Context, id string, to Status, label string) (Ticket, error) {

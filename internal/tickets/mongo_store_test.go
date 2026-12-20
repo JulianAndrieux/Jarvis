@@ -102,3 +102,11 @@ func TestMongoStore_ReviewRoundTrips(t *testing.T) {
 		t.Errorf("review = %+v, %v", got.Review, err)
 	}
 }
+
+// La marque « Deploy a commencé » : même contrat que la FakeStore.
+func TestMongoStore_DeployStartedContract(t *testing.T) {
+	s := newTestMongoStore(t)
+	id := "test-deploystart-" + time.Now().Format("150405.000000")
+	defer s.Delete(context.Background(), id)
+	testStoreDeployStarted(t, s, id)
+}

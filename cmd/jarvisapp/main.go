@@ -747,7 +747,7 @@ func main() {
 	if n, err := ticketManager.RecoverOrphaned(context.Background()); err != nil {
 		log.Printf("jarvisapp: tickets orphelins : %v", err)
 	} else if n > 0 {
-		log.Printf("jarvisapp: %d ticket(s) interrompu(s) par le redémarrage", n)
+		log.Printf("jarvisapp: %d ticket(s) en cours au redémarrage (échec, revue ou déploiement repris : voir leur fil)", n)
 	}
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)
