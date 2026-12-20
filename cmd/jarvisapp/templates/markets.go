@@ -105,6 +105,8 @@ type CollectionView struct {
 	LastTargets, LastPrices, LastFeeds, LastGDELT string
 	NewPoints, NewFeedArticles, NewGDELTArticles  int
 	Errors                                        []string
+	// Backoffs : les flux en recul (refus du site), avec leur reprise.
+	Backoffs []string
 }
 
 // Chart : une courbe de prix déjà mise à l'échelle (voir PriceChart).

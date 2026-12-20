@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -329,5 +330,25 @@ func TestMarkets_ShowsCollectionStatus(t *testing.T) {
 	page := do(s, http.MethodGet, "/markets", nil).Body.String()
 	if !strings.Contains(page, "Collecte") || !strings.Contains(page, "marchés collectés") {
 		t.Error("la page Marchés doit montrer l'état de la collecte")
+	}
+}
+
+// Un flux qui refuse (429) est montré en recul, avec sa reprise.
+func TestMarkets_ShowsFeedInBackoff(t *testing.T) {
+	s, _ := newCollectServer(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	at := time.Now()
+	fixed := func() time.Time { return at }
+	s.Collector = &collect.Collector{Store: s.Collect, Now: fixed,
+		Feeds: &news.RSS{Feeds: []news.Feed{{Name: "CoinDesk", URL: srv.URL}}, HTTP: srv.Client(), Now: fixed}}
+	s.Collector.CollectFeeds(context.Background())
+	page := do(s, http.MethodGet, "/markets", nil).Body.String()
+	for _, want := range []string{"Flux en recul", "CoinDesk : HTTP 429", "reprise le " + at.Add(10*time.Minute).Local().Format("02/01 15:04"), "1 refus d&#39;affilée"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page Marchés : manque %q", want)
+		}
 	}
 }

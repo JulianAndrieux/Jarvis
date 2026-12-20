@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -148,20 +149,30 @@ func dated(s string, seen time.Time) (time.Time, bool) {
 	return seen.UTC(), true
 }
 
-// RSS relève une liste de flux.
+// RSS relève une liste de flux. À utiliser par pointeur : il garde en
+// mémoire le recul des flux qui refusent (voir backoff.go).
 type RSS struct {
 	Feeds []Feed
 	HTTP  *http.Client
 	Now   func() time.Time
+
+	mu      sync.Mutex
+	backoff map[string]*feedBackoff // par URL ; un redémarrage repart de zéro
+}
+
+func (r *RSS) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // FetchAll relève tous les flux en parallèle. Un flux en panne n'empêche
-// pas les autres : son erreur est rendue à part, avec son nom.
+// pas les autres : son erreur est rendue à part, avec son nom. Un flux qui
+// a refusé (429/403) n'est pas redemandé pendant son recul, et ne rend
+// aucune erreur tant qu'il attend : le refus n'est rendu qu'une fois.
 func (r *RSS) FetchAll(ctx context.Context) ([]Article, []error) {
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
+	now := r.now
 	var (
 		mu   sync.Mutex
 		wg   sync.WaitGroup
@@ -169,10 +180,20 @@ func (r *RSS) FetchAll(ctx context.Context) ([]Article, []error) {
 		errs []error
 	)
 	for _, f := range r.Feeds {
+		if r.waiting(f, now()) {
+			continue
+		}
 		wg.Add(1)
 		go func(f Feed) {
 			defer wg.Done()
-			got, err := r.fetch(ctx, f, now())
+			seen := now()
+			got, err := r.fetch(ctx, f, seen)
+			var st *httpStatusError
+			if errors.As(err, &st) {
+				err = r.refused(f, st, seen)
+			} else if err == nil {
+				r.succeeded(f)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -202,6 +223,9 @@ func (r *RSS) fetch(ctx context.Context, f Feed, seen time.Time) ([]Article, err
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if isRefusal(resp.StatusCode) { // corps non lu : rien à en tirer
+		return nil, &httpStatusError{Status: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), seen)}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

@@ -66,6 +66,15 @@ type Status struct {
 	NewPoints, NewFeedArticles, NewGDELTArticles  int
 	Errors                                        []StatusError // la plus récente d'abord
 	Running                                       bool
+	// FeedBackoffs : les flux en recul après un refus (429/403), reprise
+	// la plus proche d'abord. Vide si Feeds n'est pas un BackoffReporter.
+	FeedBackoffs []news.FeedBackoff
+}
+
+// BackoffReporter : facultatif pour un FeedReader (news.RSS l'implémente) —
+// les flux qui ne sont pas redemandés pour l'instant.
+type BackoffReporter interface {
+	Backoffs() []news.FeedBackoff
 }
 
 // Collector relève prix et actualités des cibles. Chaque passe peut être
@@ -134,9 +143,13 @@ func (c *Collector) update(f func(*Status)) {
 // Status : une copie de l'état.
 func (c *Collector) Status() Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	s := c.status
 	s.Errors = append([]StatusError(nil), s.Errors...)
+	c.mu.Unlock()
+	// Hors de c.mu : les verrous du collecteur et des flux ne s'imbriquent pas.
+	if br, ok := c.Feeds.(BackoffReporter); ok {
+		s.FeedBackoffs = append([]news.FeedBackoff(nil), br.Backoffs()...)
+	}
 	return s
 }
 

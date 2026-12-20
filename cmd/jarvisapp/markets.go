@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -400,6 +401,10 @@ func (s *Server) collectionView() *templates.CollectionView {
 	}
 	for _, e := range st.Errors {
 		v.Errors = append(v.Errors, e.At.Local().Format("02/01 15:04")+" — "+e.Message)
+	}
+	for _, b := range st.FeedBackoffs {
+		v.Backoffs = append(v.Backoffs, fmt.Sprintf("%s : HTTP %d, reprise le %s (%d refus d'affilée)",
+			b.Name, b.Status, b.Until.Local().Format("02/01 15:04"), b.Failures))
 	}
 	return v
 }

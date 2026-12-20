@@ -3234,6 +3234,31 @@ décisions : `docs/plan-multi-environnement.md`.
     réel (échec, relance en attente, « redémarrage » par un second
     `Manager` sur le même store, reprise).
 
+- **Ticket « Collecte : espacer les essais d'un flux RSS qui refuse
+  (429/403) » : fait.** Vu le 20/12/2026 : CoinDesk (Vercel, protection
+  anti-robots) répondait 429 à chaque passage (71 refus, aucun succès), et
+  chaque refus écrivait une ligne de journal.
+  - `news.RSS` garde en mémoire un **recul par flux** (par URL ; un
+    redémarrage repart de zéro) : après un 429 ou un 403, le flux n'est
+    plus demandé pendant `10 min × 2^(n−1)`, plafonné à 6 h
+    (`FeedBackoffBase`, `FeedBackoffMax`) ; un `Retry-After` (secondes ou
+    date HTTP) plus long l'emporte, dans la limite du plafond. Un succès
+    remet à zéro ; les autres erreurs (500, réseau, flux illisible) ne
+    changent pas de comportement ; les autres flux ne sont pas ralentis.
+  - Le refus est rendu **une seule fois**, à l'entrée en recul
+    (`RefusedError` : « flux CoinDesk : HTTP 429, prochain essai à
+    21:40 ») ; pendant le recul, rien n'est demandé ni journalisé.
+  - `collect.Status.FeedBackoffs` (interface facultative
+    `BackoffReporter`, `FeedReader` inchangé) ; la page Marchés liste les
+    flux en recul avec leur reprise.
+  - **User-Agent inchangé** (`Jarvis-news/1.0`) : un site qui refuse les
+    robots est respecté, pas contourné.
+  - Testé (horloge injectée, `httptest`) : délai, doublement jusqu'au
+    plafond, 403, 500 sans recul, `Retry-After` (secondes, date, plus
+    court, au-delà du plafond, passé, illisible), remise à zéro, flux sain
+    non ralenti, User-Agent ; collecteur (une seule ligne de journal et une
+    seule erreur sur trois passages, état exposé) ; page Marchés.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`), le flux Google avec un

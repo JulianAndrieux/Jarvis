@@ -351,6 +351,14 @@ templ collectionStatus(c CollectionView) {
 		<p class="muted">
 			Prix : { c.LastPrices } (+{ fmt.Sprint(c.NewPoints) } points) · Flux : { c.LastFeeds } (+{ fmt.Sprint(c.NewFeedArticles) } articles) · GDELT : { c.LastGDELT } (+{ fmt.Sprint(c.NewGDELTArticles) } articles)
 		</p>
+		if len(c.Backoffs) > 0 {
+			<p class="muted">Flux en recul (refus du site, non redemandés avant la reprise) :</p>
+			<ul>
+				for _, b := range c.Backoffs {
+					<li class="muted">{ b }</li>
+				}
+			</ul>
+		}
 		if len(c.Errors) > 0 {
 			<details>
 				<summary class="error">{ fmt.Sprint(len(c.Errors)) } erreur(s) récente(s)</summary>
