@@ -74,13 +74,17 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      l'authentification est désactivée et rien ne sort.
   7. **Marchés Polymarket (`internal/polymarket`, jalon 53) : Jarvis
      interroge l'API publique de Polymarket** (Gamma : marchés et
-     recherche ; CLOB : carnets d'ordres et historique des prix). Décision
+     recherche ; CLOB : carnets d'ordres ; **data-api : historique des
+     prix**, depuis que le CLOB a retiré `/prices-history` — HTTP 410,
+     constaté le 20/12/2026). Décision
      explicite de l'utilisateur (trading depuis le Luxembourg, pays non
      bloqué par Polymarket — liste officielle vérifiée le 01/11/2026).
      Au jalon 53 : lecture seule, sans compte ni clé ; une requête ne porte
-     que le slug ou le jeton demandé, ou le texte d'une recherche. Rien
-     d'autre de Jarvis (documents, emails, notes) n'y part. `--polymarket=
-     false` coupe toute requête. La liste de suivi est stockée dans Atlas,
+     que le slug ou le jeton demandé, ou le texte d'une recherche (une
+     requête d'historique : le jeton, la plage ou l'intervalle, et un
+     curseur de pagination). Rien d'autre de Jarvis (documents, emails,
+     notes) n'y part. `--polymarket=false` coupe toute requête, data-api
+     comprise. La liste de suivi est stockée dans Atlas,
      par environnement (décision de l'utilisateur). Les jalons suivants
      (analyse par Claude avec recherche web, ordres réels) élargiront cette
      exception ; plan et décisions : `docs/plan-polymarket.md`.
@@ -2983,7 +2987,8 @@ décisions : `docs/plan-multi-environnement.md`.
     sur 24 h ; délai de 3 s, jamais d'alerte inventée sur un prix
     illisible). Retour après une action : chemin local seulement.
   - Flags : `--polymarket` (défaut vrai), `--polymarket-gamma-url`,
-    `--polymarket-clob-url`, `--markets-collection`. L'essai à blanc du
+    `--polymarket-clob-url`, `--polymarket-data-url` (ajouté ensuite,
+    historique des prix), `--markets-collection`. L'essai à blanc du
     déploiement et la relecture visuelle gardent la lecture de Polymarket
     (publique) mais écrivent dans `market_watches_check` (test de garde).
   - Validé : tests unitaires et HTTP (`-race`), test réel de l'API,
@@ -3172,6 +3177,17 @@ décisions : `docs/plan-multi-environnement.md`.
     seule), questions sur une base de connaissances au-delà de la recherche
     littérale (le non-goal « pas de RAG » tient toujours), regroupement par
     projet, comptabilité — les morceaux suivants.
+
+- **Ticket « historique des prix migré vers data-api v2 » : fait.** Le CLOB
+  répond désormais 410 à `/prices-history` ; courbes et collecte lisent
+  `https://data-api.polymarket.com/v2/prices-history` (`--polymarket-data-url`).
+  `History` envoie `tokenId` + `interval` ; `HistoryRange` `tokenId`,
+  `start`, `end` et `bucketSeconds=60` (la minute), et écarte le point
+  « prix courant » (`resolution_seconds` 0, hors grille) et ceux hors
+  plage. Pagination (`next_cursor`/`has_more`) suivie jusqu'au bout, 10
+  pages au plus ; curseur absent ou répété : erreur, jamais une série
+  tronquée en silence. `MaxRangeSpan` reste 7 j (la data-api en accepte
+  15). Fixture : la réponse réelle du 20/12/2026.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

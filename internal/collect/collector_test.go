@@ -173,7 +173,7 @@ func TestCollector_CollectPrices_BackfillThenIncremental(t *testing.T) {
 	}
 }
 
-// Une plage de rattrapage plus longue que ce que le CLOB accepte est
+// Une plage de rattrapage plus longue que ce que la data-api accepte est
 // découpée.
 func TestCollector_CollectPrices_SplitsLongRanges(t *testing.T) {
 	c, _, pm := newCollector(t)

@@ -25,8 +25,8 @@ var DefaultTags = []string{"politics", "geopolitics", "economy", "fed", "crypto"
 
 const (
 	// DefaultBackfill : la profondeur de la première collecte d'une cible
-	// (prix à la minute et GDELT). L'historique à la minute du CLOB remonte
-	// au moins à 60 jours (constaté) ; GDELT à 3 mois.
+	// (prix à la minute et GDELT). L'historique à la minute (data-api de
+	// Polymarket, ex-CLOB) remonte au moins à 60 jours (constaté) ; GDELT à 3 mois.
 	DefaultBackfill = 30 * 24 * time.Hour
 	// staleAfter : une cible qui n'a pas été revue dans les catégories ni
 	// dans une liste de suivi depuis ce délai n'est plus collectée.
@@ -239,8 +239,8 @@ func (c *Collector) RefreshTargets(ctx context.Context) (int, error) {
 }
 
 // CollectPrices : pour chaque cible, l'historique à la minute depuis le
-// dernier point connu (ou depuis Backfill), en tranches acceptées par le
-// CLOB.
+// dernier point connu (ou depuis Backfill), en tranches acceptées par la
+// data-api de Polymarket.
 func (c *Collector) CollectPrices(ctx context.Context) (int, error) {
 	ts, err := c.active(ctx)
 	if err != nil {

@@ -52,8 +52,9 @@ témoin du jalon 56 sur la courbe seule, avec Chronos-2 et la référence
 naïve (« le prix ne bouge pas ») — une cote d'événement bouge sur
 l'actualité, pas sur son passé.
 
-- **54 — Collecte** (fait) : prix à la minute (l'historique du CLOB remonte
-  au moins à 60 jours), actualités GDELT + RSS rattachées par mots-clés.
+- **54 — Collecte** (fait) : prix à la minute (l'historique remonte au moins
+  à 60 jours ; lu sur la data-api v2 depuis que le CLOB a retiré
+  `/prices-history`, HTTP 410 le 20/12/2026), actualités GDELT + RSS rattachées par mots-clés.
 - **55 — Étude d'impact** : mouvement à +1 min, +5 min, +1 h, +24 h après
   chaque annonce ; délai d'intégration ; sur/sous-réaction ; par catégorie
   et par liquidité. Décide s'il y a une fenêtre.

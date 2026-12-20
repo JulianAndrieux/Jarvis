@@ -15,18 +15,35 @@ import (
 
 const (
 	DefaultGammaURL = "https://gamma-api.polymarket.com"
-	DefaultClobURL  = "https://clob.polymarket.com"
+	// DefaultClobURL : le CLOB, pour les carnets d'ordres seulement (il a
+	// retiré /prices-history : HTTP 410, constaté le 20/12/2026).
+	DefaultClobURL = "https://clob.polymarket.com"
+	// DefaultDataURL : la data-api, qui sert l'historique des prix (v2).
+	DefaultDataURL = "https://data-api.polymarket.com"
+	historyPath    = "/v2/prices-history"
+	// maxHistoryPages : au-delà, l'historique est abandonné avec une erreur
+	// plutôt que suivi sans fin (7 jours à la minute tiennent en 2 pages de
+	// 10 000 points).
+	maxHistoryPages = 10
 	// maxBody : une réponse plus grosse est refusée plutôt que lue en
 	// mémoire sans limite.
 	maxBody = 16 << 20
 )
 
-// HTTPClient lit l'API publique de Polymarket. GammaURL et ClobURL vides
-// prennent les adresses officielles.
+// HTTPClient lit l'API publique de Polymarket. GammaURL, ClobURL et DataURL
+// vides prennent les adresses officielles.
 type HTTPClient struct {
 	GammaURL string
 	ClobURL  string
+	DataURL  string
 	HTTP     *http.Client
+}
+
+func (c *HTTPClient) data() string {
+	if c.DataURL == "" {
+		return DefaultDataURL
+	}
+	return strings.TrimRight(c.DataURL, "/")
 }
 
 func (c *HTTPClient) gamma() string {
@@ -149,20 +166,93 @@ func (c *HTTPClient) History(ctx context.Context, tokenID string, iv Interval) (
 	if !ValidInterval(iv) {
 		return nil, fmt.Errorf("%w : intervalle %q", ErrInvalidID, iv)
 	}
-	var resp struct {
-		History []struct {
-			T int64   `json:"t"`
-			P float64 `json:"p"`
-		} `json:"history"`
-	}
-	q := url.Values{"market": {tokenID}, "interval": {string(iv)}, "fidelity": {fidelity[iv]}}
-	if err := c.get(ctx, c.clob(), "/prices-history", q, &resp); err != nil {
+	pts, err := c.fetchHistory(ctx, url.Values{"tokenId": {tokenID}, "interval": {string(iv)}})
+	if err != nil {
 		return nil, err
 	}
-	out := make([]PricePoint, 0, len(resp.History))
-	for _, h := range resp.History {
-		out = append(out, PricePoint{At: time.Unix(h.T, 0).UTC(), Price: h.P})
+	out := make([]PricePoint, 0, len(pts))
+	for _, p := range pts {
+		out = append(out, PricePoint{At: p.At, Price: p.Price})
 	}
+	return out, nil
+}
+
+// historyPage : une page de GET /v2/prices-history de la data-api.
+type historyPage struct {
+	Data []struct {
+		Timestamp  int64   `json:"timestamp"`
+		Price      flexNum `json:"price"`
+		Resolution int64   `json:"resolution_seconds"`
+	} `json:"data"`
+	Pagination struct {
+		HasMore    bool          `json:"has_more"`
+		NextCursor historyCursor `json:"next_cursor"`
+	} `json:"pagination"`
+}
+
+// historyCursor : le curseur de pagination. Seul null a été observé ; une
+// chaîne ou un nombre sont acceptés, toute autre forme est une erreur.
+type historyCursor string
+
+func (h *historyCursor) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	switch {
+	case s == "null":
+		*h = ""
+	case strings.HasPrefix(s, `"`):
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*h = historyCursor(v)
+	default:
+		var n json.Number
+		if err := json.Unmarshal(b, &n); err != nil {
+			return fmt.Errorf("curseur illisible %s", b)
+		}
+		*h = historyCursor(n.String())
+	}
+	return nil
+}
+
+type historyPoint struct {
+	At         time.Time
+	Price      float64
+	Resolution int64
+}
+
+// fetchHistory suit la pagination de la data-api jusqu'au bout, au plus
+// maxHistoryPages pages : une pagination qui ne finit pas, ou qui n'avance
+// plus, est une erreur — jamais une série tronquée en silence.
+func (c *HTTPClient) fetchHistory(ctx context.Context, q url.Values) ([]historyPoint, error) {
+	var out []historyPoint
+	seen := map[string]bool{}
+	cur := ""
+	for page := 0; ; page++ {
+		if page == maxHistoryPages {
+			return nil, fmt.Errorf("polymarket: historique de plus de %d pages, abandonné", maxHistoryPages)
+		}
+		if cur != "" {
+			q.Set("cursor", cur)
+		}
+		var p historyPage
+		if err := c.get(ctx, c.data(), historyPath, q, &p); err != nil {
+			return nil, err
+		}
+		for _, d := range p.Data {
+			out = append(out, historyPoint{At: time.Unix(d.Timestamp, 0).UTC(), Price: num(d.Price), Resolution: d.Resolution})
+		}
+		if !p.Pagination.HasMore {
+			break
+		}
+		next := string(p.Pagination.NextCursor)
+		if next == "" || seen[next] {
+			return nil, fmt.Errorf("polymarket: pagination de l'historique sans curseur nouveau")
+		}
+		seen[next] = true
+		cur = next
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out, nil
 }
 
@@ -188,19 +278,26 @@ func (c *HTTPClient) HistoryRange(ctx context.Context, tokenID string, from, to 
 	if !to.After(from) || to.Sub(from) > MaxRangeSpan {
 		return nil, fmt.Errorf("polymarket: plage d'historique invalide (%s → %s, %s au plus)", from.Format(time.RFC3339), to.Format(time.RFC3339), MaxRangeSpan)
 	}
-	var resp struct {
-		History []struct {
-			T int64   `json:"t"`
-			P float64 `json:"p"`
-		} `json:"history"`
+	q := url.Values{
+		"tokenId":       {tokenID},
+		"start":         {strconv.FormatInt(from.Unix(), 10)},
+		"end":           {strconv.FormatInt(to.Unix(), 10)},
+		"bucketSeconds": {"60"},
 	}
-	q := url.Values{"market": {tokenID}, "startTs": {strconv.FormatInt(from.Unix(), 10)}, "endTs": {strconv.FormatInt(to.Unix(), 10)}, "fidelity": {"1"}}
-	if err := c.get(ctx, c.clob(), "/prices-history", q, &resp); err != nil {
+	pts, err := c.fetchHistory(ctx, q)
+	if err != nil {
 		return nil, err
 	}
-	out := make([]PricePoint, 0, len(resp.History))
-	for _, h := range resp.History {
-		out = append(out, PricePoint{At: time.Unix(h.T, 0).UTC(), Price: h.P})
+	lo := from.Truncate(time.Second)
+	out := make([]PricePoint, 0, len(pts))
+	for _, p := range pts {
+		// Le dernier point peut être le prix courant (resolution_seconds 0),
+		// horodaté hors de la grille des minutes : la série à la minute de la
+		// collecte ne le garde pas — le passage suivant aura sa minute.
+		if p.Resolution == 0 || p.At.Before(lo) || p.At.After(to) {
+			continue
+		}
+		out = append(out, PricePoint{At: p.At, Price: p.Price})
 	}
 	return out, nil
 }

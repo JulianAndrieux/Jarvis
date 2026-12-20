@@ -112,7 +112,8 @@ func main() {
 	collectTags := flag.String("collect-tags", strings.Join(collect.DefaultTags, ","), "Catégories Polymarket collectées (tags Gamma, séparés par des virgules)")
 	collectPerTag := flag.Int("collect-per-tag", 10, "Événements les plus actifs collectés par catégorie")
 	collectBackfill := flag.Duration("collect-backfill", collect.DefaultBackfill, "Profondeur de la première collecte d'un marché (prix à la minute, GDELT)")
-	polymarketClob := flag.String("polymarket-clob-url", polymarket.DefaultClobURL, "API CLOB de Polymarket (carnets d'ordres, historique des prix)")
+	polymarketClob := flag.String("polymarket-clob-url", polymarket.DefaultClobURL, "API CLOB de Polymarket (carnets d'ordres)")
+	polymarketData := flag.String("polymarket-data-url", polymarket.DefaultDataURL, "API data de Polymarket (historique des prix : courbes et collecte à la minute)")
 	changesCollection := flag.String("changes-collection", "changes", "Collection MongoDB du journal des modifications (onglet Activité)")
 	changesetCollection := flag.String("changeset-collection", "changeset", "Collection MongoDB des modifications en attente de commit (onglet Changements) ; vide = écritures directes, sans changeset")
 	changesetAutoCommit := flag.Bool("changeset-auto-commit", true, "Applique les modifications en attente dès qu'elles sont enregistrées (les conflits restent sur l'onglet Changements) ; faux = commit manuel")
@@ -565,11 +566,11 @@ func main() {
 	srv := &Server{Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
-			GammaURL: *polymarketGamma, ClobURL: *polymarketClob,
+			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
 			HTTP: &http.Client{Timeout: 20 * time.Second},
 		}}
 		srv.Trading = tradingStore
-		log.Printf("jarvisapp: onglet Marchés actif (lecture seule de %s et %s)", *polymarketGamma, *polymarketClob)
+		log.Printf("jarvisapp: onglet Marchés actif (lecture seule de %s, %s et %s)", *polymarketGamma, *polymarketClob, *polymarketData)
 		if *collectOn {
 			feeds, err := news.ParseFeedList(*newsFeeds)
 			if err != nil {
@@ -584,7 +585,7 @@ func main() {
 			collector := &collect.Collector{
 				Store: collectStore,
 				// Sans cache : la collecte lit des plages, l'affichage des instantanés.
-				Market:   &polymarket.HTTPClient{GammaURL: *polymarketGamma, ClobURL: *polymarketClob, HTTP: &http.Client{Timeout: 60 * time.Second}},
+				Market:   &polymarket.HTTPClient{GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData, HTTP: &http.Client{Timeout: 60 * time.Second}},
 				Feeds:    &news.RSS{Feeds: feeds, HTTP: &http.Client{Timeout: 30 * time.Second}},
 				Keywords: collect.LLMKeywords{LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MarketKeywords)},
 				Acquire: func(ctx context.Context) (func(), error) {

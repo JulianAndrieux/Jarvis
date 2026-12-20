@@ -1,5 +1,6 @@
 // Package polymarket lit les marchés publics de Polymarket : marchés et
-// événements (API Gamma), carnets d'ordres et historique des prix (CLOB).
+// événements (API Gamma), carnets d'ordres (CLOB) et historique des prix
+// (data-api).
 //
 // Lecture seule, sans compte ni clé (jalon 53) : rien de ce paquet ne
 // peut passer un ordre. C'est la septième exception à « aucune donnée ne
@@ -152,9 +153,9 @@ const (
 // Intervals : ceux que l'interface propose, du plus court au plus long.
 var Intervals = []Interval{Interval1D, Interval1W, Interval1M, IntervalMax}
 
-// fidelity : résolution demandée au CLOB, en minutes — de quoi tracer une
-// courbe lisible sans rapatrier des milliers de points.
-var fidelity = map[Interval]string{Interval1D: "10", Interval1W: "60", Interval1M: "240", IntervalMax: "1440"}
+// validIntervals : les intervalles acceptés par la data-api (1d, 1w, 1m et
+// max constatés le 20/12/2026).
+var validIntervals = map[Interval]bool{Interval1D: true, Interval1W: true, Interval1M: true, IntervalMax: true}
 
 // Client : ce que Jarvis lit de Polymarket.
 type Client interface {
@@ -169,13 +170,13 @@ type Client interface {
 	// « fed », « crypto »…), les plus actifs sur 24 h d'abord.
 	EventsByTag(ctx context.Context, tag string, limit int) ([]Event, error)
 	// HistoryRange : l'historique à la minute de [from, to], plage de
-	// MaxRangeSpan au plus (limite du CLOB).
+	// MaxRangeSpan au plus (data-api, pagination suivie).
 	HistoryRange(ctx context.Context, tokenID string, from, to time.Time) ([]PricePoint, error)
 }
 
-// MaxRangeSpan : la plus longue plage d'historique à la minute que le CLOB
-// accepte en une requête (constaté : 7 jours passent, 20 jours sont
-// refusés — « interval is too long »).
+// MaxRangeSpan : la plus longue plage d'historique à la minute demandée en
+// une fois. La data-api accepte 15 jours au plus (constaté le 20/12/2026 ;
+// l'ancien CLOB, 7) : 7 jours restent une marge, et tiennent en 2 pages.
 const MaxRangeSpan = 7 * 24 * time.Hour
 
 // ErrInvalidID : identifiant (slug, jeton, intervalle) refusé avant tout
@@ -198,4 +199,4 @@ func ValidTokenID(s string) bool { return tokenRe.MatchString(s) }
 func ValidTag(s string) bool { return len(s) <= 100 && slugRe.MatchString(s) }
 
 // ValidInterval : un intervalle connu.
-func ValidInterval(iv Interval) bool { _, ok := fidelity[iv]; return ok }
+func ValidInterval(iv Interval) bool { return validIntervals[iv] }

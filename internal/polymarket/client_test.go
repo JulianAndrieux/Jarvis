@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// fixture : réponses réelles de l'API (novembre 2026), réduites — voir
-// testdata/. Les tests ne dépendent jamais du réseau.
+// fixture : réponses réelles de l'API (novembre 2026 ; historique v2 de la
+// data-api le 20/12/2026), réduites — voir testdata/. Les tests ne dépendent jamais du réseau.
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + name)
@@ -23,7 +23,7 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
-// fakeAPI sert Gamma et le CLOB sur un seul serveur, et note chaque requête.
+// fakeAPI sert Gamma, le CLOB et la data-api sur un seul serveur, et note chaque requête.
 func fakeAPI(t *testing.T, routes map[string][]byte) (*HTTPClient, *[]*http.Request) {
 	t.Helper()
 	var seen []*http.Request
@@ -38,7 +38,7 @@ func fakeAPI(t *testing.T, routes map[string][]byte) (*HTTPClient, *[]*http.Requ
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
-	return &HTTPClient{GammaURL: srv.URL + "/gamma", ClobURL: srv.URL + "/clob", HTTP: srv.Client()}, &seen
+	return &HTTPClient{GammaURL: srv.URL + "/gamma", ClobURL: srv.URL + "/clob", DataURL: srv.URL + "/data", HTTP: srv.Client()}, &seen
 }
 
 func TestHTTPClient_Market_DecodesStringEncodedFields(t *testing.T) {
@@ -111,6 +111,10 @@ func TestHTTPClient_RejectsMalformedIdentifiers(t *testing.T) {
 		}
 		if _, err := c.History(ctx, tok, Interval1W); !errors.Is(err, ErrInvalidID) {
 			t.Errorf("History(%q) = %v, veut ErrInvalidID", tok, err)
+		}
+		from := time.Unix(1797700000, 0)
+		if _, err := c.HistoryRange(ctx, tok, from, from.Add(time.Hour)); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("HistoryRange(%q) = %v, veut ErrInvalidID", tok, err)
 		}
 	}
 	if len(*seen) != 0 {
@@ -186,20 +190,184 @@ func TestHTTPClient_Book_BestPriceFirst(t *testing.T) {
 }
 
 func TestHTTPClient_History(t *testing.T) {
-	c, seen := fakeAPI(t, map[string][]byte{"/clob/prices-history": fixture(t, "history.json")})
+	c, seen := fakeAPI(t, map[string][]byte{"/data/v2/prices-history": fixture(t, "history_v2.json")})
 	pts, err := c.History(context.Background(), "123", Interval1W)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(*seen) != 1 || (*seen)[0].URL.Path != "/data/v2/prices-history" {
+		t.Fatalf("requêtes = %v", *seen)
+	}
 	q := (*seen)[0].URL.Query()
-	if q.Get("market") != "123" || q.Get("interval") != "1w" || q.Get("fidelity") == "" {
+	if q.Get("tokenId") != "123" || q.Get("interval") != "1w" {
 		t.Errorf("requête = %v", q)
 	}
-	if len(pts) != 8 || pts[0].Price != 0.0285 || pts[0].At.Unix() != 1792994440 {
+	for _, k := range []string{"market", "fidelity", "token_id", "start", "end"} {
+		if _, ok := q[k]; ok {
+			t.Errorf("paramètre %q envoyé : %v", k, q)
+		}
+	}
+	// Le prix courant (resolution_seconds 0) est gardé pour l'affichage.
+	if len(pts) != 3 || pts[0].Price != 0.315 || pts[0].At.Unix() != 1797705180 || pts[2].At.Unix() != 1797774850 {
 		t.Fatalf("points = %+v", pts)
 	}
 	if _, err := c.History(context.Background(), "123", Interval("5y")); !errors.Is(err, ErrInvalidID) {
 		t.Errorf("intervalle inconnu = %v, veut ErrInvalidID", err)
+	}
+	for _, iv := range Intervals {
+		if !ValidInterval(iv) {
+			t.Errorf("ValidInterval(%q) = false", iv)
+		}
+	}
+}
+
+// historyServer : une data-api dont chaque réponse est produite par
+// page(n, requête), n comptant les requêtes à partir de 0.
+func historyServer(t *testing.T, page func(n int, r *http.Request) string) (*HTTPClient, *[]*http.Request) {
+	t.Helper()
+	var seen []*http.Request
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := len(seen)
+		seen = append(seen, r)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(page(n, r)))
+	}))
+	t.Cleanup(srv.Close)
+	return &HTTPClient{DataURL: srv.URL, HTTP: srv.Client()}, &seen
+}
+
+func pointJSON(ts int64, price float64, res int) string {
+	return fmt.Sprintf(`{"timestamp":%d,"price":%v,"resolution_seconds":%d}`, ts, price, res)
+}
+
+func TestHTTPClient_HistoryRange_DropsPointsOutsideRange(t *testing.T) {
+	from := time.Unix(1797700000, 0)
+	to := from.Add(time.Hour)
+	c, _ := historyServer(t, func(int, *http.Request) string {
+		return `{"data":[` + pointJSON(from.Unix()-60, 0.1, 60) + "," + pointJSON(from.Unix(), 0.2, 60) + "," +
+			pointJSON(to.Unix(), 0.3, 60) + "," + pointJSON(to.Unix()+60, 0.4, 60) + `],"pagination":{"has_more":false,"next_cursor":null}}`
+	})
+	pts, err := c.HistoryRange(context.Background(), "123", from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pts) != 2 || pts[0].Price != 0.2 || pts[1].Price != 0.3 {
+		t.Fatalf("points = %+v", pts)
+	}
+}
+
+func TestHTTPClient_HistoryRange_FollowsPagination(t *testing.T) {
+	from := time.Unix(1797700000, 0)
+	to := from.Add(24 * time.Hour)
+	for _, cursor := range []struct{ json, want string }{{`"abc"`, "abc"}, {`42`, "42"}} {
+		c, seen := historyServer(t, func(n int, r *http.Request) string {
+			if r.URL.Query().Get("cursor") == "" {
+				// Page servie dans le désordre : le client trie.
+				return `{"data":[` + pointJSON(from.Unix()+120, 0.3, 60) + "," + pointJSON(from.Unix()+60, 0.2, 60) +
+					`],"pagination":{"limit":2,"offset":0,"has_more":true,"next_cursor":` + cursor.json + `}}`
+			}
+			return `{"data":[` + pointJSON(from.Unix(), 0.1, 60) + `],"pagination":{"limit":2,"offset":2,"has_more":false,"next_cursor":null}}`
+		})
+		pts, err := c.HistoryRange(context.Background(), "123", from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(*seen) != 2 {
+			t.Fatalf("%d requêtes, veut 2", len(*seen))
+		}
+		q0, q1 := (*seen)[0].URL.Query(), (*seen)[1].URL.Query()
+		if _, ok := q0["cursor"]; ok {
+			t.Errorf("première page avec un curseur : %v", q0)
+		}
+		if q1.Get("cursor") != cursor.want {
+			t.Errorf("curseur = %q, veut %q", q1.Get("cursor"), cursor.want)
+		}
+		want := fmt.Sprintf("[123] [%d] [%d] [60]", from.Unix(), to.Unix())
+		for _, q := range []map[string][]string{q0, q1} {
+			if got := fmt.Sprint(q["tokenId"], " ", q["start"], " ", q["end"], " ", q["bucketSeconds"]); got != want {
+				t.Errorf("requête = %v (%s, veut %s)", q, got, want)
+			}
+			for _, k := range []string{"market", "fidelity", "startTs", "endTs"} {
+				if _, ok := q[k]; ok {
+					t.Errorf("paramètre %q envoyé : %v", k, q)
+				}
+			}
+		}
+		if len(pts) != 3 || pts[0].Price != 0.1 || pts[1].Price != 0.2 || pts[2].Price != 0.3 {
+			t.Fatalf("points = %+v", pts)
+		}
+	}
+}
+
+func TestHTTPClient_HistoryRange_PageLimit(t *testing.T) {
+	from := time.Unix(1797700000, 0)
+	c, seen := historyServer(t, func(n int, _ *http.Request) string {
+		return `{"data":[` + pointJSON(from.Unix()+int64(n)*60, 0.1, 60) + `],"pagination":{"has_more":true,"next_cursor":"` + fmt.Sprint(n) + `"}}`
+	})
+	_, err := c.HistoryRange(context.Background(), "123", from, from.Add(24*time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "pages") {
+		t.Fatalf("err = %v, veut une erreur de limite de pages", err)
+	}
+	if len(*seen) != maxHistoryPages {
+		t.Errorf("%d requêtes, veut %d", len(*seen), maxHistoryPages)
+	}
+}
+
+func TestHTTPClient_History_CursorWithoutProgressIsAnError(t *testing.T) {
+	c, seen := historyServer(t, func(int, *http.Request) string {
+		return `{"data":[],"pagination":{"has_more":true,"next_cursor":null}}`
+	})
+	if _, err := c.History(context.Background(), "123", Interval1D); err == nil {
+		t.Error("has_more sans curseur doit être une erreur")
+	}
+	if len(*seen) != 1 {
+		t.Errorf("%d requêtes, veut 1", len(*seen))
+	}
+	c, seen = historyServer(t, func(int, *http.Request) string {
+		return `{"data":[],"pagination":{"has_more":true,"next_cursor":"same"}}`
+	})
+	if _, err := c.History(context.Background(), "123", Interval1D); err == nil {
+		t.Error("un curseur répété doit être une erreur")
+	}
+	if len(*seen) != 2 {
+		t.Errorf("%d requêtes, veut 2", len(*seen))
+	}
+	c, _ = historyServer(t, func(int, *http.Request) string {
+		return `{"data":[],"pagination":{"has_more":true,"next_cursor":{"x":1}}}`
+	})
+	if _, err := c.History(context.Background(), "123", Interval1D); err == nil {
+		t.Error("un curseur illisible doit être une erreur")
+	}
+}
+
+func TestHTTPClient_History_HTTPErrorKeepsMessage(t *testing.T) {
+	from := time.Unix(1797700000, 0)
+	cases := []struct {
+		status int
+		body   string
+		want   []string
+		call   func(c *HTTPClient) error
+	}{
+		{400, `{"error":"'start' to 'end' must span at most 15 days"}`, []string{"400", "must span at most 15 days"}, func(c *HTTPClient) error {
+			_, err := c.HistoryRange(context.Background(), "123", from, from.Add(time.Hour))
+			return err
+		}},
+		{410, `{"error":"CLOB price history has been retired","migration":"https://data-api.polymarket.com/v2/prices-history"}`, []string{"410", "retired"}, func(c *HTTPClient) error {
+			_, err := c.History(context.Background(), "123", Interval1D)
+			return err
+		}},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, tc.body, tc.status)
+		}))
+		err := tc.call(&HTTPClient{DataURL: srv.URL, HTTP: srv.Client()})
+		srv.Close()
+		for _, w := range tc.want {
+			if err == nil || !strings.Contains(err.Error(), w) {
+				t.Errorf("err = %v, veut %q", err, w)
+			}
+		}
 	}
 }
 
@@ -257,19 +425,35 @@ func TestHTTPClient_EventsByTag(t *testing.T) {
 }
 
 // L'historique à la minute d'une plage (constaté sur l'API réelle : une
-// minute de résolution jusqu'à 60 jours en arrière, plage de 7 jours au
-// plus, refus au-delà).
+// minute de résolution jusqu'à 60 jours en arrière). Lu sur la data-api v2
+// depuis que le CLOB a retiré /prices-history (HTTP 410, 20/12/2026).
 func TestHTTPClient_HistoryRange(t *testing.T) {
-	c, seen := fakeAPI(t, map[string][]byte{"/clob/prices-history": fixture(t, "history.json")})
-	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	pts, err := c.HistoryRange(context.Background(), "123", from, from.Add(24*time.Hour))
-	if err != nil || len(pts) != 8 {
+	c, seen := fakeAPI(t, map[string][]byte{"/data/v2/prices-history": fixture(t, "history_v2.json")})
+	from := time.Unix(1797700000, 0)
+	to := from.Add(24 * time.Hour)
+	pts, err := c.HistoryRange(context.Background(), "123", from, to)
+	// Le point « prix courant » (resolution_seconds 0) est écarté.
+	if err != nil || len(pts) != 2 {
 		t.Fatalf("%d %v", len(pts), err)
 	}
+	if pts[0].At.Unix() != 1797705180 || pts[1].At.Unix() != 1797705300 {
+		t.Errorf("points = %+v", pts)
+	}
 	q := (*seen)[0].URL.Query()
-	if q.Get("market") != "123" || q.Get("fidelity") != "1" || q.Get("startTs") != fmt.Sprint(from.Unix()) || q.Get("endTs") != fmt.Sprint(from.Add(24*time.Hour).Unix()) {
+	if q.Get("tokenId") != "123" || q.Get("bucketSeconds") != "60" || q.Get("start") != fmt.Sprint(from.Unix()) || q.Get("end") != fmt.Sprint(to.Unix()) {
 		t.Errorf("requête = %v", q)
 	}
+	for _, k := range []string{"market", "fidelity", "startTs", "endTs", "cursor"} {
+		if _, ok := q[k]; ok {
+			t.Errorf("paramètre %q envoyé : %v", k, q)
+		}
+	}
+	n := len(*seen)
+	defer func() {
+		if len(*seen) != n {
+			t.Errorf("%d requêtes envoyées pour des plages refusées", len(*seen)-n)
+		}
+	}()
 	if _, err := c.HistoryRange(context.Background(), "123", from, from.Add(8*24*time.Hour)); err == nil {
 		t.Error("une plage de plus de 7 jours doit être refusée avant l'appel")
 	}

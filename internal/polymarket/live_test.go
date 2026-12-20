@@ -55,5 +55,16 @@ func TestLive_SearchMarketBookHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%s : %s %.3f, %d achats / %d ventes, %d points sur 24 h", got.Slug, got.Outcomes[0].Name, got.Outcomes[0].Price, len(b.Bids), len(b.Asks), len(pts))
+	to := time.Now()
+	from := to.Add(-2 * time.Hour)
+	minutes, err := c.HistoryRange(ctx, got.Outcomes[0].TokenID, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range minutes {
+		if p.At.Before(from.Truncate(time.Second)) || p.At.After(to) || p.At.Unix()%60 != 0 {
+			t.Errorf("point hors plage ou hors de la minute : %v", p.At)
+		}
+	}
+	t.Logf("%s : %s %.3f, %d achats / %d ventes, %d points sur 24 h, %d minutes sur 2 h", got.Slug, got.Outcomes[0].Name, got.Outcomes[0].Price, len(b.Bids), len(b.Asks), len(pts), len(minutes))
 }
