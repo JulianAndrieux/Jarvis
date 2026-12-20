@@ -60,6 +60,14 @@ func (s *MongoStore) Create(ctx context.Context, c Conversation) error {
 		return err
 	}
 	c.Env, c.User = s.scope.Env, s.scope.User
+	// Une tranche nil s'encode en null, et $push refuse un champ null :
+	// la première question d'une conversation neuve échouait (vu sur Atlas).
+	if c.Messages == nil {
+		c.Messages = []Message{}
+	}
+	if c.Live == nil {
+		c.Live = []Step{}
+	}
 	if _, err := s.Conversations.InsertOne(ctx, c); err != nil {
 		return fmt.Errorf("assistant: créer %s : %w", c.ID, err)
 	}
