@@ -55,7 +55,7 @@ func (a Assistant) Run(ctx context.Context, req assistant.Request) (assistant.Re
 		return assistant.Reply{}, fmt.Errorf("claude code : configuration des outils : %w", err)
 	}
 	res, err := a.Runner.Run(ctx, Request{
-		Dir: dir, Prompt: req.Prompt, PromptOnStdin: true,
+		Dir: dir, Prompt: req.Prompt,
 		SystemPrompt: req.System, NoBuiltins: true, MCPConfig: configPath,
 		Tools: []string{"mcp__" + toolServer + "__*"},
 	}, func(tickets.AgentStep) {}) // les outils de Jarvis notent eux-mêmes ce qu'ils font

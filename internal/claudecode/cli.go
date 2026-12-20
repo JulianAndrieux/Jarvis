@@ -46,10 +46,6 @@ type Request struct {
 	// MCPConfig : fichier de configuration des serveurs d'outils offerts
 	// à cette session ("" : aucun).
 	MCPConfig string
-	// PromptOnStdin : le prompt passe par l'entrée standard plutôt qu'en
-	// argument — un argument se lit dans la liste des processus, et la
-	// demande de l'assistant porte la conversation de l'utilisateur.
-	PromptOnStdin bool
 }
 
 // Result : la fin d'une session.
@@ -78,10 +74,11 @@ func (c CLI) args(req Request) []string {
 	if req.Edit {
 		mode = "acceptEdits"
 	}
+	// La demande (req.Prompt) n'est jamais un argument : elle passe par
+	// l'entrée standard (Run). Un argument est limité à 128 Kio sous Linux
+	// — la relecture d'un gros diff échouait (« argument list too long ») —
+	// et se lit dans la liste des processus.
 	args := []string{"-p"}
-	if !req.PromptOnStdin {
-		args = append(args, req.Prompt)
-	}
 	args = append(args,
 		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
@@ -126,9 +123,7 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	}
 	cmd := exec.CommandContext(ctx, bin, c.args(req)...)
 	cmd.Dir = req.Dir
-	if req.PromptOnStdin {
-		cmd.Stdin = strings.NewReader(req.Prompt)
-	}
+	cmd.Stdin = strings.NewReader(req.Prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
