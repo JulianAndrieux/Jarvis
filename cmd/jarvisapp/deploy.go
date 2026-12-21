@@ -97,11 +97,15 @@ func busyReason(jobs *webapp.JobManager, tm *tickets.Manager) func(ctx context.C
 		var reasons []string
 		n := 0
 		for _, st := range []webapp.Status{webapp.StatusRunning, webapp.StatusPending} {
-			l, err := jobs.List(ctx, webapp.ListQuery{Status: st, SummaryOnly: true})
+			// Les indexations de l'import en masse ne comptent pas : sans
+			// modèle, elles sont relancées au redémarrage (RecoverOrphaned),
+			// et un import de milliers de fichiers bloquerait sinon tout
+			// déploiement pendant des heures.
+			c, err := jobs.Count(ctx, webapp.ListQuery{Status: st, ExcludeIndexOnly: true})
 			if err != nil {
 				return "état des documents inconnu : " + err.Error()
 			}
-			n += len(l)
+			n += c
 		}
 		if n > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d document(s) en traitement", n))

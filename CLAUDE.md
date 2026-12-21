@@ -34,7 +34,14 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      résultats), au nom de la simplicité de l'infrastructure ; l'utilisateur
      prévoit à terme plusieurs providers cloud européens + une copie locale
      à intervalle régulier (infrastructure non détaillée ici, à documenter
-     quand elle sera précisée). La CLI (`jarvis`/`jarvis process`) et
+     quand elle sera précisée). **Précisé le 20/12/2026 (ticket « Import
+     en masse ») : les documents du PC Windows — dossiers Google Drive,
+     Nextcloud, OneDrive personnel, OneDrive professionnel,
+     Téléchargements, iCloud (~17 000 documents, 15-20 Go) — sont copiés
+     dans Atlas (GridFS), décision explicite de l'utilisateur, dossier
+     professionnel compris.** Ils sont importés en mode « stocker et
+     indexer » : aucune inférence à l'import ; le traitement IA (local)
+     se lance à la demande. La CLI (`jarvis`/`jarvis process`) et
      `internal/store` (JSON sur disque) restent, eux, 100% locaux et
      inchangés — cette exception ne concerne que le flux web.
   3. **Notes et tâches (`internal/notes`, jalon 32) : stockées dans
@@ -373,7 +380,9 @@ module pour le navigateur de code, vide = répertoire courant),
 `--watch-dir`/`--watch-interval` (ingestion automatique de PDF déposés
 dans un dossier, jalon 16 ; vide = désactivée), `--concurrency` (pages
 traitées en parallèle par document, VLM et extraction — défaut 4, aligné
-sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21).
+sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21),
+`--index-concurrency` (imports « stocker et indexer » simultanés, sans
+modèle, 1 ou 2 — ticket « Import en masse »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -3258,6 +3267,99 @@ décisions : `docs/plan-multi-environnement.md`.
     court, au-delà du plafond, passé, illisible), remise à zéro, flux sain
     non ralenti, User-Agent ; collecteur (une seule ligne de journal et une
     seule erreur sur trois passages, état exposé) ; page Marchés.
+
+- **Ticket « Import en masse : stocker et indexer sans les modèles,
+  traitement IA à la demande » : fait, contrat Mongo validé sur Atlas.**
+  Préparation de l'import des ~17 000 documents du PC (cf. exception 2) :
+  le traitement complet prendrait des semaines de calcul et bloquerait le
+  tri des emails.
+  - **Mode « stocker et indexer »** (`mode=index` sur `POST /jobs`, case
+    dans Importer, champ « Dossier ») : `JobManager.SubmitIndexOnly` —
+    stockage GridFS, conversion en PDF, miniature, puis
+    `pipeline.Pipeline.Index` (**triage seul** : texte natif cherchable,
+    `Result.Pages`/`SearchText`). Ni VLM, ni LLM, ni file des modèles.
+    **File d'indexation séparée et bornée** (`--index-concurrency`, 1 par
+    défaut, 2 au plus) et **sa propre instance LibreOffice** (profil
+    `jarvis-libreoffice-bulk` : le convertisseur sérialise ses conversions,
+    un document importé à la main n'attend donc pas derrière l'import en
+    masse). Un job en attente ne garde pas ses octets en mémoire.
+  - **Statut `indexed`** (« Indexé ») et `Job.OCRPages` (pages sans texte
+    natif, `pipeline.PagesNeedingOCR`) : fiche « N page(s) à lire par OCR
+    — lance le traitement IA », puce « Indexés (sans IA) » dans Documents
+    (`?status=indexed`, liste blanche).
+  - **Traitement IA à la demande** : « Traiter avec l'IA » sur la fiche
+    (`POST /documents/{id}/ai`) et sur un dossier (`?folder=` puis
+    `POST /documents/ai`, confirmation avec le nombre) — `RunAuto` dans la
+    file des modèles en **priorité basse** : `gate.AcquireFairPriority`,
+    deux files (normale, basse) sous le même verrou et le même compteur,
+    tourniquet entre environnements dans chacune. Import normal, tri et
+    paiements des emails, mots-clés de la collecte, tickets : priorité
+    normale ; l'assistant n'utilise pas la file. **Pas de préemption**
+    (un traitement bas commencé garde la porte jusqu'à sa fin). La
+    version PDF n'est pas reconvertie.
+  - **Doublons** : un fichier de même SHA-256 déjà présent dans
+    l'environnement est ignoré (carte « déjà importé » avec lien) —
+    **sauf** s'il est resté en échec, ou en attente sans être en file dans
+    ce processus : relancer l'import le reprend (même job, pas de copie).
+  - **Atlas plein** : `MongoStore` reconnaît l'erreur d'Atlas (code 8000
+    + « space quota », repli sur le texte) et la rend sous
+    `webapp.ErrStorageFull`. L'import s'arrête **une fois**, avec
+    `StorageFullMessage` et les compteurs (507 hors HTMX) ; les dépôts en
+    masse suivants sont refusés pendant 15 min (pause en mémoire) ; les
+    indexations en file attendent en « pending », sans erreur à leur nom,
+    puis **reprennent d'elles-mêmes à la fin de la pause** (une erreur par
+    pause si Atlas est toujours plein, jamais une par fichier).
+  - **Redémarrage** : `RecoverOrphaned` relance les indexations en attente
+    (sans modèle) au lieu de les marquer en échec, sans la limite de 200,
+    avec autant de goroutines que de places dans la file (pas une par job) ;
+    les traitements normaux interrompus restent marqués en échec. Limite :
+    seulement l'environnement par défaut — ailleurs, relancer l'import
+    reprend les fichiers restés en attente.
+  - **Déploiements non bloqués** : l'attente du calme (`busyReason`) ne
+    compte plus les indexations (`ListQuery.ExcludeIndexOnly`, et un
+    `Count` au lieu d'une liste bornée à 200) — relancées au redémarrage,
+    elles bloqueraient sinon le pilote automatique pendant tout l'import.
+  - **À grande échelle** : avec des modifications en attente dans le
+    changeset, `Overlay` confiait à la base une requête sans filtre bornée
+    aux 200 documents les plus récents (doublons, comptes et traitement
+    d'un dossier faux au-delà) ; il lui confie désormais la requête
+    entière, recherche comprise et toujours bornée, et ne relit à part que
+    les documents visés par mes opérations (superposés, refiltrés en Go ;
+    le compte de la base est corrigé document par document). Au
+    redémarrage, les indexations déjà « pending » ne sont pas réécrites
+    (une écriture Atlas par job retarderait le démarrage). Index Mongo créés au démarrage (`env_id` + `source_hash`
+    / `folder` / `status` / `created_at`) : sinon un parcours complet de la
+    collection par fichier importé.
+  - « Traiter avec l'IA » refuse un document déjà traité (409,
+    `ErrNotIndexed` : la ré-extraction passe par le changement de type) ;
+    un document indexé ou en échec est accepté.
+  - **Dossiers — minimum, le ticket des dossiers n'étant pas dans main** :
+    `Job.Folder` (fixé à la création), `webapp.NormalizeFolder` (`\` →
+    `/`, `..` refusé), `ListQuery.Folder` (dossier et sous-dossiers, sur
+    un segment entier ; regex échappée côté Mongo), `ListQuery.SourceHash`.
+    À absorber par le ticket des dossiers.
+  - Testé : `gate` (priorité, équité, annulation, pas de préemption,
+    `Waiting`), `pipeline` (`Index` sans aucun appel de modèle),
+    `webapp` (contrat Fake/Mongo `jobStoreIndexContract`, quota,
+    indexation : file non prise, porte tenue pendant tout le test, file
+    séparée, doublons, Atlas plein, reprise de 250 jobs ; IA à la demande :
+    pipeline complet, priorité basse, dossier), `cmd/jarvisapp` (import,
+    doublon, quota une seule fois, filtres, fiche, boutons).
+  - Contrat `MongoStore` (`TestMongoStore_IndexContract`) passé contre
+    Atlas (`-tags=integration`), comme le reste de la suite d'intégration
+    de `internal/webapp`, **sauf `TestMongoStore_IsolationContract`, en
+    échec avant ce ticket** : `_id` est l'identifiant du job, unique dans
+    toute la collection, alors que le contrat crée le même identifiant
+    dans deux environnements (E11000) — à trancher à part (identifiant
+    composé ou contrat revu) —, et de `ReadFile_LegacyInlineContent` et
+    `MigrateComments_AddsEmptyCommentOnlyWhereMissing`, qui insèrent des
+    documents bruts sans `env_id` (invisibles depuis le cloisonnement des
+    jalons 43-44). **Non validé** : la vraie erreur de quota
+    d'Atlas (impossible sans remplir une base), ni un vrai import en
+    masse. **Hors périmètre** : l'outil d'envoi côté PC — la requête
+    multipart est mise en mémoire, il devra envoyer par petits lots ;
+    pendant un import, « En cours » de la barre latérale se remplit
+    d'indexations (cosmétique, borné).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

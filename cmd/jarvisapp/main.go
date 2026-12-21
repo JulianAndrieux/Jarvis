@@ -85,6 +85,7 @@ func main() {
 	watchDir := flag.String("watch-dir", "", "Dossier surveillé pour l'ingestion automatique de PDF ; vide = désactivée")
 	watchInterval := flag.Duration("watch-interval", watch.DefaultInterval, "Intervalle de sondage de --watch-dir")
 	watchEnv := flag.String("watch-env", string(tenancy.Local), "Environnement auquel appartiennent les fichiers déposés dans --watch-dir : un document ingéré doit avoir un propriétaire")
+	indexConcurrency := flag.Int("index-concurrency", 1, "Imports « stocker et indexer » traités simultanément (conversion + texte natif, CPU seulement, sans modèle ; 1 ou 2)")
 	vlmConcurrency := flag.Int("vlm-concurrency", 1, "Nombre de pages traitées en parallèle pour le VLM, par document ; 1 (défaut) = séquentiel. Le VLM (appels multimodaux) sature vite en parallèle, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible")
 	llmConcurrency := flag.Int("llm-concurrency", 1, "Nombre de pages traitées en parallèle pour l'extraction LLM, par document ; 1 (défaut) = séquentiel. Un contenu dense (page transcrite par le VLM) peut faire échouer le serveur llama.cpp (\"Context size has been exceeded\") au-delà de 1 en parallèle sur ce type de matériel, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible")
 	agentURL := flag.String("agent-url", "", "URL du serveur du modèle de l'agent des tickets (compatible OpenAI, appels d'outils) ; vide = --llm-url")
@@ -316,12 +317,21 @@ func main() {
 	if *outDir != "" {
 		jobs.OnFinish = persistJobLocally(*outDir)
 	}
+	// Import en masse « stocker et indexer » : triage seul (texte natif),
+	// jamais de modèle ; sa propre file et sa propre instance LibreOffice
+	// (le convertisseur sérialise ses conversions — un document importé à la
+	// main n'attend pas derrière des milliers de fichiers).
+	jobs.Indexer = runner
+	jobs.IndexConverter = &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-bulk")}
+	jobs.IndexConcurrency = *indexConcurrency
 
 	// Tout job encore "pending"/"running" ici appartenait forcément à un
 	// process précédent (ce process vient de démarrer) — il ne peut par
 	// construction jamais aboutir, cf. CLAUDE.md jalon 20 (incident réel
 	// : un job restait bloqué "running" pour toujours après un
-	// redémarrage pendant son traitement).
+	// redémarrage pendant son traitement). Les indexations de l'import en
+	// masse, elles, sont relancées (sans modèle : la Gate, posée plus loin,
+	// ne les concerne pas).
 	if n, err := jobs.RecoverOrphaned(context.Background()); err != nil {
 		log.Printf("jarvisapp: récupération des jobs orphelins : %v", err)
 	} else if n > 0 {

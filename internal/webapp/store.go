@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -46,6 +47,43 @@ type ListQuery struct {
 	// (ticket "Ajouter un filtre sur les documents").
 	CreatedFrom   time.Time
 	CreatedBefore time.Time
+	// SourceHash, si non vide, ne retient que les fichiers de ce SHA-256
+	// exact — doublons de l'import en masse.
+	SourceHash string
+	// Folder, si non vide (forme normalisée, cf. NormalizeFolder), ne
+	// retient que les jobs de ce dossier et de ses sous-dossiers — le
+	// préfixe porte sur un segment entier ("OneDrive" ne retient pas
+	// "OneDriveX").
+	Folder string
+	// ExcludeIndexOnly écarte les jobs de l'import en masse en mode
+	// « stocker et indexer » (Job.IndexOnly) : l'attente du calme avant un
+	// déploiement ne les compte pas — ils sont relancés au redémarrage
+	// (RecoverOrphaned), et un import de milliers de fichiers bloquerait
+	// sinon tout déploiement pendant des heures.
+	ExcludeIndexOnly bool
+}
+
+// NormalizeFolder ramène le chemin d'un dossier à sa forme stockée :
+// séparateur "/", sans "/" en tête ni en fin, segments vides et "."
+// retirés, espaces autour des segments retirés. ".." est refusé.
+//
+// Minimum ajouté par le ticket « Import en masse » (le ticket des dossiers
+// n'était pas dans main) : un seul champ (Job.Folder), une seule
+// normalisation, un seul filtre (ListQuery.Folder) — à absorber par le
+// ticket des dossiers.
+func NormalizeFolder(s string) (string, error) {
+	var parts []string
+	for _, p := range strings.Split(strings.ReplaceAll(s, `\`, "/"), "/") {
+		p = strings.TrimSpace(p)
+		switch p {
+		case "", ".":
+			continue
+		case "..":
+			return "", fmt.Errorf("webapp: dossier %q : « .. » interdit", s)
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, "/"), nil
 }
 
 // Matches dit si un job satisfait la requête — hors cloisonnement par
@@ -64,6 +102,15 @@ func (q ListQuery) Matches(j Job) bool {
 		return false
 	}
 	if q.Format != "" && string(familyOf(j)) != q.Format {
+		return false
+	}
+	if q.SourceHash != "" && j.SourceHash != q.SourceHash {
+		return false
+	}
+	if q.ExcludeIndexOnly && j.IndexOnly {
+		return false
+	}
+	if q.Folder != "" && j.Folder != q.Folder && !strings.HasPrefix(j.Folder, q.Folder+"/") {
 		return false
 	}
 	if !q.CreatedFrom.IsZero() && j.CreatedAt.Before(q.CreatedFrom) {

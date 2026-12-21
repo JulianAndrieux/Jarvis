@@ -33,6 +33,11 @@ const (
 	StatusRunning Status = "running"
 	StatusDone    Status = "done"
 	StatusFailed  Status = "failed"
+	// StatusIndexed : stocké, converti en PDF, texte natif cherchable — mais
+	// pas d'extraction (import en masse « stocker et indexer »). Aucun
+	// modèle n'a été appelé ; le traitement IA reste à lancer
+	// (JobManager.ProcessWithAI).
+	StatusIndexed Status = "indexed"
 )
 
 // Job est le suivi d'une soumission de document. Content est le PDF
@@ -110,11 +115,55 @@ type Job struct {
 	// du changeset (jalon 49) : elle dit si le document a bougé depuis
 	// qu'une modification a été mise en attente.
 	Version int
+
+	// IndexOnly : le dernier dépôt ou traitement de ce job est une
+	// indexation seule (import en masse) — jamais les modèles. Remis à false
+	// par le traitement IA à la demande.
+	IndexOnly bool
+	// OCRPages : nombre de pages sans texte natif (scans) que seul le
+	// traitement IA (VLM) saurait lire. 0 après un traitement complet.
+	OCRPages int
+	// Folder : dossier d'origine du fichier (chemin relatif normalisé, cf.
+	// NormalizeFolder), fixé à la création. Minimum du ticket « Import en
+	// masse », à absorber par le ticket des dossiers.
+	Folder string
 }
 
 // ErrNoThumbnail : le fichier n'a pas de miniature (fichier seulement
 // stocké, sans version PDF) — l'interface affiche alors une icône.
 var ErrNoThumbnail = errors.New("webapp: no thumbnail for this file type")
+
+// ErrStorageFull : l'espace de stockage MongoDB Atlas est plein (quota
+// atteint). L'import s'arrête une fois, avec StorageFullMessage, plutôt
+// que d'échouer fichier par fichier.
+var ErrStorageFull = errors.New("espace de stockage MongoDB Atlas plein")
+
+// ErrDuplicate : un fichier aux mêmes octets (même SHA-256) existe déjà
+// dans l'environnement — l'import en masse l'ignore.
+var ErrDuplicate = errors.New("webapp: document déjà importé (même SHA-256)")
+
+// ErrBusy : le document est déjà en attente ou en cours de traitement.
+var ErrBusy = errors.New("webapp: document déjà en cours de traitement")
+
+// ErrNotFound : aucun document de cet identifiant dans l'environnement.
+var ErrNotFound = errors.New("webapp: document introuvable")
+
+// ErrNotIndexed : le traitement IA à la demande ne vise qu'un document
+// indexé (ou un traitement en échec, à retenter) — un document déjà traité
+// se ré-extrait en changeant son type.
+var ErrNotIndexed = errors.New("webapp: document déjà traité par l'IA (change son type pour le ré-extraire)")
+
+// StorageFullMessage est ce que voit l'utilisateur quand Atlas est plein.
+// Il doit rester vrai : les fichiers déjà en file reprennent d'eux-mêmes à
+// la fin de la pause (index), et relancer l'import reprend ceux restés en
+// échec ou en attente (SubmitIndexOnly) au lieu de les prendre pour des
+// doublons.
+const StorageFullMessage = "Espace MongoDB Atlas plein : import arrêté. Libère de l'espace (ou augmente le quota Atlas) puis relance l'import — les fichiers déjà importés sont ignorés, ceux restés en échec ou en attente sont repris. Les fichiers déjà en file reprennent d'eux-mêmes après 15 minutes."
+
+// StorageFullPause : après une erreur de quota, les dépôts en masse sont
+// refusés d'emblée pendant cette durée (en mémoire : un redémarrage
+// l'oublie).
+const StorageFullPause = 15 * time.Minute
 
 // Runner exécute le pipeline complet pour un document, à partir d'un
 // chemin de fichier local (les outils sous-jacents — pdftotext, pdftoppm —
@@ -190,21 +239,65 @@ type JobManager struct {
 	// session, résolue par le middleware.
 	DefaultScope tenancy.Scope
 
+	// Indexer extrait le texte natif d'un PDF sans aucun modèle (import en
+	// masse, pipeline.Pipeline.Index). nil : l'indexation échoue avec une
+	// erreur explicite.
+	Indexer Indexer
+	// IndexConverter convertit les fichiers de l'import en masse (sa propre
+	// instance LibreOffice : le convertisseur sérialise ses conversions, un
+	// document importé à la main n'attend donc pas derrière des milliers de
+	// fichiers). nil : Converter.
+	IndexConverter formats.Converter
+	// IndexConcurrency borne les indexations simultanées (conversion +
+	// texte natif, CPU seulement) : 0 -> 1, plafonné à 2. File séparée de
+	// celle des modèles.
+	IndexConcurrency int
+	indexOnce        sync.Once
+	indexSem         chan struct{}
+
+	// Pause après une erreur de quota Atlas (cf. StorageFullPause).
+	storageMu        sync.Mutex
+	storageFullUntil time.Time
+	storagePoll      time.Duration // attente entre deux contrôles de la pause ; 0 : 30 s
+
+	// Jobs d'indexation déjà en file dans ce processus : un dépôt du même
+	// fichier est alors un vrai doublon ; sinon (job orphelin), il le reprend.
+	queuedMu sync.Mutex
+	queued   map[string]bool
+
+	now           func() time.Time // injectable pour les tests ; nil : time.Now
+	onIndexQueued func(Job)        // crochet de test, avant la mise en file
+
 	newID func() (string, error) // injectable pour les tests
 }
+
+// Indexer : l'indexation sans modèle, satisfaite par pipeline.Pipeline.
+type Indexer interface {
+	Index(ctx context.Context, path string) (pipeline.Result, error)
+}
+
+// maxRecover borne les listes parcourues par RecoverOrphaned et le
+// traitement d'un dossier : bien au-delà des ~17 000 documents de l'import
+// en masse (DefaultListLimit, 200, n'y suffirait pas).
+const maxRecover = 100000
 
 // db rend la persistance vue depuis la portée de cette opération.
 // Toute lecture et toute écriture du JobManager passent par ici : c'est
 // le seul point où l'environnement entre en jeu.
 func (m *JobManager) db(ctx context.Context) Store {
-	scope, ok := tenancy.FromContext(ctx)
-	if !ok {
-		scope = m.DefaultScope
-	}
+	scope := m.scopeOf(ctx)
 	if m.Staged != nil && m.Stager != nil && !scope.Background() {
 		return NewOverlay(m.store, m.Staged, m.Stager, scope)
 	}
 	return m.store.For(scope)
+}
+
+// scopeOf : la portée de ctx, sinon DefaultScope.
+func (m *JobManager) scopeOf(ctx context.Context) tenancy.Scope {
+	if scope, ok := tenancy.FromContext(ctx); ok {
+		return scope
+	}
+	return m.DefaultScope
 }
 
 func NewJobManager(store Store, runner Runner) *JobManager {
@@ -228,25 +321,17 @@ func (m *JobManager) Submit(ctx context.Context, filename string, content []byte
 // jamais juste après (le traitement, déjà lancé, pourrait réécrire le job
 // entre-temps ; vu en réel au jalon 39).
 func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, content []byte, tags []string) (Job, error) {
-	id, err := m.newID()
+	job, err := m.newJob(filename, content)
 	if err != nil {
-		return Job{}, fmt.Errorf("webapp: generate job id: %w", err)
+		return Job{}, err
 	}
-
-	head := content
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	f := formats.Detect(filename, head)
-	job := Job{
-		ID: id, Filename: filename, Content: content, Tags: tags,
-		Status: StatusPending, CreatedAt: time.Now(),
-		Format: string(f.Family), MIME: f.MIME, Size: int64(len(content)),
-		SourceHash: fmt.Sprintf("%x", sha256.Sum256(content)),
-	}
+	job.Tags = tags
 
 	created, err := m.db(ctx).Create(ctx, job)
 	if err != nil {
+		if errors.Is(err, ErrStorageFull) {
+			m.markStorageFull()
+		}
 		return Job{}, fmt.Errorf("webapp: create job: %w", err)
 	}
 	// Déposer un document est bien une action d'un humain. Un fichier
@@ -254,9 +339,408 @@ func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, conten
 	// Recorder l'ignore de lui-même.
 	m.Changes.Record(ctx, jobOp(created, "", changes.Create))
 
-	go m.process(created, m.runner.RunAuto)
+	go m.process(created, m.runner.RunAuto, gate.PriorityNormal)
 
 	return created, nil
+}
+
+// newJob prépare un job en attente pour content : identifiant, format
+// détecté, taille, SHA-256.
+func (m *JobManager) newJob(filename string, content []byte) (Job, error) {
+	id, err := m.newID()
+	if err != nil {
+		return Job{}, fmt.Errorf("webapp: generate job id: %w", err)
+	}
+	head := content
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	f := formats.Detect(filename, head)
+	return Job{
+		ID: id, Filename: filename, Content: content,
+		Status: StatusPending, CreatedAt: time.Now(),
+		Format: string(f.Family), MIME: f.MIME, Size: int64(len(content)),
+		SourceHash: fmt.Sprintf("%x", sha256.Sum256(content)),
+	}, nil
+}
+
+func (m *JobManager) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+// markStorageFull arme la pause : Atlas est plein, les dépôts en masse
+// sont refusés d'emblée pendant StorageFullPause.
+func (m *JobManager) markStorageFull() {
+	m.storageMu.Lock()
+	defer m.storageMu.Unlock()
+	m.storageFullUntil = m.clock().Add(StorageFullPause)
+}
+
+// storageFull dit si la pause de quota est en cours.
+func (m *JobManager) storageFull() bool {
+	m.storageMu.Lock()
+	defer m.storageMu.Unlock()
+	return m.clock().Before(m.storageFullUntil)
+}
+
+// waitStorage attend la fin de la pause de quota. Le job attend en
+// « pending », sans erreur à son nom, puis reprend de lui-même — sans
+// redémarrage. Si Atlas est toujours plein, le premier job qui échoue
+// réarme la pause et les suivants attendent à nouveau : une erreur par
+// pause, jamais une par fichier.
+func (m *JobManager) waitStorage() {
+	poll := m.storagePoll
+	if poll <= 0 {
+		poll = 30 * time.Second
+	}
+	for m.storageFull() {
+		time.Sleep(poll)
+	}
+}
+
+// markQueued note qu'un job d'indexation est en file dans ce processus ;
+// false s'il l'était déjà.
+func (m *JobManager) markQueued(id string) bool {
+	m.queuedMu.Lock()
+	defer m.queuedMu.Unlock()
+	if m.queued == nil {
+		m.queued = map[string]bool{}
+	}
+	if m.queued[id] {
+		return false
+	}
+	m.queued[id] = true
+	return true
+}
+
+func (m *JobManager) unmarkQueued(id string) {
+	m.queuedMu.Lock()
+	delete(m.queued, id)
+	m.queuedMu.Unlock()
+}
+
+// queueIndex met un job d'indexation en file (une goroutine qui attend sa
+// place) ; rien si ce processus l'y a déjà mis.
+func (m *JobManager) queueIndex(job Job) bool {
+	if !m.markQueued(job.ID) {
+		return false
+	}
+	m.launchIndex(job)
+	return true
+}
+
+// launchIndex lance la goroutine d'un job déjà marqué en file. Des milliers
+// de jobs peuvent attendre leur tour : aucun ne garde ses octets en mémoire
+// (relus depuis le store le moment venu).
+func (m *JobManager) launchIndex(job Job) {
+	job.Content = nil
+	if m.onIndexQueued != nil {
+		m.onIndexQueued(job)
+	}
+	go m.index(job)
+}
+
+// requeueIndex reprend un job existant de même contenu, laissé sans
+// goroutine (en échec — Atlas plein, par exemple —, ou en attente après un
+// redémarrage qui ne l'a pas relancé) : remis en attente et en file, sans
+// nouveau job. ok=false : il est déjà en file ici, ou terminé (vrai
+// doublon).
+func (m *JobManager) requeueIndex(ctx context.Context, existing Job) (Job, bool, error) {
+	switch existing.Status {
+	case StatusFailed, StatusPending, StatusRunning:
+	default:
+		return existing, false, nil
+	}
+	if existing.Status != StatusFailed && !existing.IndexOnly {
+		// Un traitement complet en attente ou en cours : il est dans la file
+		// des modèles, pas dans celle de l'indexation.
+		return existing, false, nil
+	}
+	if !m.markQueued(existing.ID) {
+		return existing, false, nil
+	}
+	job, ok, err := m.db(ctx).Get(ctx, existing.ID) // complet : il repasse par Update
+	if err != nil || !ok {
+		m.unmarkQueued(existing.ID)
+		if err == nil {
+			err = ErrNotFound
+		}
+		return existing, false, fmt.Errorf("webapp: reprise de %s : %w", existing.ID, err)
+	}
+	job.Status, job.IndexOnly, job.Err = StatusPending, true, ""
+	job.StartedAt, job.FinishedAt = time.Time{}, time.Time{}
+	if err := m.db(ctx).Update(ctx, job); err != nil {
+		m.unmarkQueued(job.ID)
+		if errors.Is(err, ErrStorageFull) {
+			m.markStorageFull()
+		}
+		return existing, false, fmt.Errorf("webapp: reprise de %s : %w", job.ID, err)
+	}
+	if job.Env == "" {
+		job.Env = m.scopeOf(ctx).Env
+	}
+	m.launchIndex(job)
+	job.Content = nil
+	return job, true, nil
+}
+
+// SubmitIndexOnly dépose un fichier en mode « stocker et indexer » (import
+// en masse) : stocké, converti en PDF si besoin, miniature, texte natif
+// cherchable — **sans aucun modèle** et sans prendre la file des modèles.
+// Le traitement IA se lance ensuite à la demande (ProcessWithAI).
+//
+// Un fichier aux mêmes octets déjà présent dans l'environnement rend le job
+// existant et ErrDuplicate. Atlas plein rend ErrStorageFull — et pendant
+// StorageFullPause, les dépôts suivants sont refusés sans rien écrire.
+func (m *JobManager) SubmitIndexOnly(ctx context.Context, filename, folder string, content []byte) (Job, error) {
+	if m.storageFull() {
+		return Job{}, ErrStorageFull
+	}
+	folder, err := NormalizeFolder(folder)
+	if err != nil {
+		return Job{}, err
+	}
+	job, err := m.newJob(filename, content)
+	if err != nil {
+		return Job{}, err
+	}
+	job.IndexOnly, job.Folder = true, folder
+
+	existing, err := m.db(ctx).List(ctx, ListQuery{SourceHash: job.SourceHash, Limit: 1, SummaryOnly: true})
+	if err != nil {
+		return Job{}, fmt.Errorf("webapp: doublon %s : %w", filename, err)
+	}
+	if len(existing) > 0 {
+		// Un fichier resté en échec (Atlas plein...) ou en attente sans
+		// goroutine est repris : c'est ce que promet StorageFullMessage.
+		requeued, ok, err := m.requeueIndex(ctx, existing[0])
+		if err != nil {
+			return Job{}, err
+		}
+		if ok {
+			return requeued, nil
+		}
+		return existing[0], ErrDuplicate
+	}
+
+	created, err := m.db(ctx).Create(ctx, job)
+	if err != nil {
+		if errors.Is(err, ErrStorageFull) {
+			m.markStorageFull()
+		}
+		return Job{}, fmt.Errorf("webapp: create job: %w", err)
+	}
+	m.Changes.Record(ctx, jobOp(created, "", changes.Create))
+
+	created.Content = nil
+	if created.Env == "" {
+		// Create rend le job tel que donné : l'environnement est celui de
+		// la portée de la requête, dont l'indexation de fond a besoin.
+		created.Env = m.scopeOf(ctx).Env
+	}
+	m.queueIndex(created)
+	return created, nil
+}
+
+// acquireIndex réserve une place dans la file d'indexation, séparée de
+// celle des modèles.
+func (m *JobManager) acquireIndex() func() {
+	m.indexOnce.Do(func() {
+		n := m.IndexConcurrency
+		if n <= 0 {
+			n = 1
+		}
+		if n > 2 {
+			n = 2
+		}
+		m.indexSem = make(chan struct{}, n)
+	})
+	m.indexSem <- struct{}{}
+	return func() { <-m.indexSem }
+}
+
+func (m *JobManager) indexConverter() formats.Converter {
+	if m.IndexConverter != nil {
+		return m.IndexConverter
+	}
+	return m.Converter
+}
+
+// index traite un job de l'import en masse, à son tour dans la file
+// d'indexation : conversion en PDF, miniature, texte natif. Jamais de
+// modèle.
+func (m *JobManager) index(job Job) {
+	ctx := tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job)))
+	defer m.unmarkQueued(job.ID)
+	release := m.acquireIndex()
+	defer release()
+
+	// Atlas plein : le job attend en « pending », sans erreur à son nom, la
+	// fin de la pause — puis reprend de lui-même.
+	m.waitStorage()
+
+	job.Status = StatusRunning
+	job.StartedAt = time.Now()
+	if err := m.save(ctx, job); err != nil {
+		fmt.Fprintf(os.Stderr, "webapp: update job %s to running: %v\n", job.ID, err)
+	}
+
+	fam := familyOf(job)
+	if !fam.Pipeline() {
+		m.finishStored(ctx, job)
+		return
+	}
+	result, err := m.indexText(ctx, job, fam)
+	if err != nil {
+		m.finish(ctx, job, pipeline.Result{}, err)
+		return
+	}
+	if m.Renderer != nil {
+		if _, _, err := m.Thumbnail(ctx, job.ID); err != nil && !errors.Is(err, ErrNoThumbnail) {
+			if errors.Is(err, ErrStorageFull) {
+				m.finish(ctx, job, pipeline.Result{}, err)
+				return
+			}
+			fmt.Fprintf(os.Stderr, "webapp: thumbnail %s: %v\n", job.ID, err)
+		}
+	}
+	m.finishIndexed(ctx, job, result)
+}
+
+func (m *JobManager) indexText(ctx context.Context, job Job, fam formats.Family) (pipeline.Result, error) {
+	if m.Indexer == nil {
+		return pipeline.Result{}, fmt.Errorf("webapp: %s : indexation non configurée", job.Filename)
+	}
+	input, err := m.pipelineInput(ctx, job, fam, m.indexConverter())
+	if err != nil {
+		return pipeline.Result{}, err
+	}
+	path, cleanup, err := m.materialize(input, ".pdf")
+	if err != nil {
+		return pipeline.Result{}, fmt.Errorf("webapp: write temp file: %w", err)
+	}
+	defer cleanup()
+	return m.Indexer.Index(ctx, path)
+}
+
+// finishIndexed termine une indexation : statut « indexé », texte natif
+// cherchable, pages à lire par OCR comptées.
+func (m *JobManager) finishIndexed(ctx context.Context, job Job, result pipeline.Result) {
+	job.FinishedAt = time.Now()
+	job.Status = StatusIndexed
+	job.IndexOnly = true
+	job.Err = ""
+	job.DocType = ""
+	job.Result = &result
+	job.SearchText = result.SearchText
+	job.OCRPages = len(pipeline.PagesNeedingOCR(result))
+	if err := m.save(ctx, job); err != nil {
+		if errors.Is(err, ErrStorageFull) {
+			m.markStorageFull()
+		}
+		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
+	}
+	if m.OnFinish != nil {
+		m.OnFinish(job)
+	}
+}
+
+// ProcessWithAI lance le traitement complet (VLM, classification,
+// extraction) d'un document déjà stocké — typiquement indexé par l'import
+// en masse — dans la file des modèles, **en priorité basse** : un import
+// normal, le tri des emails et les tickets passent devant. Asynchrone.
+// Seulement un document indexé ou en échec : déjà traité, ErrNotIndexed ;
+// en attente ou en cours, ErrBusy.
+func (m *JobManager) ProcessWithAI(ctx context.Context, id string) error {
+	job, ok, err := m.db(ctx).Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("webapp: traitement IA %s : %w", id, err)
+	}
+	if !ok {
+		return fmt.Errorf("webapp: traitement IA %s : %w", id, ErrNotFound)
+	}
+	switch job.Status {
+	case StatusPending, StatusRunning:
+		return ErrBusy
+	case StatusIndexed, StatusFailed:
+		// Indexé : le cas prévu. En échec : un traitement à retenter.
+	default:
+		// Déjà traité : la ré-extraction (changer le type) existe pour ça ;
+		// relancer ici referait tout le pipeline en priorité basse, sans
+		// rien de plus.
+		return ErrNotIndexed
+	}
+	wasIndexOnly := job.IndexOnly
+	job.IndexOnly = false
+	job.Status = StatusPending
+	job.StartedAt = time.Time{}
+	job.Err = ""
+	if err := m.db(ctx).Update(ctx, job); err != nil {
+		return fmt.Errorf("webapp: traitement IA %s : %w", id, err)
+	}
+	if err := m.db(ctx).SetProgress(ctx, job.ID, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "webapp: clear progress %s: %v\n", job.ID, err)
+	}
+	// Demander le traitement IA est une décision de l'humain.
+	m.recordSet(ctx, job, "traitement_ia", wasIndexOnly, false)
+
+	go m.process(job, m.runner.RunAuto, gate.PriorityLow)
+	return nil
+}
+
+// CountFolderForAI compte les documents indexés (pas encore traités par
+// l'IA) du dossier et de ses sous-dossiers.
+func (m *JobManager) CountFolderForAI(ctx context.Context, folder string) (int, error) {
+	f, err := NormalizeFolder(folder)
+	if err != nil {
+		return 0, err
+	}
+	if f == "" {
+		return 0, fmt.Errorf("webapp: dossier vide")
+	}
+	return m.db(ctx).Count(ctx, ListQuery{Folder: f, Status: StatusIndexed})
+}
+
+// ProcessFolderWithAI lance le traitement IA (priorité basse) de tous les
+// documents indexés du dossier et de ses sous-dossiers ; rend le nombre de
+// documents mis en file. Un dossier vide est refusé : jamais toute la
+// bibliothèque par accident.
+func (m *JobManager) ProcessFolderWithAI(ctx context.Context, folder string) (int, error) {
+	f, err := NormalizeFolder(folder)
+	if err != nil {
+		return 0, err
+	}
+	if f == "" {
+		return 0, fmt.Errorf("webapp: traitement IA d'un dossier : dossier vide refusé")
+	}
+	jobs, err := m.db(ctx).List(ctx, ListQuery{Folder: f, Status: StatusIndexed, SummaryOnly: true, Limit: maxRecover})
+	if err != nil {
+		return 0, fmt.Errorf("webapp: traitement IA du dossier %s : %w", f, err)
+	}
+	n := 0
+	var first error
+	for _, j := range jobs {
+		// Par identifiant : ProcessWithAI relit le job complet (un job
+		// chargé en SummaryOnly ne doit jamais repasser par Update).
+		if err := m.ProcessWithAI(ctx, j.ID); err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		n++
+	}
+	return n, first
+}
+
+func (m *JobManager) envOf(job Job) tenancy.EnvID {
+	if job.Env != "" {
+		return job.Env
+	}
+	return m.DefaultScope.Env
 }
 
 // runFunc est l'appel au pipeline d'un traitement : RunAuto pour un
@@ -267,16 +751,12 @@ type runFunc func(ctx context.Context, path string, onProgress pipeline.Progress
 // d'attente : conversion éventuelle en PDF (une seule fois, réutilisée
 // ensuite), puis pipeline sur le PDF. Les fichiers seulement stockés
 // (zip, dmg...) se terminent sans conversion ni pipeline.
-func (m *JobManager) process(job Job, run runFunc) {
+func (m *JobManager) process(job Job, run runFunc, prio gate.Priority) {
 	// Le traitement tourne hors de toute requête : il se scope lui-même
 	// sur l'environnement du job, sans session — ses écritures sont celles
 	// de la machine, elles ne passeront jamais par un changeset.
-	env := job.Env
-	if env == "" {
-		env = m.DefaultScope.Env
-	}
-	ctx := tenancy.WithScope(context.Background(), tenancy.System(env))
-	release, err := m.acquire(ctx)
+	ctx := tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job)))
+	release, err := m.acquire(ctx, prio)
 	if err != nil {
 		// Bascule vers les modèles de documents impossible (jalon 37) :
 		// la raison plutôt qu'une connexion refusée plus loin.
@@ -298,7 +778,7 @@ func (m *JobManager) process(job Job, run runFunc) {
 		return
 	}
 
-	input, err := m.pipelineInput(ctx, job, fam)
+	input, err := m.pipelineInput(ctx, job, fam, m.Converter)
 	if err != nil {
 		m.finish(ctx, job, pipeline.Result{}, err)
 		return
@@ -318,13 +798,16 @@ func (m *JobManager) process(job Job, run runFunc) {
 
 // acquire réserve une place dans la file globale (et y charge les
 // modèles de documents, jalon 37) et retourne la fonction qui la libère.
-func (m *JobManager) acquire(ctx context.Context) (func(), error) {
+// prio : PriorityLow pour le traitement IA demandé sur des documents
+// indexés. Sans Gate (tests), la file propre au JobManager ignore la
+// priorité — la production a toujours une Gate.
+func (m *JobManager) acquire(ctx context.Context, prio gate.Priority) (func(), error) {
 	if m.Gate != nil {
 		// Au nom de son environnement : la porte répartit son tour entre
 		// environnements plutôt que de servir dix documents du même avant
 		// de regarder les autres (jalon 50).
 		scope, _ := tenancy.FromContext(ctx)
-		return m.Gate.AcquireFair(ctx, gate.Documents, scope.Env)
+		return m.Gate.AcquireFairPriority(ctx, gate.Documents, scope.Env, prio)
 	}
 	m.semOnce.Do(func() {
 		n := m.Concurrency
@@ -349,14 +832,14 @@ func familyOf(job Job) formats.Family {
 // pipelineInput retourne le PDF à traiter : l'original pour un PDF, sinon
 // la version PDF — produite et enregistrée au premier passage (avec
 // l'aperçu natif éventuel), réutilisée ensuite (ré-extraction).
-func (m *JobManager) pipelineInput(ctx context.Context, job Job, fam formats.Family) ([]byte, error) {
+func (m *JobManager) pipelineInput(ctx context.Context, job Job, fam formats.Family, conv formats.Converter) ([]byte, error) {
 	if !fam.NeedsRendition() {
 		return m.readRequired(ctx, job.ID, FileOriginal)
 	}
 	if pdf, ok, err := m.db(ctx).ReadFile(ctx, job.ID, FileRendition); err == nil && ok {
 		return pdf, nil
 	}
-	if m.Converter == nil {
+	if conv == nil {
 		return nil, fmt.Errorf("webapp: %s : aucun convertisseur configuré pour les fichiers %s (no converter)", job.Filename, fam)
 	}
 
@@ -373,7 +856,7 @@ func (m *JobManager) pipelineInput(ctx context.Context, job Job, fam formats.Fam
 	}
 	defer cleanup()
 
-	r, err := m.Converter.Convert(ctx, formats.Format{Family: fam, MIME: job.MIME, Ext: strings.TrimPrefix(sourceExt(job, fam), ".")}, src)
+	r, err := conv.Convert(ctx, formats.Format{Family: fam, MIME: job.MIME, Ext: strings.TrimPrefix(sourceExt(job, fam), ".")}, src)
 	if err != nil {
 		return nil, conversionError(job.Filename, err)
 	}
@@ -472,11 +955,18 @@ func (m *JobManager) finish(ctx context.Context, job Job, result pipeline.Result
 	if runErr != nil {
 		job.Status = StatusFailed
 		job.Err = runErr.Error()
+		if errors.Is(runErr, ErrStorageFull) {
+			// Atlas plein : un seul message clair, et la pause armée — les
+			// jobs suivants de la file restent en attente.
+			m.markStorageFull()
+			job.Err = StorageFullMessage
+		}
 	} else {
 		job.Status = StatusDone
 		job.Result = &result
 		job.DocType = result.DocType
 		job.SearchText = result.SearchText
+		job.OCRPages = 0
 	}
 
 	if err := m.save(ctx, job); err != nil {
@@ -597,24 +1087,94 @@ func (m *JobManager) Delete(ctx context.Context, id string) error {
 // message actionnable. Retourne le nombre de jobs récupérés, pour le
 // journaliser au démarrage.
 func (m *JobManager) RecoverOrphaned(ctx context.Context) (int, error) {
-	n := 0
+	n, requeued := 0, 0
+	defer func() {
+		if requeued > 0 {
+			fmt.Fprintf(os.Stderr, "webapp: %d indexation(s) de l'import en masse relancée(s) après redémarrage\n", requeued)
+		}
+	}()
+	// Les deux listes d'abord : un job relancé repasse en attente et serait
+	// sinon retrouvé une seconde fois dans la liste suivante.
+	var orphans []Job
 	for _, status := range []Status{StatusRunning, StatusPending} {
-		jobs, err := m.db(ctx).List(ctx, ListQuery{Status: status, Limit: DefaultListLimit})
+		jobs, err := m.db(ctx).List(ctx, ListQuery{Status: status, Limit: maxRecover})
 		if err != nil {
 			return n, fmt.Errorf("webapp: recover orphaned (%s): %w", status, err)
 		}
-		for _, job := range jobs {
-			job.Status = StatusFailed
-			job.Err = "traitement interrompu par un redémarrage du serveur — relance-le (changer le type relance l'extraction)"
-			job.FinishedAt = time.Now()
-			if err := m.db(ctx).Update(ctx, job); err != nil {
-				fmt.Fprintf(os.Stderr, "webapp: recover orphaned job %s: %v\n", job.ID, err)
-				continue
+		orphans = append(orphans, jobs...)
+	}
+	var toIndex []Job
+	defer func() { m.indexAll(toIndex) }()
+	for _, job := range orphans {
+		if job.IndexOnly {
+			// L'indexation n'appelle aucun modèle et ne coûte que du CPU :
+			// relancée plutôt que marquée en échec (des milliers de fichiers
+			// de l'import en masse attendent peut-être encore).
+			//
+			// Seul un job qui était en cours est réécrit : un job déjà en
+			// attente a le bon statut, et RecoverOrphaned tourne avant que le
+			// serveur écoute — une écriture Atlas par job, pour des milliers
+			// de jobs, retarderait chaque redémarrage de plusieurs minutes
+			// (au-delà du délai d'attente du lanceur).
+			if job.Status != StatusPending {
+				job.Status = StatusPending
+				job.StartedAt = time.Time{}
+				if err := m.db(ctx).Update(ctx, job); err != nil {
+					fmt.Fprintf(os.Stderr, "webapp: requeue index job %s: %v\n", job.ID, err)
+					continue
+				}
 			}
+			if job.Env == "" {
+				job.Env = m.scopeOf(ctx).Env
+			}
+			if m.markQueued(job.ID) {
+				job.Content = nil
+				toIndex = append(toIndex, job)
+			}
+			requeued++
 			n++
+			continue
 		}
+		job.Status = StatusFailed
+		job.Err = "traitement interrompu par un redémarrage du serveur — relance-le (changer le type relance l'extraction)"
+		job.FinishedAt = time.Now()
+		if err := m.db(ctx).Update(ctx, job); err != nil {
+			fmt.Fprintf(os.Stderr, "webapp: recover orphaned job %s: %v\n", job.ID, err)
+			continue
+		}
+		n++
 	}
 	return n, nil
+}
+
+// indexAll indexe des jobs déjà marqués en file, avec autant de goroutines
+// que de places dans la file d'indexation — pas une par job : une reprise
+// après redémarrage peut en compter des milliers.
+func (m *JobManager) indexAll(jobs []Job) {
+	if len(jobs) == 0 {
+		return
+	}
+	workers := m.IndexConcurrency
+	if workers <= 0 {
+		workers = 1
+	}
+	if workers > 2 {
+		workers = 2
+	}
+	ch := make(chan Job)
+	for i := 0; i < workers; i++ {
+		go func() {
+			for job := range ch {
+				m.index(job)
+			}
+		}()
+	}
+	go func() {
+		for _, job := range jobs {
+			ch <- job
+		}
+		close(ch)
+	}()
 }
 
 // List retourne les jobs correspondant à q (bibliothèque de documents,
@@ -695,7 +1255,7 @@ func (m *JobManager) Reprocess(ctx context.Context, id, docType string) error {
 
 	go m.process(job, func(ctx context.Context, path string, onProgress pipeline.ProgressFunc) (pipeline.Result, error) {
 		return m.runner.RunWithType(ctx, docType, path, onProgress)
-	})
+	}, gate.PriorityNormal)
 
 	return nil
 }

@@ -2,6 +2,8 @@ package webapp
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,6 +211,121 @@ func TestDocChangeset_ListeBornee(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("%d documents, veut 2 : la limite doit tenir malgré le filtrage en mémoire", len(got))
+	}
+}
+
+// Ticket « Import en masse » : avec des modifications en attente, la vue
+// ne se limite pas aux 200 documents les plus récents de la base — un
+// doublon, un dossier ou un compte au-delà restent vus, et la limite
+// demandée par l'appelant est respectée.
+func TestDocChangeset_BeyondDefaultLimit(t *testing.T) {
+	f := newDocCS(t)
+	scope := f.scopeA
+	base := f.base.For(scope)
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// L'ancien document, au-delà des 200 plus récents.
+	if _, err := base.Create(context.Background(), Job{
+		ID: "old", Filename: "old.pdf", Status: StatusIndexed, CreatedAt: t0,
+		SourceHash: "h-old", Folder: "Perso/Factures",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < DefaultListLimit+50; i++ {
+		if _, err := base.Create(context.Background(), Job{
+			ID: "n" + strconv.Itoa(i), Filename: "n.pdf", Status: StatusIndexed,
+			CreatedAt: t0.Add(time.Duration(i+1) * time.Minute), Folder: "Perso/Factures",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.moi.SetTags(f.ctxMoi, "n0", []string{"urgent"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dup, err := f.moi.List(f.ctxMoi, ListQuery{SourceHash: "h-old", Limit: 1, SummaryOnly: true})
+	if err != nil || len(dup) != 1 {
+		t.Errorf("doublon par hash = %d (err=%v), veut 1", len(dup), err)
+	}
+	n, err := f.moi.Count(f.ctxMoi, ListQuery{Folder: "Perso/Factures", Status: StatusIndexed})
+	if err != nil || n != DefaultListLimit+51 {
+		t.Errorf("compte du dossier = %d (err=%v), veut %d", n, err, DefaultListLimit+51)
+	}
+	all, err := f.moi.List(f.ctxMoi, ListQuery{Folder: "Perso/Factures", SummaryOnly: true, Limit: maxRecover})
+	if err != nil || len(all) != DefaultListLimit+51 {
+		t.Errorf("liste du dossier = %d (err=%v), veut %d", len(all), err, DefaultListLimit+51)
+	}
+	// La recherche suit toujours mon état en attente.
+	if got, _ := f.moi.List(f.ctxMoi, ListQuery{Search: "urgent"}); len(got) != 1 {
+		t.Errorf("recherche sur mon tag = %d, veut 1", len(got))
+	}
+}
+
+// listRecorder note la limite des requêtes List confiées à la base.
+type listRecorder struct {
+	Store
+	limits *[]int
+}
+
+func (s listRecorder) For(scope tenancy.Scope) Store {
+	return listRecorder{Store: s.Store.For(scope), limits: s.limits}
+}
+
+func (s listRecorder) List(ctx context.Context, q ListQuery) ([]Job, error) {
+	*s.limits = append(*s.limits, q.Limit)
+	return s.Store.List(ctx, q)
+}
+
+// Une recherche avec des modifications en attente reste faite par la base
+// (bornée) : seuls les documents touchés par le changeset sont relus à
+// part. Sinon toute la bibliothèque (texte de recherche compris) remontait
+// pour être filtrée en Go.
+func TestDocChangeset_SearchStaysInBase(t *testing.T) {
+	f := newDocCS(t)
+	var limits []int
+	f.moi.store = listRecorder{Store: f.base, limits: &limits}
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, name := range []string{"loyer.pdf", "facture-a.pdf", "facture-b.pdf", "facture-c.pdf"} {
+		if _, err := f.base.For(f.scopeA).Create(context.Background(), Job{
+			ID: "d" + strconv.Itoa(i), Filename: name, Status: StatusDone, CreatedAt: t0.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// d0 entre dans la recherche « facture » par un tag en attente ; d1 en
+	// sort par une suppression en attente.
+	if err := f.moi.SetTags(f.ctxMoi, "d0", []string{"facture"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.moi.Delete(f.ctxMoi, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	limits = nil
+
+	got, err := f.moi.List(f.ctxMoi, ListQuery{Search: "facture", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, j := range got {
+		ids = append(ids, j.ID)
+	}
+	if strings.Join(ids, ",") != "d3,d2,d0" {
+		t.Errorf("recherche = %v, veut [d3 d2 d0] (plus récent d'abord)", ids)
+	}
+	if got, _ := f.moi.List(f.ctxMoi, ListQuery{Search: "facture", Limit: 2}); len(got) != 2 || got[0].ID != "d3" || got[1].ID != "d2" {
+		t.Errorf("recherche limitée à 2 = %v", got)
+	}
+	n, err := f.moi.Count(f.ctxMoi, ListQuery{Search: "facture"})
+	if err != nil || n != 3 {
+		t.Errorf("compte = %d (err=%v), veut 3", n, err)
+	}
+	if n, _ := f.moi.Count(f.ctxMoi, ListQuery{}); n != 3 {
+		t.Errorf("compte total = %d, veut 3 (d1 supprimé en attente)", n)
+	}
+	for _, l := range limits {
+		if l == 0 || l >= maxRecover {
+			t.Errorf("requête confiée à la base avec la limite %d : la recherche doit rester bornée", l)
+		}
 	}
 }
 

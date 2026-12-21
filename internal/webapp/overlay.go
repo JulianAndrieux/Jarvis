@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
@@ -127,21 +128,34 @@ func (o *Overlay) Count(ctx context.Context, q ListQuery) (int, error) {
 	if len(ops) == 0 {
 		return o.Base.Count(ctx, q) // rien en attente : le compte côté serveur
 	}
-	// Avec des modifications en attente, le compte doit passer par le même
-	// prédicat que la liste — SummaryOnly : jamais les PDF pour compter.
-	all, err := o.Base.List(ctx, ListQuery{SummaryOnly: true})
+	// Le compte de la base, corrigé document par document pour ceux que mes
+	// opérations touchent : seuls eux peuvent entrer dans la vue ou en sortir
+	// (q.Matches est le prédicat de la base, contrat Fake/Mongo).
+	n, err := o.Base.Count(ctx, q)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
-	for _, j := range all {
-		if merged, ok := applyJobOps(j, true, j.ID, ops); ok && q.Matches(merged) {
+	for _, id := range touchedDocs(ops) {
+		base, exists, err := o.Base.Get(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if exists && q.Matches(base) {
+			n--
+		}
+		if merged, ok := applyJobOps(base, exists, id, ops); ok && q.Matches(merged) {
 			n++
 		}
 	}
 	return n, nil
 }
 
+// List : la requête entière (recherche comprise) reste confiée à la base,
+// bornée ; seuls les documents que mes opérations touchent sont relus à
+// part, superposés, puis refiltrés en Go. Un document qui entre dans la vue
+// par un tag en attente, ou qui en sort par une suppression, est donc vu
+// correctement — sans rapatrier toute la bibliothèque (texte de recherche
+// compris) dès qu'une recherche est faite avec des modifications en attente.
 func (o *Overlay) List(ctx context.Context, q ListQuery) ([]Job, error) {
 	ops, err := o.pending(ctx)
 	if err != nil {
@@ -150,29 +164,64 @@ func (o *Overlay) List(ctx context.Context, q ListQuery) ([]Job, error) {
 	if len(ops) == 0 {
 		return o.Base.List(ctx, q) // rien en attente : le cas courant
 	}
-	// La requête est appliquée en Go, après mes opérations : un document
-	// que je viens de retaguer doit sortir sur son nouveau tag. SummaryOnly
-	// est conservé — il ne faut pas rapatrier les PDF pour filtrer.
-	all, err := o.Base.List(ctx, ListQuery{SummaryOnly: q.SummaryOnly})
-	if err != nil {
-		return nil, err
-	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = DefaultListLimit
 	}
+	touched := touchedDocs(ops)
+	isTouched := make(map[string]bool, len(touched))
+	for _, id := range touched {
+		isTouched[id] = true
+	}
+	// Chaque document touché retire au plus une place : limit + len(touched)
+	// documents de la base suffisent à en garder limit non touchés.
+	b := q
+	b.Limit = limit + len(touched)
+	all, err := o.Base.List(ctx, b)
+	if err != nil {
+		return nil, err
+	}
 	var out []Job
 	for _, j := range all {
-		merged, ok := applyJobOps(j, true, j.ID, ops)
+		if !isTouched[j.ID] {
+			out = append(out, j)
+		}
+	}
+	for _, id := range touched {
+		base, exists, err := o.Base.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		merged, ok := applyJobOps(base, exists, id, ops)
 		if !ok || !q.Matches(merged) {
 			continue
 		}
-		out = append(out, merged)
-		if len(out) == limit {
-			break
+		if q.SummaryOnly {
+			merged.Content, merged.Result, merged.Thumbnail, merged.Progress = nil, nil, nil, nil
 		}
+		out = append(out, merged)
+	}
+	// Même ordre que la base : le plus récent d'abord.
+	sort.SliceStable(out, func(i, k int) bool { return out[i].CreatedAt.After(out[k].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
+}
+
+// touchedDocs : les documents visés par mes opérations en attente, sans
+// doublon, dans l'ordre des opérations.
+func touchedDocs(ops []changes.Op) []string {
+	seen := map[string]bool{}
+	var ids []string
+	for _, op := range ops {
+		if op.Kind != changes.KindDocument || seen[op.Target] {
+			continue
+		}
+		seen[op.Target] = true
+		ids = append(ids, op.Target)
+	}
+	return ids
 }
 
 // --- Tout le reste : la machine écrit directement ---

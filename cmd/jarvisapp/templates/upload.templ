@@ -24,6 +24,10 @@ templ Upload(docTypes []string) {
 					<div class="muted">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div>
 					<div class="muted" id="dropzone-file">Aucun fichier choisi</div>
 				</div>
+				<div class="bulk-options">
+					<label class="checkbox"><input type="checkbox" name="mode" value="index"/> Stocker et indexer seulement (sans IA) — pour les imports en masse : le fichier est stocké et son texte natif devient cherchable ; le traitement IA se lance ensuite à la demande.</label>
+					<label>Dossier <input type="text" name="folder" placeholder="ex. OneDrive/Factures"/></label>
+				</div>
 				<div class="upload-actions">
 					<button type="submit" class="button-primary">Importer</button>
 				</div>

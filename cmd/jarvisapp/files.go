@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"html"
@@ -352,26 +353,80 @@ func (s *Server) handleSubmitFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	for _, h := range headers {
+	// Import en masse (« stocker et indexer ») : aucun modèle à l'import,
+	// le traitement IA se lance ensuite à la demande.
+	indexOnly := r.FormValue("mode") == "index"
+	folder, err := webapp.NormalizeFolder(r.FormValue("folder"))
+	if err != nil {
+		http.Error(w, "dossier invalide : "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Réponse mise en tampon : le statut (507 si Atlas est plein) n'est
+	// connu qu'après avoir essayé.
+	var out bytes.Buffer
+	imported, stopped := 0, false
+	for i, h := range headers {
 		if h.Size > maxUploadFileSize {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : fichier trop volumineux (%s, maximum %s).</div></div>`,
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s : fichier trop volumineux (%s, maximum %s).</div></div>`,
 				html.EscapeString(h.Filename), templates.HumanSize(h.Size), templates.HumanSize(maxUploadFileSize))
 			continue
 		}
 		content, err := readUploaded(h)
 		if err != nil {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
 			continue
 		}
-		job, err := s.Jobs.Submit(r.Context(), h.Filename, content)
-		if err != nil {
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
-			continue
+		var job webapp.Job
+		if indexOnly {
+			job, err = s.Jobs.SubmitIndexOnly(r.Context(), h.Filename, folder, content)
+		} else {
+			job, err = s.Jobs.Submit(r.Context(), h.Filename, content)
 		}
-		s.renderJob(w, r, job)
+		switch {
+		case errors.Is(err, webapp.ErrStorageFull):
+			// Une seule fois pour tout l'import, pas une erreur par fichier.
+			stopped = true
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s<br>%d fichier(s) importé(s), %d non importé(s).</div></div>`,
+				html.EscapeString(webapp.StorageFullMessage), imported, len(headers)-i)
+		case errors.Is(err, webapp.ErrDuplicate):
+			fmt.Fprintf(&out, `<div class="card"><p class="muted"><strong>%s</strong> : déjà importé (doublon) — <a href="/documents/%s">voir</a></p></div>`,
+				html.EscapeString(h.Filename), url.PathEscape(job.ID))
+		case err != nil:
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s : %s</div></div>`, html.EscapeString(h.Filename), html.EscapeString(err.Error()))
+		case indexOnly:
+			imported++
+			// Pas de carte qui se sonde : des milliers de fichiers peuvent
+			// partir d'un coup.
+			fmt.Fprintf(&out, `<div class="card"><p class="status-done"><strong>%s</strong> : stocké, indexation en file (sans IA) — <a href="/documents/%s">voir</a></p></div>`,
+				html.EscapeString(h.Filename), url.PathEscape(job.ID))
+		default:
+			imported++
+			s.renderJob(&bufferWriter{ResponseWriter: w, buf: &out}, r, job)
+		}
+		if stopped {
+			break
+		}
 	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// HTMX n'insère pas une réponse en erreur : 200 pour lui, 507 sinon
+	// (outil d'import côté PC).
+	if stopped && r.Header.Get("HX-Request") == "" {
+		w.WriteHeader(http.StatusInsufficientStorage)
+	}
+	w.Write(out.Bytes())
 }
+
+// bufferWriter dirige le corps d'un rendu vers un tampon (les en-têtes
+// restent ceux de la réponse).
+type bufferWriter struct {
+	http.ResponseWriter
+	buf *bytes.Buffer
+}
+
+func (b *bufferWriter) Write(p []byte) (int, error) { return b.buf.Write(p) }
+func (b *bufferWriter) WriteHeader(int)             {}
 
 func readUploaded(h *multipart.FileHeader) ([]byte, error) {
 	f, err := h.Open()

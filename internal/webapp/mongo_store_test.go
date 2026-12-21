@@ -660,3 +660,68 @@ func TestMongoStore_IsolationContract(t *testing.T) {
 	})
 	storeIsolationContract(t, store, stamp)
 }
+
+// Contrat de l'import en masse (statut indexé, mode, pages OCR, dossier,
+// hash) contre une vraie base — la fake le passe aussi
+// (TestFakeStore_IndexContract).
+func TestMongoStore_IndexContract(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	env := tenancy.EnvID("idx-" + stamp)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		s := store.For(tenancy.Scope{Env: env, Role: tenancy.RoleOwner})
+		jobs, _ := s.List(ctx, ListQuery{Limit: 100})
+		for _, j := range jobs {
+			_ = s.Delete(ctx, j.ID)
+		}
+	})
+	jobStoreIndexContract(t, store, stamp)
+}
+
+// Ticket « Import en masse » : chaque fichier importé cherche son doublon
+// par SHA-256, un dossier se compte et se liste, l'attente du calme compte
+// les jobs par statut — sans index, autant de parcours complets d'une
+// collection de ~17 000 documents lourds. NewMongoStore les crée.
+func TestMongoStore_CreatesIndexesForBulkImport(t *testing.T) {
+	store := newTestMongoStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cur, err := store.Collection.Indexes().List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var specs []struct {
+		Key bson.D `bson:"key"`
+	}
+	if err := cur.All(ctx, &specs); err != nil {
+		t.Fatal(err)
+	}
+	has := func(fields ...string) bool {
+		for _, s := range specs {
+			if len(s.Key) != len(fields) {
+				continue
+			}
+			ok := true
+			for i, f := range fields {
+				if s.Key[i].Key != f {
+					ok = false
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range [][]string{
+		{"env_id", "source_hash"},
+		{"env_id", "folder"},
+		{"env_id", "status"},
+		{"env_id", "created_at"},
+	} {
+		if !has(want...) {
+			t.Errorf("index %v absent (index présents : %v)", want, specs)
+		}
+	}
+}
