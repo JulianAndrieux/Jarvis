@@ -226,14 +226,14 @@ func TestDocChangeset_BeyondDefaultLimit(t *testing.T) {
 	// L'ancien document, au-delà des 200 plus récents.
 	if _, err := base.Create(context.Background(), Job{
 		ID: "old", Filename: "old.pdf", Status: StatusIndexed, CreatedAt: t0,
-		SourceHash: "h-old", Folder: "Perso/Factures",
+		SourceHash: "h-old", FolderID: "factures",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < DefaultListLimit+50; i++ {
 		if _, err := base.Create(context.Background(), Job{
 			ID: "n" + strconv.Itoa(i), Filename: "n.pdf", Status: StatusIndexed,
-			CreatedAt: t0.Add(time.Duration(i+1) * time.Minute), Folder: "Perso/Factures",
+			CreatedAt: t0.Add(time.Duration(i+1) * time.Minute), FolderID: "factures",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -242,15 +242,19 @@ func TestDocChangeset_BeyondDefaultLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dup, err := f.moi.List(f.ctxMoi, ListQuery{SourceHash: "h-old", Limit: 1, SummaryOnly: true})
-	if err != nil || len(dup) != 1 {
-		t.Errorf("doublon par hash = %d (err=%v), veut 1", len(dup), err)
+	if _, ok, err := f.moi.db(f.ctxMoi).FindByHash(f.ctxMoi, "h-old"); err != nil || !ok {
+		t.Errorf("doublon par hash : ok=%v (err=%v), veut trouvé", ok, err)
 	}
-	n, err := f.moi.Count(f.ctxMoi, ListQuery{Folder: "Perso/Factures", Status: StatusIndexed})
+	folder := ListQuery{FolderFilter: true, Folders: []string{"factures"}}
+	cq := folder
+	cq.Status = StatusIndexed
+	n, err := f.moi.Count(f.ctxMoi, cq)
 	if err != nil || n != DefaultListLimit+51 {
 		t.Errorf("compte du dossier = %d (err=%v), veut %d", n, err, DefaultListLimit+51)
 	}
-	all, err := f.moi.List(f.ctxMoi, ListQuery{Folder: "Perso/Factures", SummaryOnly: true, Limit: maxRecover})
+	lq := folder
+	lq.SummaryOnly, lq.Limit = true, maxRecover
+	all, err := f.moi.List(f.ctxMoi, lq)
 	if err != nil || len(all) != DefaultListLimit+51 {
 		t.Errorf("liste du dossier = %d (err=%v), veut %d", len(all), err, DefaultListLimit+51)
 	}

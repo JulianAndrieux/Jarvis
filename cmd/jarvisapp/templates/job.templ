@@ -93,6 +93,8 @@ type ResultView struct {
 	// Progress n'est renseigné que pour un job sans résultat (en cours ou
 	// interrompu) — jalon 23.
 	Progress *ProgressView
+	// Folder : le dossier du document (fiche), renseigné par le handler.
+	Folder FolderInfo
 }
 
 // ProgressView résume l'étape en cours : libellé ("Lecture OCR (VLM)"),
@@ -300,4 +302,19 @@ templ JobFragment(job webapp.Job, view ResultView) {
 			<a class="button button-primary" href={ templ.SafeURL("/documents/" + job.ID) }>Ouvrir le document →</a>
 		</div>
 	}
+}
+
+// DuplicateCard : un fichier déjà présent (même contenu) n'est ni
+// réimporté ni retraité — la carte dit où il se trouve.
+templ DuplicateCard(filename, existingID, existingName, folderID, path string) {
+	<div class="card">
+		<p class="warn-box">
+			<strong>{ filename }</strong> : déjà présent dans <a href={ templ.SafeURL(folderHref(folderID)) }>{ path }</a>
+			if existingName != filename {
+				(sous le nom { existingName })
+			}
+			— non réimporté.
+		</p>
+		<a class="button" href={ templ.SafeURL("/documents/" + existingID) }>Ouvrir le document existant →</a>
+	</div>
 }

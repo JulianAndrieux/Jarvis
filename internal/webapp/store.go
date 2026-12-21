@@ -2,7 +2,7 @@ package webapp
 
 import (
 	"context"
-	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,43 +47,18 @@ type ListQuery struct {
 	// (ticket "Ajouter un filtre sur les documents").
 	CreatedFrom   time.Time
 	CreatedBefore time.Time
-	// SourceHash, si non vide, ne retient que les fichiers de ce SHA-256
-	// exact — doublons de l'import en masse.
-	SourceHash string
-	// Folder, si non vide (forme normalisée, cf. NormalizeFolder), ne
-	// retient que les jobs de ce dossier et de ses sous-dossiers — le
-	// préfixe porte sur un segment entier ("OneDrive" ne retient pas
-	// "OneDriveX").
-	Folder string
 	// ExcludeIndexOnly écarte les jobs de l'import en masse en mode
 	// « stocker et indexer » (Job.IndexOnly) : l'attente du calme avant un
 	// déploiement ne les compte pas — ils sont relancés au redémarrage
 	// (RecoverOrphaned), et un import de milliers de fichiers bloquerait
 	// sinon tout déploiement pendant des heures.
 	ExcludeIndexOnly bool
-}
-
-// NormalizeFolder ramène le chemin d'un dossier à sa forme stockée :
-// séparateur "/", sans "/" en tête ni en fin, segments vides et "."
-// retirés, espaces autour des segments retirés. ".." est refusé.
-//
-// Minimum ajouté par le ticket « Import en masse » (le ticket des dossiers
-// n'était pas dans main) : un seul champ (Job.Folder), une seule
-// normalisation, un seul filtre (ListQuery.Folder) — à absorber par le
-// ticket des dossiers.
-func NormalizeFolder(s string) (string, error) {
-	var parts []string
-	for _, p := range strings.Split(strings.ReplaceAll(s, `\`, "/"), "/") {
-		p = strings.TrimSpace(p)
-		switch p {
-		case "", ".":
-			continue
-		case "..":
-			return "", fmt.Errorf("webapp: dossier %q : « .. » interdit", s)
-		}
-		parts = append(parts, p)
-	}
-	return strings.Join(parts, "/"), nil
+	// FolderFilter, s'il est vrai, ne retient que les documents dont le
+	// dossier (Job.FolderID) est dans Folders — "" désignant la racine,
+	// c'est-à-dire aussi les documents d'avant les dossiers, sans champ.
+	// Sans FolderFilter, le dossier ne filtre pas (recherche globale).
+	FolderFilter bool
+	Folders      []string
 }
 
 // Matches dit si un job satisfait la requête — hors cloisonnement par
@@ -104,19 +79,16 @@ func (q ListQuery) Matches(j Job) bool {
 	if q.Format != "" && string(familyOf(j)) != q.Format {
 		return false
 	}
-	if q.SourceHash != "" && j.SourceHash != q.SourceHash {
-		return false
-	}
 	if q.ExcludeIndexOnly && j.IndexOnly {
-		return false
-	}
-	if q.Folder != "" && j.Folder != q.Folder && !strings.HasPrefix(j.Folder, q.Folder+"/") {
 		return false
 	}
 	if !q.CreatedFrom.IsZero() && j.CreatedAt.Before(q.CreatedFrom) {
 		return false
 	}
 	if !q.CreatedBefore.IsZero() && !j.CreatedAt.Before(q.CreatedBefore) {
+		return false
+	}
+	if q.FolderFilter && !slices.Contains(q.Folders, j.FolderID) {
 		return false
 	}
 	if q.Search == "" {
@@ -201,6 +173,15 @@ type Store interface {
 	// n'existe pas.
 	SetTags(ctx context.Context, id string, tags []string) error
 	SetComment(ctx context.Context, id, comment string) error
+	// SetFolder range le job id dans le dossier folderID ("" : la racine)
+	// — écriture ciblée, comme SetTags ; Update n'écrit jamais le dossier.
+	SetFolder(ctx context.Context, id, folderID string) error
+	// FindByHash : un job de l'environnement dont le fichier a ce SHA-256
+	// (Job.SourceHash) — le contrôle des doublons à l'import. Champs
+	// lourds omis (comme SummaryOnly).
+	FindByHash(ctx context.Context, hash string) (job Job, ok bool, err error)
+	// CountByFolder : le nombre de documents par dossier ("" : la racine).
+	CountByFolder(ctx context.Context) (map[string]int, error)
 
 	// WriteFile enregistre (ou remplace) le fichier name du job id —
 	// jalon 25 : les fichiers vivent à part des métadonnées (GridFS côté

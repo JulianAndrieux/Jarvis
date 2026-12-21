@@ -178,10 +178,24 @@ type docSummary struct {
 	Imported string   `json:"imported"`
 	Tags     []string `json:"tags,omitempty"`
 	Comment  string   `json:"comment,omitempty"`
+	// Folder : le chemin du dossier du document (« / » : la racine).
+	Folder string `json:"folder"`
 }
 
-func docOf(j webapp.Job) docSummary {
-	return docSummary{ID: j.ID, Filename: j.Filename, Type: j.DocType, Status: string(j.Status), Imported: day(j.CreatedAt), Tags: j.Tags, Comment: j.Comment}
+func docOf(j webapp.Job, tree *webapp.FolderTree) docSummary {
+	return docSummary{ID: j.ID, Filename: j.Filename, Type: j.DocType, Status: string(j.Status), Imported: day(j.CreatedAt), Tags: j.Tags, Comment: j.Comment, Folder: tree.Path(j.FolderID)}
+}
+
+// resolveFolder : l'identifiant du dossier au chemin donné (sans casse ;
+// « / » ou "" : la racine). Un dossier inexistant est une erreur — les
+// outils de l'assistant ne créent jamais de dossier.
+func resolveFolder(tree *webapp.FolderTree, path string) (string, error) {
+	path = strings.TrimSpace(path)
+	id, ok := tree.Resolve(path)
+	if !ok {
+		return "", fmt.Errorf("dossier %q introuvable (list_folders donne les dossiers existants)", path)
+	}
+	return id, nil
 }
 
 func (t *Toolbox) job(ctx context.Context, id string) (webapp.Job, error) {
@@ -201,26 +215,42 @@ func (t *Toolbox) documentTools() []toolDef {
 			name: "search_documents",
 			desc: "Cherche dans la bibliothèque de documents (factures, devis, contrats, pièces…) : nom de fichier, type, tags, commentaire et texte du document. Requête vide : les plus récents.",
 			props: map[string]any{
-				"query": str("Mots à trouver (sous-chaîne, sans casse). Un ou deux mots : la recherche est littérale."),
-				"limit": integer("Nombre de résultats (20 au plus)."),
+				"query":  str("Mots à trouver (sous-chaîne, sans casse). Un ou deux mots : la recherche est littérale."),
+				"limit":  integer("Nombre de résultats (20 au plus)."),
+				"folder": str("Chemin d'un dossier (ex. /Assurances) : ne chercher que dans ce dossier et ses sous-dossiers. Absent ou « / » : partout."),
 			},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
 				var in struct {
-					Query string `json:"query"`
-					Limit int    `json:"limit"`
+					Query  string `json:"query"`
+					Limit  int    `json:"limit"`
+					Folder string `json:"folder"`
 				}
 				if err := args(raw, &in); err != nil {
 					return nil, outcome{}, err
 				}
-				jobs, err := t.Jobs.List(ctx, webapp.ListQuery{Search: strings.TrimSpace(in.Query), Limit: limitOf(in.Limit), SummaryOnly: true})
+				tree, err := t.Jobs.FolderTree(ctx)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				q := webapp.ListQuery{Search: strings.TrimSpace(in.Query), Limit: limitOf(in.Limit), SummaryOnly: true}
+				link := "/documents"
+				if strings.Trim(strings.TrimSpace(in.Folder), "/") != "" {
+					id, err := resolveFolder(tree, in.Folder)
+					if err != nil {
+						return nil, outcome{}, err
+					}
+					q.FolderFilter, q.Folders = true, tree.Descendants(id)
+					link = "/documents?folder=" + id
+				}
+				jobs, err := t.Jobs.List(ctx, q)
 				if err != nil {
 					return nil, outcome{}, err
 				}
 				out := make([]docSummary, 0, len(jobs))
 				for _, j := range jobs {
-					out = append(out, docOf(j))
+					out = append(out, docOf(j, tree))
 				}
-				return map[string]any{"documents": out}, outcome{summary: fmt.Sprintf("Documents « %s » : %d", in.Query, len(out)), link: "/documents"}, nil
+				return map[string]any{"documents": out}, outcome{summary: fmt.Sprintf("Documents « %s » : %d", in.Query, len(out)), link: link}, nil
 			},
 		},
 		{
@@ -243,7 +273,11 @@ func (t *Toolbox) documentTools() []toolDef {
 				if err != nil {
 					return nil, outcome{}, err
 				}
-				out := map[string]any{"document": docOf(j)}
+				tree, err := t.Jobs.FolderTree(ctx)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				out := map[string]any{"document": docOf(j, tree)}
 				if j.Err != "" {
 					out["error"] = j.Err
 				}
@@ -313,6 +347,83 @@ func (t *Toolbox) documentTools() []toolDef {
 					return nil, outcome{}, err
 				}
 				return map[string]any{"ok": true}, outcome{summary: "Commentaire de " + j.Filename, link: "/documents/" + j.ID}, nil
+			},
+		},
+		{
+			name: "list_folders",
+			desc: "Liste les dossiers de la bibliothèque, avec le nombre de documents de chacun (sous-dossiers compris).",
+			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
+				var in struct{}
+				if len(raw) > 0 && string(raw) != "null" {
+					if err := args(raw, &in); err != nil {
+						return nil, outcome{}, err
+					}
+				}
+				tree, err := t.Jobs.FolderTree(ctx)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				counts, err := t.Jobs.CountByFolder(ctx)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				type folderSummary struct {
+					Path      string `json:"path"`
+					Documents int    `json:"documents"`
+				}
+				all := tree.All()
+				const maxFolders = 200
+				out := make([]folderSummary, 0, min(len(all), maxFolders))
+				for _, e := range all {
+					if len(out) == maxFolders {
+						break
+					}
+					n := 0
+					for _, d := range tree.Descendants(e.Folder.ID) {
+						n += counts[d]
+					}
+					out = append(out, folderSummary{Path: e.Path, Documents: n})
+				}
+				res := map[string]any{"folders": out, "root_documents": counts[""]}
+				if len(all) > maxFolders {
+					res["more_folders"] = len(all) - maxFolders
+				}
+				return res, outcome{summary: fmt.Sprintf("Dossiers : %d", len(all)), link: "/documents"}, nil
+			},
+		},
+		{
+			name: "file_document", action: true,
+			desc: "Range un document dans un dossier existant (chemin, ex. /Assurances/Habitation ; « / » : la racine). Ne crée pas de dossier.",
+			props: map[string]any{
+				"id":     str("Identifiant du document."),
+				"folder": str("Chemin du dossier de destination."),
+			},
+			required: []string{"id", "folder"},
+			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
+				var in struct {
+					ID     string `json:"id"`
+					Folder string `json:"folder"`
+				}
+				if err := args(raw, &in); err != nil {
+					return nil, outcome{}, err
+				}
+				j, err := t.job(ctx, in.ID)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				tree, err := t.Jobs.FolderTree(ctx)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				id, err := resolveFolder(tree, in.Folder)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				if err := t.Jobs.SetFolder(ctx, j.ID, id); err != nil {
+					return nil, outcome{}, err
+				}
+				path := tree.Path(id)
+				return map[string]any{"ok": true, "folder": path}, outcome{summary: fmt.Sprintf("%s rangé dans %s", j.Filename, path), link: "/documents/" + j.ID}, nil
 			},
 		},
 	}

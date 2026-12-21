@@ -2,7 +2,33 @@ package templates
 
 import "strings"
 
-templ Upload(docTypes []string) {
+// uploadPathsScript : le navigateur réduit le nom d'un fichier envoyé à son
+// dernier composant — le chemin relatif d'un fichier choisi par
+// « webkitdirectory » serait perdu. Le script ajoute, pour chaque fichier
+// du dossier choisi et dans le même ordre, un champ caché « path »
+// (file.webkitRelativePath) ; le serveur apparie dirfile[i] et path[i] et
+// refuse la requête si leurs nombres diffèrent.
+const uploadPathsScript = `
+(function () {
+  var input = document.getElementById('dirfile');
+  var box = document.getElementById('dir-paths');
+  if (!input || !box) return;
+  input.addEventListener('change', function () {
+    box.textContent = '';
+    for (var i = 0; i < input.files.length; i++) {
+      var h = document.createElement('input');
+      h.type = 'hidden';
+      h.name = 'path';
+      h.value = input.files[i].webkitRelativePath || input.files[i].name;
+      box.appendChild(h);
+    }
+    var label = document.getElementById('dropzone-dir');
+    if (label) label.textContent = input.files.length + ' fichier(s) du dossier';
+  });
+})();
+`
+
+templ Upload(docTypes []string, folderPaths []string, folder string) {
 	@Layout("Jarvis — importer", "upload") {
 		<div class="page-narrow">
 			<div class="page-title">
@@ -10,13 +36,19 @@ templ Upload(docTypes []string) {
 				<a href="/documents">Voir tous les documents →</a>
 			</div>
 			<form hx-post="/jobs" hx-target="#result" hx-swap="afterbegin" hx-encoding="multipart/form-data">
+				<label for="folder">Dossier de destination</label>
+				<input type="text" name="folder" id="folder" list="folder-list" value={ folder } placeholder="/ (racine) — par exemple /Factures/2025, créé s'il n'existe pas"/>
+				<datalist id="folder-list">
+					for _, p := range folderPaths {
+						<option value={ p }></option>
+					}
+				</datalist>
 				<div class="dropzone">
 					<input
 						type="file"
 						name="file"
 						id="file"
 						multiple
-						required
 						onchange="document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')"
 					/>
 					<div class="dropzone-icon">📂</div>
@@ -24,9 +56,14 @@ templ Upload(docTypes []string) {
 					<div class="muted">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div>
 					<div class="muted" id="dropzone-file">Aucun fichier choisi</div>
 				</div>
+				<p>
+					<label for="dirfile">Ou un dossier entier (ses sous-dossiers sont recréés) :</label>
+					<input type="file" name="dirfile" id="dirfile" webkitdirectory multiple/>
+					<span class="muted" id="dropzone-dir"></span>
+				</p>
+				<div id="dir-paths"></div>
 				<div class="bulk-options">
 					<label class="checkbox"><input type="checkbox" name="mode" value="index"/> Stocker et indexer seulement (sans IA) — pour les imports en masse : le fichier est stocké et son texte natif devient cherchable ; le traitement IA se lance ensuite à la demande.</label>
-					<label>Dossier <input type="text" name="folder" placeholder="ex. OneDrive/Factures"/></label>
 				</div>
 				<div class="upload-actions">
 					<button type="submit" class="button-primary">Importer</button>
@@ -37,8 +74,10 @@ templ Upload(docTypes []string) {
 				if len(docTypes) > 0 {
 					Types reconnus aujourd'hui : { strings.Join(docTypes, ", ") }.
 				}
+				Un fichier déjà présent (même contenu) n'est pas réimporté.
 			</p>
 			<div id="result"></div>
+			@templ.Raw("<script>" + uploadPathsScript + "</script>")
 		</div>
 	}
 }

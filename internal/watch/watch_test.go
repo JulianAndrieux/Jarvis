@@ -24,7 +24,7 @@ func TestWatcher_Tick_ProcessesExistingPDFFilesAndMovesToProcessed(t *testing.T)
 
 	var mu sync.Mutex
 	got := map[string]string{}
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		mu.Lock()
 		defer mu.Unlock()
 		got[filename] = string(content)
@@ -56,7 +56,7 @@ func TestWatcher_Tick_ProcessesAnyDocumentType(t *testing.T) {
 	}
 
 	var got []string
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		got = append(got, filename)
 		return nil
 	}}
@@ -77,7 +77,7 @@ func TestWatcher_Tick_IgnoresHiddenLockAndPartialFiles(t *testing.T) {
 	}
 
 	called := false
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		called = true
 		return nil
 	}}
@@ -100,7 +100,7 @@ func TestWatcher_Tick_IgnoresSubdirectories(t *testing.T) {
 	}
 
 	called := false
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		called = true
 		return nil
 	}}
@@ -116,7 +116,7 @@ func TestWatcher_Tick_OnFileError_MovesToFailed(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "bad.pdf", "contenu")
 
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		return errors.New("submit boom")
 	}}
 
@@ -138,7 +138,7 @@ func TestWatcher_Tick_NameCollisionInProcessed_DoesNotOverwrite(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "processed"), "dup.pdf", "premier-passage")
 	writeFile(t, dir, "dup.pdf", "second-passage")
 
-	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		return nil
 	}}
 
@@ -163,7 +163,7 @@ func TestWatcher_Tick_NameCollisionInProcessed_DoesNotOverwrite(t *testing.T) {
 
 func TestWatcher_Run_StopsOnContextCancel(t *testing.T) {
 	dir := t.TempDir()
-	w := &Watcher{Dir: dir, Interval: time.Hour, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, Interval: time.Hour, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		return nil
 	}}
 
@@ -188,7 +188,7 @@ func TestWatcher_Run_ProcessesFilesFoundImmediately(t *testing.T) {
 	writeFile(t, dir, "immediate.pdf", "contenu")
 
 	called := make(chan struct{}, 1)
-	w := &Watcher{Dir: dir, Interval: time.Hour, OnFile: func(ctx context.Context, filename string, content []byte) error {
+	w := &Watcher{Dir: dir, Interval: time.Hour, OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 		called <- struct{}{}
 		return nil
 	}}

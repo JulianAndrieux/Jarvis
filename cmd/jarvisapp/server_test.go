@@ -56,6 +56,7 @@ func newTestServer(t *testing.T, runner webapp.Runner) (*Server, *webapp.FakeSto
 	fakeStore := webapp.NewFakeStore()
 	jobs := webapp.NewJobManager(fakeStore, runner)
 	jobs.WorkDir = t.TempDir()
+	jobs.Folders = webapp.NewFakeFolderStore()
 	// Chaque soumission traite dans sa propre goroutine, avec un fichier
 	// temporaire sous WorkDir. Un test qui rend la main avant la fin du
 	// traitement laissait son dossier temporaire être supprimé pendant que

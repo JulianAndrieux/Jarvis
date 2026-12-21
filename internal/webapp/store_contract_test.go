@@ -10,22 +10,22 @@ import (
 )
 
 // jobStoreIndexContract : ce que tout Store doit garantir pour l'import en
-// masse (statut « indexé », mode indexation, pages à lire par OCR,
-// dossier, hash). Passé par la fake et par MongoStore (-tags=integration) :
-// une fake qui divergerait du vrai laisserait passer les bugs (jalon 23).
-// Les jobs sont créés dans l'environnement "idx-<stamp>" : l'appelant
-// nettoie.
+// masse (statut « indexé », mode indexation, pages à lire par OCR, filtres
+// combinés au dossier). Passé par la fake et par MongoStore
+// (-tags=integration) : une fake qui divergerait du vrai laisserait passer
+// les bugs (jalon 23). Les jobs sont créés dans l'environnement
+// "idx-<stamp>" : l'appelant nettoie.
 func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 	t.Helper()
 	ctx := context.Background()
 	s := root.For(tenancy.Scope{Env: tenancy.EnvID("idx-" + stamp), Role: tenancy.RoleOwner})
 	now := time.Now().Truncate(time.Millisecond)
 
-	mk := func(id, folder string, status Status, hash string) Job {
+	mk := func(id, folderID string, status Status) Job {
 		t.Helper()
 		j := Job{
 			ID: id + "-" + stamp, Filename: id + ".pdf", Content: []byte("%PDF " + id),
-			Status: status, CreatedAt: now, Folder: folder, SourceHash: hash,
+			Status: status, CreatedAt: now, FolderID: folderID, SourceHash: "h-" + id + "-" + stamp,
 		}
 		if status == StatusIndexed {
 			j.IndexOnly = true
@@ -38,7 +38,7 @@ func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 
 	main := Job{
 		ID: "main-" + stamp, Filename: "main.pdf", Content: []byte("%PDF main"),
-		Status: StatusIndexed, IndexOnly: true, OCRPages: 3, Folder: "OneDrive/Factures",
+		Status: StatusIndexed, IndexOnly: true, OCRPages: 3, FolderID: "factures",
 		SourceHash: "abc" + stamp, CreatedAt: now,
 	}
 	if _, err := s.Create(ctx, main); err != nil {
@@ -48,14 +48,14 @@ func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 	if err != nil || !ok {
 		t.Fatalf("Get : ok=%v err=%v", ok, err)
 	}
-	if got.Status != StatusIndexed || !got.IndexOnly || got.OCRPages != 3 || got.Folder != "OneDrive/Factures" || got.SourceHash != main.SourceHash {
+	if got.Status != StatusIndexed || !got.IndexOnly || got.OCRPages != 3 || got.FolderID != "factures" {
 		t.Fatalf("relu = %+v", got)
 	}
 
-	mk("root", "OneDrive", StatusIndexed, "h-root-"+stamp)
-	mk("lookalike", "OneDriveX/a", StatusIndexed, "h-x-"+stamp)
-	mk("other", "Autre", StatusDone, "h-o-"+stamp)
-	mk("dot", "axb/c", StatusIndexed, "h-d-"+stamp)
+	mk("sub", "factures-2024", StatusIndexed)
+	mk("root", "", StatusIndexed)
+	mk("other", "autre", StatusDone)
+	mk("autre-indexe", "autre", StatusIndexed)
 
 	ids := func(q ListQuery) []string {
 		t.Helper()
@@ -89,18 +89,17 @@ func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 		}
 	}
 
-	eq("Status indexed", ids(ListQuery{Status: StatusIndexed}), "dot.pdf", "lookalike.pdf", "main.pdf", "root.pdf")
-	eq("SourceHash", ids(ListQuery{SourceHash: main.SourceHash}), "main.pdf")
-	eq("SourceHash inconnu", ids(ListQuery{SourceHash: "nope" + stamp}))
-	eq("Folder OneDrive", ids(ListQuery{Folder: "OneDrive"}), "main.pdf", "root.pdf")
-	eq("Folder a.b (regex échappée)", ids(ListQuery{Folder: "a.b"}))
-	eq("Folder + statut", ids(ListQuery{Folder: "Autre", Status: StatusIndexed}))
+	eq("Status indexed", ids(ListQuery{Status: StatusIndexed}), "autre-indexe.pdf", "main.pdf", "root.pdf", "sub.pdf")
+	// Le traitement IA d'un dossier : ses documents indexés, sous-dossiers
+	// compris (Folders = le dossier et ses descendants).
+	eq("Dossier + sous-dossier, indexés", ids(ListQuery{Status: StatusIndexed, FolderFilter: true, Folders: []string{"factures", "factures-2024"}}), "main.pdf", "sub.pdf")
+	eq("Dossier + statut", ids(ListQuery{Status: StatusIndexed, FolderFilter: true, Folders: []string{"autre"}}), "autre-indexe.pdf")
 	// L'attente du calme avant un déploiement ignore les indexations (elles
 	// sont relancées au redémarrage) : ExcludeIndexOnly.
 	eq("ExcludeIndexOnly", ids(ListQuery{ExcludeIndexOnly: true}), "other.pdf")
 
 	// Update : le traitement IA remet le mode et les pages OCR à zéro ; le
-	// dossier, fixé à la création, ne bouge pas.
+	// dossier, qu'Update n'écrit jamais, ne bouge pas.
 	got.Status, got.IndexOnly, got.OCRPages = StatusDone, false, 0
 	if err := s.Update(ctx, got); err != nil {
 		t.Fatal(err)
@@ -109,31 +108,12 @@ func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Status != StatusDone || again.IndexOnly || again.OCRPages != 0 || again.Folder != "OneDrive/Factures" {
+	if again.Status != StatusDone || again.IndexOnly || again.OCRPages != 0 || again.FolderID != "factures" {
 		t.Fatalf("après Update = %+v", again)
 	}
-	eq("Status indexed après Update", ids(ListQuery{Status: StatusIndexed}), "dot.pdf", "lookalike.pdf", "root.pdf")
+	eq("Status indexed après Update", ids(ListQuery{Status: StatusIndexed}), "autre-indexe.pdf", "root.pdf", "sub.pdf")
 }
 
 func TestFakeStore_IndexContract(t *testing.T) {
 	jobStoreIndexContract(t, NewFakeStore(), "fake")
-}
-
-func TestNormalizeFolder(t *testing.T) {
-	for in, want := range map[string]string{
-		`OneDrive\Factures\2024\`: "OneDrive/Factures/2024",
-		"/a//b/./c/":              "a/b/c",
-		"":                        "",
-		"  Perso / Factures ":     "Perso/Factures",
-	} {
-		got, err := NormalizeFolder(in)
-		if err != nil || got != want {
-			t.Errorf("NormalizeFolder(%q) = %q, %v ; veut %q", in, got, err, want)
-		}
-	}
-	for _, bad := range []string{"a/../b", "..", `a\..\b`} {
-		if _, err := NormalizeFolder(bad); err == nil {
-			t.Errorf("NormalizeFolder(%q) : veut une erreur", bad)
-		}
-	}
 }

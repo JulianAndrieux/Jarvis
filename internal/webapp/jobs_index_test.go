@@ -83,7 +83,18 @@ func newIndexManager(t *testing.T, store Store, runner Runner, idx *fakeIndexer)
 	m := NewJobManager(store, runner)
 	m.WorkDir = t.TempDir()
 	m.Indexer = idx
+	m.Folders = NewFakeFolderStore()
 	return m
+}
+
+// folderPath : le chemin lisible du dossier d'un job.
+func folderPath(t *testing.T, m *JobManager, folderID string) string {
+	t.Helper()
+	tree, err := m.FolderTree(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree.Path(folderID)
 }
 
 func TestJobManager_SubmitIndexOnly_NoModelsNoGate(t *testing.T) {
@@ -107,8 +118,12 @@ func TestJobManager_SubmitIndexOnly_NoModelsNoGate(t *testing.T) {
 	if idx.Calls() != 1 {
 		t.Fatalf("Index appelé %d fois", idx.Calls())
 	}
-	if got.SearchText != "bonjour facture" || got.Result == nil || len(got.Result.Pages) != 1 || !got.IndexOnly || got.DocType != "" || got.Folder != "Perso/Factures" {
+	if got.SearchText != "bonjour facture" || got.Result == nil || len(got.Result.Pages) != 1 || !got.IndexOnly || got.DocType != "" {
 		t.Fatalf("job indexé = %+v", got)
+	}
+	// Le dossier de destination (modèle de dossiers de main), créé au besoin.
+	if p := folderPath(t, m, got.FolderID); p != "/Perso/Factures" {
+		t.Fatalf("dossier = %q, veut /Perso/Factures", p)
 	}
 	if g.Waiting() != 0 {
 		t.Fatal("l'indexation a pris un rang dans la file des modèles")
@@ -570,12 +585,12 @@ func TestJobManager_RecoverOrphaned_NoWritePerPendingIndexJob(t *testing.T) {
 }
 
 // indexed crée un document indexé (version PDF comprise) prêt pour le
-// traitement IA.
-func indexed(t *testing.T, store *FakeStore, id, folder string, status Status) {
+// traitement IA, dans le dossier folderID ("" : la racine).
+func indexed(t *testing.T, store *FakeStore, id, folderID string, status Status) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := store.Create(ctx, Job{ID: id, Filename: id + ".docx", Format: string(formats.Word), Content: []byte("PK " + id),
-		Status: status, IndexOnly: status == StatusIndexed, OCRPages: 2, Folder: folder, CreatedAt: time.Now()}); err != nil {
+		Status: status, IndexOnly: status == StatusIndexed, OCRPages: 2, FolderID: folderID, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.WriteFile(ctx, id, FileRendition, []byte("%PDF "+id)); err != nil {
@@ -662,18 +677,28 @@ func TestJobManager_ProcessFolderWithAI_QueuesIndexedDocsOfFolderOnly(t *testing
 	store := NewFakeStore()
 	runner := &orderRunner{}
 	m := newIndexManager(t, store, runner, &fakeIndexer{})
-	for _, id := range []string{"f1", "f2", "f3"} {
-		indexed(t, store, id, "Perso/Factures", StatusIndexed)
-	}
-	indexed(t, store, "sub", "Perso/Factures/2024", StatusIndexed)
-	indexed(t, store, "other", "Autre", StatusIndexed)
-	indexed(t, store, "done", "Perso/Factures", StatusDone)
 	ctx := context.Background()
+	mkdir := func(path string) string {
+		t.Helper()
+		id, err := m.EnsureFolderPath(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	factures, sub2024, autre := mkdir("/Perso/Factures"), mkdir("/Perso/Factures/2024"), mkdir("/Autre")
+	for _, id := range []string{"f1", "f2", "f3"} {
+		indexed(t, store, id, factures, StatusIndexed)
+	}
+	indexed(t, store, "sub", sub2024, StatusIndexed)
+	indexed(t, store, "other", autre, StatusIndexed)
+	indexed(t, store, "root", "", StatusIndexed)
+	indexed(t, store, "done", factures, StatusDone)
 
-	if n, err := m.CountFolderForAI(ctx, "Perso/Factures/"); err != nil || n != 4 {
+	if n, err := m.CountFolderForAI(ctx, factures); err != nil || n != 4 {
 		t.Fatalf("CountFolderForAI = %d, %v", n, err)
 	}
-	n, err := m.ProcessFolderWithAI(ctx, `Perso\Factures`)
+	n, err := m.ProcessFolderWithAI(ctx, factures)
 	if err != nil || n != 4 {
 		t.Fatalf("ProcessFolderWithAI = %d, %v", n, err)
 	}
@@ -683,14 +708,17 @@ func TestJobManager_ProcessFolderWithAI_QueuesIndexedDocsOfFolderOnly(t *testing
 	if len(runner.Order()) != 4 {
 		t.Fatalf("RunAuto appelé %d fois", len(runner.Order()))
 	}
-	if j, _, _ := store.Get(ctx, "other"); j.Status != StatusIndexed {
-		t.Fatal("un document d'un autre dossier a été traité")
+	for _, id := range []string{"other", "root"} {
+		if j, _, _ := store.Get(ctx, id); j.Status != StatusIndexed {
+			t.Fatalf("%s, hors du dossier, a été traité", id)
+		}
 	}
 }
 
+// La racine (toute la bibliothèque) et un dossier inconnu sont refusés.
 func TestJobManager_ProcessFolderWithAI_EmptyFolderRefused(t *testing.T) {
 	m := newIndexManager(t, NewFakeStore(), &orderRunner{}, &fakeIndexer{})
-	for _, f := range []string{"", "/", " "} {
+	for _, f := range []string{"", "inconnu"} {
 		if _, err := m.ProcessFolderWithAI(context.Background(), f); err == nil {
 			t.Errorf("dossier %q accepté", f)
 		}

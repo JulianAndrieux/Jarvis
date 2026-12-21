@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -118,7 +119,7 @@ func waitIndexed(t *testing.T, store *webapp.FakeStore, n int) []webapp.Job {
 
 func TestSubmitFiles_IndexMode_StoresWithoutModels(t *testing.T) {
 	s, store, runner := newBulkServer(t)
-	rec := postUpload(t, s, true, map[string]string{"mode": "index", "folder": `OneDrive\Factures`},
+	rec := postUpload(t, s, true, map[string]string{"mode": "index", "folder": "/OneDrive/Factures"},
 		namedFile{"a.pdf", []byte("%PDF a")}, namedFile{"b.pdf", []byte("%PDF b")})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d : %s", rec.Code, rec.Body.String())
@@ -128,9 +129,10 @@ func TestSubmitFiles_IndexMode_StoresWithoutModels(t *testing.T) {
 			t.Errorf("pas de carte pour %s", name)
 		}
 	}
-	for _, j := range waitIndexed(t, store, 2) {
-		if j.Folder != "OneDrive/Factures" {
-			t.Errorf("dossier = %q", j.Folder)
+	waitIndexed(t, store, 2)
+	for _, name := range []string{"a.pdf", "b.pdf"} {
+		if got := folderOfJob(t, s, store, name); got != "/OneDrive/Factures" {
+			t.Errorf("%s dans %q", name, got)
 		}
 	}
 	if runner.Calls() != 0 {
@@ -143,7 +145,7 @@ func TestSubmitFiles_IndexMode_DuplicateShownNotFailed(t *testing.T) {
 	rec := postUpload(t, s, true, map[string]string{"mode": "index"},
 		namedFile{"a.pdf", []byte("%PDF same")}, namedFile{"copie.pdf", []byte("%PDF same")})
 	body := rec.Body.String()
-	if !strings.Contains(body, "déjà importé") || strings.Contains(body, "error-box") {
+	if !strings.Contains(body, "déjà présent") || strings.Contains(body, "error-box") {
 		t.Fatalf("réponse : %s", body)
 	}
 	jobs := waitIndexed(t, store, 1)
@@ -155,11 +157,58 @@ func TestSubmitFiles_IndexMode_DuplicateShownNotFailed(t *testing.T) {
 	}
 }
 
-func TestSubmitFiles_InvalidFolderRefused(t *testing.T) {
-	s, _, _ := newBulkServer(t)
-	rec := postUpload(t, s, true, map[string]string{"mode": "index", "folder": "a/../b"}, namedFile{"a.pdf", []byte("%PDF")})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d", rec.Code)
+func TestSubmitFiles_IndexMode_InvalidFolderRefused(t *testing.T) {
+	s, store, _ := newBulkServer(t)
+	rec := postUpload(t, s, true, map[string]string{"mode": "index", "folder": "/a/../b"}, namedFile{"a.pdf", []byte("%PDF")})
+	if !strings.Contains(rec.Body.String(), "error-box") {
+		t.Fatalf("dossier invalide accepté : %s", rec.Body.String())
+	}
+	if n, _ := store.Count(context.Background(), webapp.ListQuery{}); n != 0 {
+		t.Fatalf("%d documents, veut 0", n)
+	}
+}
+
+// L'import du PC passe par l'API : « mode=index » y est accepté, avec le
+// dossier et les chemins relatifs du jalon 56.
+func TestAPIImport_IndexMode(t *testing.T) {
+	s, store, runner := newBulkServer(t)
+	rec := serveReq(s, multipartRequest(t, "/api/documents/import",
+		[][2]string{{"mode", "index"}, {"folder", "/PC/OneDrive"}, {"path", "Factures/a.pdf"}},
+		[]upload{{"file", "a.pdf", "%PDF a"}}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
+	}
+	waitIndexed(t, store, 1)
+	if got := folderOfJob(t, s, store, "a.pdf"); got != "/PC/OneDrive/Factures" {
+		t.Errorf("a.pdf dans %q", got)
+	}
+	if runner.Calls() != 0 {
+		t.Fatalf("les modèles ont été appelés %d fois", runner.Calls())
+	}
+}
+
+func TestAPIImport_StorageFull_StopsOnce(t *testing.T) {
+	fake := webapp.NewFakeStore()
+	jobs := webapp.NewJobManager(fullStore{Store: fake, ctl: &fullCtl{failFrom: 2}}, &countRunner{})
+	jobs.Indexer = stubIndexer{}
+	s := &Server{Jobs: jobs, Registry: doctype.NewDefaultRegistry()}
+	rec := serveReq(s, multipartRequest(t, "/api/documents/import", [][2]string{{"mode", "index"}},
+		[]upload{{"file", "1.pdf", "%PDF 1"}, {"file", "2.pdf", "%PDF 2"}, {"file", "3.pdf", "%PDF 3"}}))
+	if rec.Code != http.StatusInsufficientStorage {
+		t.Fatalf("status = %d, veut 507 : %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Error   string
+		Results []apiResult
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Error != webapp.StorageFullMessage {
+		t.Errorf("message = %q", out.Error)
+	}
+	if len(out.Results) != 3 || out.Results[0].Status != "imported" || out.Results[1].Status != "not_imported" || out.Results[2].Status != "not_imported" {
+		t.Errorf("résultats = %+v", out.Results)
 	}
 }
 
@@ -232,10 +281,10 @@ func TestUploadPage_HasIndexCheckboxAndFolder(t *testing.T) {
 	}
 }
 
-func seedIndexed(t *testing.T, store *webapp.FakeStore, id, folder string, ocr int) {
+func seedIndexed(t *testing.T, store *webapp.FakeStore, id, folderID string, ocr int) {
 	t.Helper()
 	seedJob(t, store, webapp.Job{ID: id, Filename: id + ".pdf", Content: []byte("%PDF " + id),
-		Status: webapp.StatusIndexed, IndexOnly: true, OCRPages: ocr, Folder: folder,
+		Status: webapp.StatusIndexed, IndexOnly: true, OCRPages: ocr, FolderID: folderID,
 		Result: &pipeline.Result{SearchText: "x"}}, nil)
 }
 
@@ -320,30 +369,35 @@ func TestDocumentAI_LaunchesProcessing(t *testing.T) {
 
 func TestDocumentsFolder_AIButtonWithCountAndConfirm(t *testing.T) {
 	s, store, _ := newBulkServer(t)
+	factures, sub, autre, vide := ensure(t, s, "/Perso/Factures"), ensure(t, s, "/Perso/Factures/2024"), ensure(t, s, "/Autre"), ensure(t, s, "/Vide")
 	for _, id := range []string{"f1", "f2", "f3"} {
-		seedIndexed(t, store, id, "Perso/Factures", 0)
+		seedIndexed(t, store, id, factures, 0)
 	}
-	seedIndexed(t, store, "sub", "Perso/Factures/2024", 0)
-	seedIndexed(t, store, "other", "Autre", 0)
+	seedIndexed(t, store, "sub", sub, 0)
+	seedIndexed(t, store, "other", autre, 0)
 
-	body := get(t, s, "/documents?folder=Perso/Factures").Body.String()
-	if !strings.Contains(body, "Dossier Perso/Factures") || !strings.Contains(body, "4 documents") || !strings.Contains(body, `hx-post="/documents/ai"`) {
-		t.Fatalf("bandeau de dossier : %s", body)
+	body := get(t, s, "/documents?folder="+factures).Body.String()
+	if !strings.Contains(body, "4 documents") || !strings.Contains(body, `hx-post="/documents/ai"`) || !strings.Contains(body, `value="`+factures+`"`) {
+		t.Fatalf("bouton du dossier : %s", body)
 	}
 	if strings.Contains(body, "other.pdf") {
 		t.Fatal("un document d'un autre dossier est listé")
 	}
-	if strings.Contains(get(t, s, "/documents?folder=Vide").Body.String(), `hx-post="/documents/ai"`) {
+	if strings.Contains(get(t, s, "/documents?folder="+vide).Body.String(), `hx-post="/documents/ai"`) {
 		t.Fatal("bouton affiché pour un dossier sans document indexé")
+	}
+	if strings.Contains(get(t, s, "/documents").Body.String(), `hx-post="/documents/ai"`) {
+		t.Fatal("bouton affiché à la racine (toute la bibliothèque)")
 	}
 }
 
 func TestDocumentsFolderAI_QueuesAll(t *testing.T) {
 	s, store, runner := newBulkServer(t)
+	factures := ensure(t, s, "/Perso/Factures")
 	for _, id := range []string{"f1", "f2", "f3", "f4"} {
-		seedIndexed(t, store, id, "Perso/Factures", 0)
+		seedIndexed(t, store, id, factures, 0)
 	}
-	rec := post(t, s, "/documents/ai", url.Values{"folder": {"Perso/Factures"}})
+	rec := post(t, s, "/documents/ai", url.Values{"folder": {factures}})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "4 documents mis en file (priorité basse)") {
 		t.Fatalf("status = %d : %s", rec.Code, rec.Body.String())
 	}
@@ -355,6 +409,9 @@ func TestDocumentsFolderAI_QueuesAll(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	if rec := post(t, s, "/documents/ai", url.Values{"folder": {""}}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("dossier vide : status = %d", rec.Code)
+		t.Fatalf("racine : status = %d", rec.Code)
+	}
+	if rec := post(t, s, "/documents/ai", url.Values{"folder": {"inconnu"}}); rec.Code != http.StatusNotFound {
+		t.Fatalf("dossier inconnu : status = %d", rec.Code)
 	}
 }

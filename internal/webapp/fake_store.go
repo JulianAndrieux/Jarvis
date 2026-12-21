@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
@@ -130,7 +131,10 @@ func (s *FakeStore) Update(ctx context.Context, job Job) error {
 	// (SetThumbnail/SetProgress), ni les tags ni le commentaire
 	// (SetTags/SetComment), ni les fichiers (Create/WriteFile).
 	job.Content, job.Thumbnail, job.Progress = nil, existing.Thumbnail, existing.Progress
-	job.Tags, job.Comment = existing.Tags, existing.Comment
+	job.Tags, job.Comment, job.FolderID = existing.Tags, existing.Comment, existing.FolderID
+	// Ni la description du fichier, fixée à la création (le contrôle des
+	// doublons se fie à SourceHash).
+	job.SourceHash, job.Format, job.MIME, job.Size = existing.SourceHash, existing.Format, existing.MIME, existing.Size
 	job.Env = s.scope.Env
 	job.Version = existing.Version + 1
 	s.shared.jobs[s.key(job.ID)] = job
@@ -218,6 +222,61 @@ func (s *FakeStore) SetTags(ctx context.Context, id string, tags []string) error
 
 func (s *FakeStore) SetComment(ctx context.Context, id, comment string) error {
 	return s.mutate(id, func(j *Job) { j.Comment = comment })
+}
+
+func (s *FakeStore) SetFolder(ctx context.Context, id, folderID string) error {
+	return s.mutate(id, func(j *Job) { j.FolderID = folderID })
+}
+
+// FindByHash : le plus ancien job de l'environnement ayant ce hash (ordre
+// stable, comme l'index de MongoStore n'en garantit pas mais qu'on veut
+// déterministe en test).
+func (s *FakeStore) FindByHash(ctx context.Context, hash string) (Job, bool, error) {
+	if err := s.ensure(); err != nil {
+		return Job{}, false, err
+	}
+	if hash == "" {
+		return Job{}, false, nil
+	}
+	s.shared.mu.Lock()
+	defer s.shared.mu.Unlock()
+	var found Job
+	ok := false
+	for _, j := range s.scoped() {
+		if j.SourceHash == hash && (!ok || j.CreatedAt.Before(found.CreatedAt)) {
+			found, ok = j, true
+		}
+	}
+	if ok {
+		found.Content, found.Result, found.Thumbnail, found.Progress = nil, nil, nil, nil
+		found.Env = s.scope.Env
+	}
+	return found, ok, nil
+}
+
+func (s *FakeStore) CountByFolder(ctx context.Context) (map[string]int, error) {
+	if err := s.ensure(); err != nil {
+		return nil, err
+	}
+	s.shared.mu.Lock()
+	defer s.shared.mu.Unlock()
+	out := map[string]int{}
+	for _, j := range s.scoped() {
+		out[j.FolderID]++
+	}
+	return out, nil
+}
+
+// scoped (mutex tenu) : les jobs de l'environnement de la vue.
+func (s *FakeStore) scoped() []Job {
+	prefix := string(s.scope.Env) + "\x00"
+	var out []Job
+	for k, j := range s.shared.jobs {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 func (s *FakeStore) SetProgress(ctx context.Context, id string, progress *pipeline.Progress) error {

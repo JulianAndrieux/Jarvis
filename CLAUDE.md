@@ -378,7 +378,9 @@ process` — MongoDB reste la source de vérité), `--dpi`/`--vlm-timeout`/
 `--llm-timeout` (mêmes défauts que la CLI), `--module-dir` (racine du
 module pour le navigateur de code, vide = répertoire courant),
 `--watch-dir`/`--watch-interval` (ingestion automatique de PDF déposés
-dans un dossier, jalon 16 ; vide = désactivée), `--concurrency` (pages
+dans un dossier, jalon 16 ; vide = désactivée ; récursive depuis le
+jalon 56, `--watch-max-backlog` borne les documents en attente),
+`--folders-collection` (dossiers de la bibliothèque, jalon 56), `--concurrency` (pages
 traitées en parallèle par document, VLM et extraction — défaut 4, aligné
 sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21),
 `--index-concurrency` (imports « stocker et indexer » simultanés, sans
@@ -3272,10 +3274,15 @@ décisions : `docs/plan-multi-environnement.md`.
   traitement IA à la demande » : fait, contrat Mongo validé sur Atlas.**
   Préparation de l'import des ~17 000 documents du PC (cf. exception 2) :
   le traitement complet prendrait des semaines de calcul et bloquerait le
-  tri des emails.
-  - **Mode « stocker et indexer »** (`mode=index` sur `POST /jobs`, case
-    dans Importer, champ « Dossier ») : `JobManager.SubmitIndexOnly` —
-    stockage GridFS, conversion en PDF, miniature, puis
+  tri des emails. Développé avant le jalon 56 puis fusionné sur son modèle
+  de dossiers (le modèle provisoire du ticket — chemin texte
+  `Job.Folder`, `NormalizeFolder`, `ListQuery.Folder`/`SourceHash` — a été
+  retiré).
+  - **Mode « stocker et indexer »** (`webapp.Submission.IndexOnly`, via
+    `JobManager.SubmitFile` ; champ multipart `mode=index` accepté par
+    `POST /jobs` — case dans Importer — et par `POST /api/documents/import`,
+    la route de l'import du PC, avec le dossier du jalon 56 : `folder` +
+    `path`) : stockage GridFS, conversion en PDF, miniature, puis
     `pipeline.Pipeline.Index` (**triage seul** : texte natif cherchable,
     `Result.Pages`/`SearchText`). Ni VLM, ni LLM, ni file des modèles.
     **File d'indexation séparée et bornée** (`--index-concurrency`, 1 par
@@ -3288,8 +3295,9 @@ décisions : `docs/plan-multi-environnement.md`.
     — lance le traitement IA », puce « Indexés (sans IA) » dans Documents
     (`?status=indexed`, liste blanche).
   - **Traitement IA à la demande** : « Traiter avec l'IA » sur la fiche
-    (`POST /documents/{id}/ai`) et sur un dossier (`?folder=` puis
-    `POST /documents/ai`, confirmation avec le nombre) — `RunAuto` dans la
+    (`POST /documents/{id}/ai`) et sur un dossier (`POST /documents/ai`,
+    `folder` = identifiant du dossier, sous-dossiers compris, racine
+    refusée ; confirmation avec le nombre) — `RunAuto` dans la
     file des modèles en **priorité basse** : `gate.AcquireFairPriority`,
     deux files (normale, basse) sous le même verrou et le même compteur,
     tourniquet entre environnements dans chacune. Import normal, tri et
@@ -3297,14 +3305,14 @@ décisions : `docs/plan-multi-environnement.md`.
     normale ; l'assistant n'utilise pas la file. **Pas de préemption**
     (un traitement bas commencé garde la porte jusqu'à sa fin). La
     version PDF n'est pas reconvertie.
-  - **Doublons** : un fichier de même SHA-256 déjà présent dans
-    l'environnement est ignoré (carte « déjà importé » avec lien) —
-    **sauf** s'il est resté en échec, ou en attente sans être en file dans
+  - **Doublons** : le contrôle du jalon 56 (`FindByHash`, sous `submitMu`)
+    — **sauf** en mode indexation, pour un fichier resté en échec, ou en attente sans être en file dans
     ce processus : relancer l'import le reprend (même job, pas de copie).
   - **Atlas plein** : `MongoStore` reconnaît l'erreur d'Atlas (code 8000
     + « space quota », repli sur le texte) et la rend sous
     `webapp.ErrStorageFull`. L'import s'arrête **une fois**, avec
-    `StorageFullMessage` et les compteurs (507 hors HTMX) ; les dépôts en
+    `StorageFullMessage` et les compteurs (507 hors HTMX ; l'API répond
+    507 en JSON, fichiers restants en `not_imported`) ; les dépôts en
     masse suivants sont refusés pendant 15 min (pause en mémoire) ; les
     indexations en file attendent en « pending », sans erreur à leur nom,
     puis **reprennent d'elles-mêmes à la fin de la pause** (une erreur par
@@ -3319,25 +3327,17 @@ décisions : `docs/plan-multi-environnement.md`.
     compte plus les indexations (`ListQuery.ExcludeIndexOnly`, et un
     `Count` au lieu d'une liste bornée à 200) — relancées au redémarrage,
     elles bloqueraient sinon le pilote automatique pendant tout l'import.
-  - **À grande échelle** : avec des modifications en attente dans le
-    changeset, `Overlay` confiait à la base une requête sans filtre bornée
-    aux 200 documents les plus récents (doublons, comptes et traitement
-    d'un dossier faux au-delà) ; il lui confie désormais la requête
-    entière, recherche comprise et toujours bornée, et ne relit à part que
-    les documents visés par mes opérations (superposés, refiltrés en Go ;
-    le compte de la base est corrigé document par document). Au
-    redémarrage, les indexations déjà « pending » ne sont pas réécrites
-    (une écriture Atlas par job retarderait le démarrage). Index Mongo créés au démarrage (`env_id` + `source_hash`
-    / `folder` / `status` / `created_at`) : sinon un parcours complet de la
-    collection par fichier importé.
+    Le plafond du dossier surveillé (`--watch-max-backlog`) ne les compte
+    pas non plus.
+  - **À grande échelle** : `Overlay` (correctif identique à celui du
+    jalon 56, c'est sa version qui est gardée) ne confie plus à la base une
+    requête bornée aux 200 documents les plus récents. Au redémarrage, les
+    indexations déjà « pending » ne sont pas réécrites (une écriture Atlas
+    par job retarderait le démarrage). Index Mongo créés au démarrage
+    (`env_id` + `status` / `created_at`, en plus de ceux du jalon 56).
   - « Traiter avec l'IA » refuse un document déjà traité (409,
     `ErrNotIndexed` : la ré-extraction passe par le changement de type) ;
     un document indexé ou en échec est accepté.
-  - **Dossiers — minimum, le ticket des dossiers n'étant pas dans main** :
-    `Job.Folder` (fixé à la création), `webapp.NormalizeFolder` (`\` →
-    `/`, `..` refusé), `ListQuery.Folder` (dossier et sous-dossiers, sur
-    un segment entier ; regex échappée côté Mongo), `ListQuery.SourceHash`.
-    À absorber par le ticket des dossiers.
   - Testé : `gate` (priorité, équité, annulation, pas de préemption,
     `Waiting`), `pipeline` (`Index` sans aucun appel de modèle),
     `webapp` (contrat Fake/Mongo `jobStoreIndexContract`, quota,
@@ -3359,12 +3359,104 @@ décisions : `docs/plan-multi-environnement.md`.
     masse. **Hors périmètre** : l'outil d'envoi côté PC — la requête
     multipart est mise en mémoire, il devra envoyer par petits lots ;
     pendant un import, « En cours » de la barre latérale se remplit
-    d'indexations (cosmétique, borné).
+    d'indexations (cosmétique, borné). Après la fusion sur le jalon 56, le
+    contrat Mongo de l'import en masse (désormais sur `folder_id`), celui
+    des dossiers et le test des index repassés sur Atlas : verts.
+
+- **Jalon 56 — dossiers dans Documents, import qui garde l'arborescence
+  (ticket « Documents : dossiers (arborescence) et import qui garde les
+  sous-dossiers ») : fait, testé (contrats Mongo des dossiers passés sur
+  Atlas), en attente de validation utilisateur.**
+  - **`webapp.Folder`** (nouveau, `internal/webapp/folders.go`) : une
+    entité à identifiant (`ParentID`, `Name`, `Version`), par environnement
+    — renommer un dossier ne touche donc aucun document. Un document a au
+    plus un dossier (`Job.FolderID`, vide = racine) ; **les documents
+    existants restent à la racine, sans migration** (champ absent = racine,
+    testé sur Atlas). Chemins calculés par `FolderTree` (fil d'Ariane,
+    descendants, résolution d'un chemin sans casse) ; noms normalisés NFC,
+    sans `/`, uniques parmi leurs frères sans casse — garanti par la base
+    (index unique `{env_id, parent_id, name_key}`, `_id` =
+    environnement/identifiant). `FakeFolderStore` et `MongoFolderStore`
+    (`--folders-collection`, défaut `folders`) passent le même contrat, le
+    contrat d'isolation et la norme « aucune méthode sans portée ».
+  - **Écritures** (`JobManager`, `folder_manager.go`) : créer un dossier est
+    immédiat (une action, comme déposer un fichier) ; **renommer/déplacer un
+    dossier et ranger un document passent par le journal et le changeset**,
+    en écritures ciblées (`SetFolderName`, `SetFolderParent`,
+    `Store.SetFolder` — jamais `Update`). Conflits au commit : dossier
+    supprimé entre-temps, champ modifié, destination supprimée, boucle
+    (`changes.KindFolder`, `FolderApplier`). Le journal et la page des
+    changements montrent des chemins, jamais des identifiants.
+    **Supprimer un dossier est refusé s'il n'est pas vide** (documents ou
+    sous-dossiers, dans la base comme dans mon changeset) — règle retenue :
+    jamais de suppression en cascade ni de documents remontés en silence.
+    Déplacer un dossier dans lui-même ou un descendant : refusé.
+  - **Overlay corrigé au passage** : `List`/`Count` avec des modifications
+    en attente étaient approximatifs au-delà de la limite d'une page ; ils
+    partent désormais de la requête de base et ne corrigent que les
+    documents visés par mon changeset (un document rangé ailleurs disparaît
+    bien du dossier d'origine, même au-delà de 200).
+  - **Doublons** : un fichier dont le SHA-256 existe déjà dans
+    l'environnement n'est ni réimporté ni retraité (« déjà présent dans
+    /X », `Store.FindByHash`, index `env_source_hash`) — upload, dossier
+    entier, API et dossier surveillé. Chercher puis créer est sérialisé
+    (`submitMu`) : deux envois simultanés du même fichier n'en créent qu'un.
+    Limite : deux instances de Jarvis sur la même base ne sont pas
+    sérialisées entre elles.
+  - **UI** : onglet Documents avec l'arbre à gauche (dépliable, nombre de
+    documents par sous-arbre), fil d'Ariane, sous-dossiers, grille du
+    dossier courant ; recherche limitée au dossier et ses sous-dossiers, ou
+    « partout » (les cartes montrent alors leur dossier) ; créer, renommer,
+    déplacer, supprimer ; sélection multiple puis « Déplacer ». Fiche d'un
+    document : son dossier (lien) et de quoi le ranger. Au plus 200
+    documents par vue (le total est dit au-delà).
+  - **Import** : champ « Dossier de destination » (chemin, créé s'il
+    n'existe pas, liste des dossiers existants proposée) ; **dossier
+    entier** (`webkitdirectory`) dont les sous-dossiers sont recréés — le
+    navigateur ne transmet que le nom du fichier, un petit script ajoute le
+    chemin relatif de chacun (champ `path`, même ordre) ; nombres différents
+    = requête refusée, chemin avec `..` refusé.
+  - **API** `POST /api/documents/import` (multipart : `folder`, fichiers
+    `file`, `path` facultatif par fichier) → JSON, un résultat par fichier
+    (`imported`/`duplicate`/`error`, dossier, document existant). Mêmes
+    contrôles que le reste : session (cookie) et origine — un script doit
+    donc présenter le cookie de session ; un jeton d'API reste à faire.
+  - **Dossier surveillé récursif** : `--watch-dir` parcourt ses
+    sous-dossiers (cachés, liens symboliques et dossiers de travail
+    `.processing`/`processed`/`failed`/`duplicates` ignorés) ; le chemin
+    relatif devient le dossier dans la bibliothèque, et le fichier traité
+    est rangé sous le même chemin relatif (`processed/<rel>/…`). Un doublon
+    va dans `duplicates/`. **`--watch-max-backlog`** (défaut 50) : au-delà
+    de ce nombre de documents en attente, les fichiers restent dans le
+    dossier jusqu'au passage suivant — déposer une arborescence de
+    milliers de fichiers ne charge pas tout en mémoire d'un coup.
+  - **Assistant** : `search_documents` accepte `folder` (sous-arbre),
+    `read_document` et les résultats donnent le dossier, `list_folders`
+    (comptes par sous-arbre, 200 au plus), `file_document` (range dans un
+    dossier **existant** ; l'assistant n'en crée ni n'en supprime aucun).
+  - L'essai à blanc et la relecture visuelle écrivent dans `folders_check`
+    (test de garde).
+  - Testé : contrats Fake/Mongo et isolation des dossiers et du champ
+    `folder_id` (Atlas : passés), arbre et chemins, changeset (rangement en
+    attente, conflits, au-delà de 200, comptes), `JobManager` (créer,
+    renommer, déplacer, supprimer, `EnsureFolderPath` concurrent, doublons
+    y compris concurrents et d'un autre environnement), dossier surveillé
+    récursif, pages, actions, import multipart et API, journal et onglet
+    Activité, outils de l'assistant.
+  - **Constat, non corrigé (hors périmètre)** : deux tests d'intégration
+    existants de `MongoStore` échouent sur Atlas, pour des raisons
+    antérieures à ce ticket — `TestMongoStore_IsolationContract` (deux
+    environnements ne peuvent pas avoir un job de même identifiant : `_id`
+    n'est pas préfixé par l'environnement, contrairement aux dossiers) et
+    `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
+    inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
-contre Atlas (`-tags=integration`, `MONGO_URI`), le flux Google avec un
-vrai client OAuth et un navigateur, et un parcours à deux comptes.
+contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
+passent, deux tests anciens échouent (cf. jalon 56) —, le flux Google avec
+un vrai client OAuth et un navigateur, un parcours à deux comptes, et
+l'import d'un dossier entier depuis un vrai navigateur (`webkitdirectory`).
 
 ## Atelier de code (cmd/codebrowser) — travail parallèle, outil de développement
 

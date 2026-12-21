@@ -661,8 +661,7 @@ func TestMongoStore_IsolationContract(t *testing.T) {
 	storeIsolationContract(t, store, stamp)
 }
 
-// Contrat de l'import en masse (statut indexé, mode, pages OCR, dossier,
-// hash) contre une vraie base — la fake le passe aussi
+// Contrat de l'import en masse (statut indexé, mode, pages OCR) contre une vraie base — la fake le passe aussi
 // (TestFakeStore_IndexContract).
 func TestMongoStore_IndexContract(t *testing.T) {
 	store := newTestMongoStore(t)
@@ -679,9 +678,8 @@ func TestMongoStore_IndexContract(t *testing.T) {
 	jobStoreIndexContract(t, store, stamp)
 }
 
-// Ticket « Import en masse » : chaque fichier importé cherche son doublon
-// par SHA-256, un dossier se compte et se liste, l'attente du calme compte
-// les jobs par statut — sans index, autant de parcours complets d'une
+// Ticket « Import en masse » : l'attente du calme et le traitement d'un
+// dossier comptent les jobs par statut, la grille trie par date — sans index, autant de parcours complets d'une
 // collection de ~17 000 documents lourds. NewMongoStore les crée.
 func TestMongoStore_CreatesIndexesForBulkImport(t *testing.T) {
 	store := newTestMongoStore(t)
@@ -715,13 +713,49 @@ func TestMongoStore_CreatesIndexesForBulkImport(t *testing.T) {
 		return false
 	}
 	for _, want := range [][]string{
-		{"env_id", "source_hash"},
-		{"env_id", "folder"},
 		{"env_id", "status"},
 		{"env_id", "created_at"},
 	} {
 		if !has(want...) {
 			t.Errorf("index %v absent (index présents : %v)", want, specs)
 		}
+	}
+}
+
+// Le champ dossier contre Atlas : filtre de la racine ($exists:false),
+// agrégation CountByFolder, FindByHash.
+func TestMongoStore_JobFolderContract(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("jf-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		ctx := context.Background()
+		for _, env := range []string{"J-" + stamp, "K-" + stamp} {
+			_, _ = store.Collection.DeleteMany(ctx, bson.M{"env_id": env})
+		}
+	})
+	if err := store.EnsureIndexes(context.Background()); err != nil {
+		t.Fatalf("EnsureIndexes : %v", err)
+	}
+	jobFolderContract(t, store, stamp)
+}
+
+// Un document enregistré avant les dossiers, inséré brut sans aucun champ
+// folder_id, est à la racine — sans migration.
+func TestMongoStore_LegacyDocumentWithoutFolderFieldIsAtRoot(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("lg-%d", time.Now().UnixNano())
+	env := "L-" + stamp
+	ctx := context.Background()
+	t.Cleanup(func() { _, _ = store.Collection.DeleteMany(ctx, bson.M{"env_id": env}) })
+	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": "legacy-" + stamp, "env_id": env, "filename": "ancien.pdf", "status": "done", "created_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	s := store.For(envScope(tenancy.EnvID(env)))
+	jobs, err := s.List(ctx, ListQuery{FolderFilter: true, Folders: []string{""}})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("racine = %d documents (err=%v), veut le document ancien", len(jobs), err)
+	}
+	if c, _ := s.CountByFolder(ctx); c[""] != 1 {
+		t.Errorf("CountByFolder = %v", c)
 	}
 }

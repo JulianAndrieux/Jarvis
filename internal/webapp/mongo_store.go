@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,13 +69,12 @@ func NewMongoStore(ctx context.Context, uri, database, collection string) (*Mong
 
 // jobIndexes : les filtres fréquents de la collection, toujours précédés de
 // l'environnement (le cloisonnement est dans chaque filtre). Ticket
-// « Import en masse » : chaque fichier importé cherche son doublon par
-// SHA-256, un dossier se compte et se liste (préfixe ancré : l'index sert),
-// l'attente du calme compte par statut — sans index, autant de parcours
-// complets d'une collection de milliers de documents lourds.
+// « Import en masse » : l'attente du calme et le traitement d'un dossier
+// comptent par statut, la grille trie par date — sans index, autant de
+// parcours complets d'une collection de milliers de documents lourds. Le
+// doublon par SHA-256 et la grille d'un dossier ont les leurs
+// (EnsureIndexes).
 var jobIndexes = []bson.D{
-	{{Key: "env_id", Value: 1}, {Key: "source_hash", Value: 1}},
-	{{Key: "env_id", Value: 1}, {Key: "folder", Value: 1}},
 	{{Key: "env_id", Value: 1}, {Key: "status", Value: 1}},
 	{{Key: "env_id", Value: 1}, {Key: "created_at", Value: -1}},
 }
@@ -97,6 +96,10 @@ func (s *MongoStore) ensureIndexes(ctx context.Context) {
 		}
 	}
 }
+
+// Database : la base des jobs, pour y ranger les collections voisines
+// (dossiers) sans ouvrir une seconde connexion.
+func (s *MongoStore) Database() *mongo.Database { return s.Collection.Database() }
 
 func (s *MongoStore) For(scope tenancy.Scope) Store {
 	c := *s
@@ -334,6 +337,81 @@ func (s *MongoStore) SetComment(ctx context.Context, id, comment string) error {
 	return s.setField(ctx, id, "comment", comment)
 }
 
+// SetFolder : $set du seul champ folder_id (cf. Store).
+func (s *MongoStore) SetFolder(ctx context.Context, id, folderID string) error {
+	return s.setField(ctx, id, "folder_id", folderID)
+}
+
+// summaryProjection : les champs lourds jamais chargés par une liste ou un
+// contrôle de doublon.
+var summaryProjection = bson.M{"content": 0, "result_json": 0, "thumbnail": 0, "progress_json": 0}
+
+// FindByHash : le plus ancien job de l'environnement ayant ce hash.
+func (s *MongoStore) FindByHash(ctx context.Context, hash string) (Job, bool, error) {
+	if err := s.ensure(); err != nil {
+		return Job{}, false, err
+	}
+	if hash == "" {
+		return Job{}, false, nil
+	}
+	var doc mongoJobDoc
+	err := s.Collection.FindOne(ctx, bson.M{"env_id": string(s.scope.Env), "source_hash": hash},
+		options.FindOne().SetProjection(summaryProjection).SetSort(bson.D{{Key: "created_at", Value: 1}})).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return Job{}, false, nil
+	}
+	if err != nil {
+		return Job{}, false, fmt.Errorf("webapp: mongo find by hash: %w", err)
+	}
+	job, err := docToJob(doc)
+	if err != nil {
+		return Job{}, false, fmt.Errorf("webapp: mongo find by hash: %w", err)
+	}
+	return job, true, nil
+}
+
+// CountByFolder : une agrégation côté serveur ; un document sans champ
+// folder_id (antérieur aux dossiers) compte pour la racine.
+func (s *MongoStore) CountByFolder(ctx context.Context) (map[string]int, error) {
+	if err := s.ensure(); err != nil {
+		return nil, err
+	}
+	cur, err := s.Collection.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"env_id": string(s.scope.Env)}}},
+		{{Key: "$group", Value: bson.M{"_id": bson.M{"$ifNull": bson.A{"$folder_id", ""}}, "n": bson.M{"$sum": 1}}}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("webapp: mongo count by folder: %w", err)
+	}
+	defer cur.Close(ctx)
+	out := map[string]int{}
+	for cur.Next(ctx) {
+		var row struct {
+			ID string `bson:"_id"`
+			N  int    `bson:"n"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			return nil, fmt.Errorf("webapp: mongo count by folder: %w", err)
+		}
+		out[row.ID] += row.N
+	}
+	return out, cur.Err()
+}
+
+// EnsureIndexes : le contrôle de doublon (env_id, source_hash) et la grille
+// d'un dossier (env_id, folder_id, created_at). Idempotent. Pas d'index
+// unique sur le hash : des doublons déjà en base le feraient échouer.
+func (s *MongoStore) EnsureIndexes(ctx context.Context) error {
+	_, err := s.Collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "env_id", Value: 1}, {Key: "source_hash", Value: 1}}, Options: options.Index().SetName("env_source_hash")},
+		{Keys: bson.D{{Key: "env_id", Value: 1}, {Key: "folder_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("env_folder_created")},
+	})
+	if err != nil {
+		return fmt.Errorf("webapp: mongo indexes: %w", err)
+	}
+	return nil
+}
+
 func (s *MongoStore) setField(ctx context.Context, id, field string, value any) error {
 	if err := s.ensure(); err != nil {
 		return err
@@ -471,18 +549,18 @@ func (s *MongoStore) jobFilter(q ListQuery) bson.M {
 	if q.Status != "" {
 		and = append(and, bson.M{"status": string(q.Status)})
 	}
-	if q.SourceHash != "" {
-		and = append(and, bson.M{"source_hash": q.SourceHash})
-	}
 	if q.ExcludeIndexOnly {
 		// Champ absent (omitempty) ou faux : pas une indexation.
 		and = append(and, bson.M{"index_only": bson.M{"$ne": true}})
 	}
-	if q.Folder != "" {
-		and = append(and, bson.M{"$or": bson.A{
-			bson.M{"folder": q.Folder},
-			bson.M{"folder": bson.M{"$regex": "^" + regexp.QuoteMeta(q.Folder) + "/"}},
-		}})
+	if q.FolderFilter {
+		or := bson.A{bson.M{"folder_id": bson.M{"$in": append([]string{}, q.Folders...)}}}
+		if slices.Contains(q.Folders, "") {
+			// La racine : aussi les documents d'avant les dossiers, sans
+			// champ folder_id (aucune migration).
+			or = append(or, bson.M{"folder_id": bson.M{"$exists": false}})
+		}
+		and = append(and, bson.M{"$or": or})
 	}
 	if !q.CreatedFrom.IsZero() {
 		and = append(and, bson.M{"created_at": bson.M{"$gte": q.CreatedFrom}})
@@ -541,7 +619,10 @@ type mongoJobDoc struct {
 	Tags       []string  `bson:"tags,omitempty"`
 	// Comment sans omitempty : un commentaire vide reste un champ présent
 	// (critère d'acceptation, cf. MigrateComments).
-	Comment    string `bson:"comment"`
+	Comment string `bson:"comment"`
+	// FolderID : absent pour un document à la racine (et pour tous ceux
+	// d'avant les dossiers) — cf. jobFilter.
+	FolderID   string `bson:"folder_id,omitempty"`
 	SearchText string `bson:"search_text,omitempty"`
 	Thumbnail  []byte `bson:"thumbnail,omitempty"`
 	// ProgressJSON : pipeline.Progress sérialisé (jalon 23), même
@@ -554,11 +635,10 @@ type mongoJobDoc struct {
 	MIME       string `bson:"mime,omitempty"`
 	Size       int64  `bson:"size,omitempty"`
 	SourceHash string `bson:"source_hash,omitempty"`
-	// Import en masse : mode indexation seule, pages à lire par OCR,
-	// dossier d'origine (cf. Job).
-	IndexOnly bool   `bson:"index_only,omitempty"`
-	OCRPages  int    `bson:"ocr_pages,omitempty"`
-	Folder    string `bson:"folder,omitempty"`
+	// Import en masse : mode indexation seule, pages à lire par OCR (cf.
+	// Job).
+	IndexOnly bool `bson:"index_only,omitempty"`
+	OCRPages  int  `bson:"ocr_pages,omitempty"`
 }
 
 func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
@@ -566,9 +646,9 @@ func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
 		ID: job.ID, EnvID: string(env), DocType: job.DocType, Filename: job.Filename,
 		Status:    string(job.Status),
 		CreatedAt: job.CreatedAt, StartedAt: job.StartedAt, FinishedAt: job.FinishedAt, Err: job.Err,
-		Tags: job.Tags, Comment: job.Comment, SearchText: job.SearchText, Thumbnail: job.Thumbnail,
+		Tags: job.Tags, Comment: job.Comment, FolderID: job.FolderID, SearchText: job.SearchText, Thumbnail: job.Thumbnail,
 		Format: job.Format, MIME: job.MIME, Size: job.Size, SourceHash: job.SourceHash,
-		IndexOnly: job.IndexOnly, OCRPages: job.OCRPages, Folder: job.Folder,
+		IndexOnly: job.IndexOnly, OCRPages: job.OCRPages,
 		Version: 1,
 	}
 	if job.Result != nil {
@@ -593,9 +673,9 @@ func docToJob(doc mongoJobDoc) (Job, error) {
 		ID: doc.ID, Env: tenancy.EnvID(doc.EnvID), DocType: doc.DocType, Filename: doc.Filename,
 		Status:    Status(doc.Status),
 		CreatedAt: doc.CreatedAt, StartedAt: doc.StartedAt, FinishedAt: doc.FinishedAt, Err: doc.Err,
-		Tags: doc.Tags, Comment: doc.Comment, SearchText: doc.SearchText, Thumbnail: doc.Thumbnail,
+		Tags: doc.Tags, Comment: doc.Comment, FolderID: doc.FolderID, SearchText: doc.SearchText, Thumbnail: doc.Thumbnail,
 		Format: doc.Format, MIME: doc.MIME, Size: doc.Size, SourceHash: doc.SourceHash,
-		IndexOnly: doc.IndexOnly, OCRPages: doc.OCRPages, Folder: doc.Folder,
+		IndexOnly: doc.IndexOnly, OCRPages: doc.OCRPages,
 		Version: doc.Version,
 	}
 	if len(doc.ResultJSON) > 0 {

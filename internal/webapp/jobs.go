@@ -80,6 +80,11 @@ type Job struct {
 	// (ticket "Ajouter commentaire sur document"). Ses mots sont trouvés
 	// par la barre de recherche, comme les tags.
 	Comment string
+	// FolderID est le dossier du document ("" : la racine — et tous les
+	// documents d'avant les dossiers). Écrit par Create (import vers un
+	// dossier) puis seulement par Store.SetFolder, jamais par Update. Le
+	// chemin lisible se calcule par FolderTree.
+	FolderID string
 	// SearchText est le texte du document (natif ou Markdown VLM, cf.
 	// pipeline.Result.SearchText) — recopié ici uniquement pour que
 	// Store.List puisse chercher dedans sans désérialiser tout Result
@@ -123,10 +128,6 @@ type Job struct {
 	// OCRPages : nombre de pages sans texte natif (scans) que seul le
 	// traitement IA (VLM) saurait lire. 0 après un traitement complet.
 	OCRPages int
-	// Folder : dossier d'origine du fichier (chemin relatif normalisé, cf.
-	// NormalizeFolder), fixé à la création. Minimum du ticket « Import en
-	// masse », à absorber par le ticket des dossiers.
-	Folder string
 }
 
 // ErrNoThumbnail : le fichier n'a pas de miniature (fichier seulement
@@ -156,7 +157,7 @@ var ErrNotIndexed = errors.New("webapp: document déjà traité par l'IA (change
 // StorageFullMessage est ce que voit l'utilisateur quand Atlas est plein.
 // Il doit rester vrai : les fichiers déjà en file reprennent d'eux-mêmes à
 // la fin de la pause (index), et relancer l'import reprend ceux restés en
-// échec ou en attente (SubmitIndexOnly) au lieu de les prendre pour des
+// échec ou en attente (SubmitFile, Submission.IndexOnly) au lieu de les prendre pour des
 // doublons.
 const StorageFullMessage = "Espace MongoDB Atlas plein : import arrêté. Libère de l'espace (ou augmente le quota Atlas) puis relance l'import — les fichiers déjà importés sont ignorés, ceux restés en échec ou en attente sont repris. Les fichiers déjà en file reprennent d'eux-mêmes après 15 minutes."
 
@@ -239,6 +240,16 @@ type JobManager struct {
 	// session, résolue par le middleware.
 	DefaultScope tenancy.Scope
 
+	// Folders, s'il est donné, porte les dossiers de la bibliothèque ; nil :
+	// pas de dossiers (tout est à la racine, ErrFoldersDisabled).
+	Folders FolderStore
+	// submitMu sérialise « chercher le doublon puis créer » (SubmitFile) :
+	// deux imports simultanés du même fichier ne passent pas tous les deux.
+	submitMu sync.Mutex
+	// folderMu sérialise la création des dossiers d'un chemin
+	// (EnsureFolderPath).
+	folderMu sync.Mutex
+
 	// Indexer extrait le texte natif d'un PDF sans aucun modèle (import en
 	// masse, pipeline.Pipeline.Index). nil : l'indexation échoue avec une
 	// erreur explicite.
@@ -292,14 +303,6 @@ func (m *JobManager) db(ctx context.Context) Store {
 	return m.store.For(scope)
 }
 
-// scopeOf : la portée de ctx, sinon DefaultScope.
-func (m *JobManager) scopeOf(ctx context.Context) tenancy.Scope {
-	if scope, ok := tenancy.FromContext(ctx); ok {
-		return scope
-	}
-	return m.DefaultScope
-}
-
 func NewJobManager(store Store, runner Runner) *JobManager {
 	return &JobManager{
 		store:        store,
@@ -321,12 +324,36 @@ func (m *JobManager) Submit(ctx context.Context, filename string, content []byte
 // jamais juste après (le traitement, déjà lancé, pourrait réécrire le job
 // entre-temps ; vu en réel au jalon 39).
 func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, content []byte, tags []string) (Job, error) {
-	job, err := m.newJob(filename, content)
+	job, err := m.newJob(filename, content, tags)
 	if err != nil {
 		return Job{}, err
 	}
-	job.Tags = tags
+	return m.createAndProcess(ctx, job)
+}
 
+// newJob : le job d'un fichier déposé, format et hash détectés.
+func (m *JobManager) newJob(filename string, content []byte, tags []string) (Job, error) {
+	id, err := m.newID()
+	if err != nil {
+		return Job{}, fmt.Errorf("webapp: generate job id: %w", err)
+	}
+	head := content
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	f := formats.Detect(filename, head)
+	return Job{
+		ID: id, Filename: filename, Content: content, Tags: tags,
+		Status: StatusPending, CreatedAt: time.Now(),
+		Format: string(f.Family), MIME: f.MIME, Size: int64(len(content)),
+		SourceHash: sourceHash(content),
+	}, nil
+}
+
+func sourceHash(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
+
+// createAndProcess enregistre job puis lance son traitement.
+func (m *JobManager) createAndProcess(ctx context.Context, job Job) (Job, error) {
 	created, err := m.db(ctx).Create(ctx, job)
 	if err != nil {
 		if errors.Is(err, ErrStorageFull) {
@@ -339,29 +366,24 @@ func (m *JobManager) SubmitWithTags(ctx context.Context, filename string, conten
 	// Recorder l'ignore de lui-même.
 	m.Changes.Record(ctx, jobOp(created, "", changes.Create))
 
+	// Le contenu est déjà dans le store (fichier original) et le traitement
+	// le relit à son tour : le garder ici retiendrait en mémoire chaque
+	// fichier en file — des milliers lors d'un import en masse.
+	created.Content = nil
+	if created.IndexOnly {
+		// Import en masse « stocker et indexer » : la file d'indexation,
+		// jamais celle des modèles.
+		if created.Env == "" {
+			// Create rend le job tel que donné : l'environnement est celui de
+			// la portée de la requête, dont l'indexation de fond a besoin.
+			created.Env = m.scopeOf(ctx).Env
+		}
+		m.queueIndex(created)
+		return created, nil
+	}
 	go m.process(created, m.runner.RunAuto, gate.PriorityNormal)
 
 	return created, nil
-}
-
-// newJob prépare un job en attente pour content : identifiant, format
-// détecté, taille, SHA-256.
-func (m *JobManager) newJob(filename string, content []byte) (Job, error) {
-	id, err := m.newID()
-	if err != nil {
-		return Job{}, fmt.Errorf("webapp: generate job id: %w", err)
-	}
-	head := content
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	f := formats.Detect(filename, head)
-	return Job{
-		ID: id, Filename: filename, Content: content,
-		Status: StatusPending, CreatedAt: time.Now(),
-		Format: string(f.Family), MIME: f.MIME, Size: int64(len(content)),
-		SourceHash: fmt.Sprintf("%x", sha256.Sum256(content)),
-	}, nil
 }
 
 func (m *JobManager) clock() time.Time {
@@ -495,54 +517,18 @@ func (m *JobManager) requeueIndex(ctx context.Context, existing Job) (Job, bool,
 // Un fichier aux mêmes octets déjà présent dans l'environnement rend le job
 // existant et ErrDuplicate. Atlas plein rend ErrStorageFull — et pendant
 // StorageFullPause, les dépôts suivants sont refusés sans rien écrire.
+//
+// Raccourci de SubmitFile (Submission.IndexOnly) : folder est le chemin du
+// dossier de destination (créé si besoin).
 func (m *JobManager) SubmitIndexOnly(ctx context.Context, filename, folder string, content []byte) (Job, error) {
-	if m.storageFull() {
-		return Job{}, ErrStorageFull
-	}
-	folder, err := NormalizeFolder(folder)
+	res, err := m.SubmitFile(ctx, Submission{Filename: filename, Content: content, Folder: folder, IndexOnly: true})
 	if err != nil {
 		return Job{}, err
 	}
-	job, err := m.newJob(filename, content)
-	if err != nil {
-		return Job{}, err
+	if res.Duplicate {
+		return res.Job, ErrDuplicate
 	}
-	job.IndexOnly, job.Folder = true, folder
-
-	existing, err := m.db(ctx).List(ctx, ListQuery{SourceHash: job.SourceHash, Limit: 1, SummaryOnly: true})
-	if err != nil {
-		return Job{}, fmt.Errorf("webapp: doublon %s : %w", filename, err)
-	}
-	if len(existing) > 0 {
-		// Un fichier resté en échec (Atlas plein...) ou en attente sans
-		// goroutine est repris : c'est ce que promet StorageFullMessage.
-		requeued, ok, err := m.requeueIndex(ctx, existing[0])
-		if err != nil {
-			return Job{}, err
-		}
-		if ok {
-			return requeued, nil
-		}
-		return existing[0], ErrDuplicate
-	}
-
-	created, err := m.db(ctx).Create(ctx, job)
-	if err != nil {
-		if errors.Is(err, ErrStorageFull) {
-			m.markStorageFull()
-		}
-		return Job{}, fmt.Errorf("webapp: create job: %w", err)
-	}
-	m.Changes.Record(ctx, jobOp(created, "", changes.Create))
-
-	created.Content = nil
-	if created.Env == "" {
-		// Create rend le job tel que donné : l'environnement est celui de
-		// la portée de la requête, dont l'indexation de fond a besoin.
-		created.Env = m.scopeOf(ctx).Env
-	}
-	m.queueIndex(created)
-	return created, nil
+	return res.Job, nil
 }
 
 // acquireIndex réserve une place dans la file d'indexation, séparée de
@@ -692,33 +678,45 @@ func (m *JobManager) ProcessWithAI(ctx context.Context, id string) error {
 }
 
 // CountFolderForAI compte les documents indexés (pas encore traités par
-// l'IA) du dossier et de ses sous-dossiers.
-func (m *JobManager) CountFolderForAI(ctx context.Context, folder string) (int, error) {
-	f, err := NormalizeFolder(folder)
+// l'IA) du dossier folderID et de ses sous-dossiers.
+func (m *JobManager) CountFolderForAI(ctx context.Context, folderID string) (int, error) {
+	q, err := m.folderAIQuery(ctx, folderID)
 	if err != nil {
 		return 0, err
 	}
-	if f == "" {
-		return 0, fmt.Errorf("webapp: dossier vide")
+	return m.db(ctx).Count(ctx, q)
+}
+
+// folderAIQuery : les documents indexés du dossier folderID et de ses
+// sous-dossiers. La racine ("") est refusée : jamais toute la
+// bibliothèque par accident.
+func (m *JobManager) folderAIQuery(ctx context.Context, folderID string) (ListQuery, error) {
+	if folderID == "" {
+		return ListQuery{}, fmt.Errorf("webapp: traitement IA d'un dossier : racine refusée (choisis un dossier)")
 	}
-	return m.db(ctx).Count(ctx, ListQuery{Folder: f, Status: StatusIndexed})
+	tree, err := m.FolderTree(ctx)
+	if err != nil {
+		return ListQuery{}, err
+	}
+	if _, ok := tree.Get(folderID); !ok {
+		return ListQuery{}, fmt.Errorf("webapp: dossier %s : %w", folderID, ErrFolderNotFound)
+	}
+	return ListQuery{FolderFilter: true, Folders: tree.Descendants(folderID), Status: StatusIndexed}, nil
 }
 
 // ProcessFolderWithAI lance le traitement IA (priorité basse) de tous les
-// documents indexés du dossier et de ses sous-dossiers ; rend le nombre de
-// documents mis en file. Un dossier vide est refusé : jamais toute la
+// documents indexés du dossier folderID et de ses sous-dossiers ; rend le
+// nombre de documents mis en file. La racine est refusée : jamais toute la
 // bibliothèque par accident.
-func (m *JobManager) ProcessFolderWithAI(ctx context.Context, folder string) (int, error) {
-	f, err := NormalizeFolder(folder)
+func (m *JobManager) ProcessFolderWithAI(ctx context.Context, folderID string) (int, error) {
+	q, err := m.folderAIQuery(ctx, folderID)
 	if err != nil {
 		return 0, err
 	}
-	if f == "" {
-		return 0, fmt.Errorf("webapp: traitement IA d'un dossier : dossier vide refusé")
-	}
-	jobs, err := m.db(ctx).List(ctx, ListQuery{Folder: f, Status: StatusIndexed, SummaryOnly: true, Limit: maxRecover})
+	q.SummaryOnly, q.Limit = true, maxRecover
+	jobs, err := m.db(ctx).List(ctx, q)
 	if err != nil {
-		return 0, fmt.Errorf("webapp: traitement IA du dossier %s : %w", f, err)
+		return 0, fmt.Errorf("webapp: traitement IA du dossier %s : %w", folderID, err)
 	}
 	n := 0
 	var first error

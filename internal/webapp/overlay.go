@@ -16,7 +16,8 @@ import (
 // jalon 48, étendu aux documents.
 //
 // Ce qui est mis en attente est volontairement étroit : les tags, le
-// commentaire, et la suppression. Tout le reste passe directement.
+// commentaire, le dossier, et la suppression. Tout le reste passe
+// directement.
 //
 //   - Les écritures de la machine (statut, avancement, résultat
 //     d'extraction, texte de recherche, miniature) ne sont jamais mises en
@@ -58,6 +59,12 @@ func (o *Overlay) SetTags(ctx context.Context, id string, tags []string) error {
 
 func (o *Overlay) SetComment(ctx context.Context, id, comment string) error {
 	return o.stageSet(ctx, id, "comment", func(j Job) any { return j.Comment }, comment)
+}
+
+// SetFolder : ranger un document est une modification humaine, mise en
+// attente comme les tags.
+func (o *Overlay) SetFolder(ctx context.Context, id, folderID string) error {
+	return o.stageSet(ctx, id, "folder_id", func(j Job) any { return j.FolderID }, folderID)
 }
 
 // stageSet met en attente « ce champ prend cette valeur », si elle diffère
@@ -117,45 +124,71 @@ func (o *Overlay) Get(ctx context.Context, id string) (Job, bool, error) {
 	return job, ok, nil
 }
 
+// targeted : les documents visés par mes opérations en attente, tels qu'en
+// base (base) et tels que je les vois (mine ; absent si supprimé en
+// attente). Ce sont les seuls dont l'appartenance à un filtre peut différer
+// entre la base et moi.
+type targetedDoc struct {
+	base, mine         Job
+	inBase, existsMine bool
+}
+
+func (o *Overlay) targeted(ctx context.Context, ops []changes.Op) (map[string]targetedDoc, error) {
+	out := map[string]targetedDoc{}
+	for _, op := range ops {
+		if op.Kind != changes.KindDocument {
+			continue
+		}
+		if _, done := out[op.Target]; done {
+			continue
+		}
+		base, ok, err := o.Base.Get(ctx, op.Target)
+		if err != nil {
+			return nil, err
+		}
+		mine, exists := applyJobOps(base, ok, op.Target, ops)
+		out[op.Target] = targetedDoc{base: base, mine: mine, inBase: ok, existsMine: exists}
+	}
+	return out, nil
+}
+
 // Count compte ce que je vois : la base, plus mes modifications en
 // attente. Un document que je viens de supprimer ne compte plus pour moi,
 // et il compte encore pour les autres.
+//
+// Exact quel que soit le volume : le compte de la base pour la requête,
+// corrigé des seuls documents visés par mes opérations (ceux qui sortaient
+// du filtre en base et y entrent pour moi, et l'inverse). La version
+// d'avant relisait la base sans limite explicite — donc 200 documents au
+// plus — avant de filtrer en Go.
 func (o *Overlay) Count(ctx context.Context, q ListQuery) (int, error) {
 	ops, err := o.pending(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if len(ops) == 0 {
-		return o.Base.Count(ctx, q) // rien en attente : le compte côté serveur
-	}
-	// Le compte de la base, corrigé document par document pour ceux que mes
-	// opérations touchent : seuls eux peuvent entrer dans la vue ou en sortir
-	// (q.Matches est le prédicat de la base, contrat Fake/Mongo).
 	n, err := o.Base.Count(ctx, q)
+	if err != nil || len(ops) == 0 {
+		return n, err
+	}
+	docs, err := o.targeted(ctx, ops)
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range touchedDocs(ops) {
-		base, exists, err := o.Base.Get(ctx, id)
-		if err != nil {
-			return 0, err
-		}
-		if exists && q.Matches(base) {
+	for _, d := range docs {
+		if d.inBase && q.Matches(d.base) {
 			n--
 		}
-		if merged, ok := applyJobOps(base, exists, id, ops); ok && q.Matches(merged) {
+		if d.existsMine && q.Matches(d.mine) {
 			n++
 		}
 	}
 	return n, nil
 }
 
-// List : la requête entière (recherche comprise) reste confiée à la base,
-// bornée ; seuls les documents que mes opérations touchent sont relus à
-// part, superposés, puis refiltrés en Go. Un document qui entre dans la vue
-// par un tag en attente, ou qui en sort par une suppression, est donc vu
-// correctement — sans rapatrier toute la bibliothèque (texte de recherche
-// compris) dès qu'une recherche est faite avec des modifications en attente.
+// List : même principe que Count. La base est interrogée avec la requête
+// (et une marge égale au nombre de documents visés, qu'on retire), puis
+// les documents visés sont ajoutés tels que je les vois s'ils
+// correspondent ; tri et limite appliqués ensuite.
 func (o *Overlay) List(ctx context.Context, q ListQuery) ([]Job, error) {
 	ops, err := o.pending(ctx)
 	if err != nil {
@@ -164,44 +197,36 @@ func (o *Overlay) List(ctx context.Context, q ListQuery) ([]Job, error) {
 	if len(ops) == 0 {
 		return o.Base.List(ctx, q) // rien en attente : le cas courant
 	}
+	docs, err := o.targeted(ctx, ops)
+	if err != nil {
+		return nil, err
+	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = DefaultListLimit
 	}
-	touched := touchedDocs(ops)
-	isTouched := make(map[string]bool, len(touched))
-	for _, id := range touched {
-		isTouched[id] = true
-	}
-	// Chaque document touché retire au plus une place : limit + len(touched)
-	// documents de la base suffisent à en garder limit non touchés.
-	b := q
-	b.Limit = limit + len(touched)
-	all, err := o.Base.List(ctx, b)
+	wide := q
+	wide.Limit = limit + len(docs)
+	baseList, err := o.Base.List(ctx, wide)
 	if err != nil {
 		return nil, err
 	}
-	var out []Job
-	for _, j := range all {
-		if !isTouched[j.ID] {
+	out := make([]Job, 0, len(baseList)+len(docs))
+	for _, j := range baseList {
+		if _, mine := docs[j.ID]; !mine {
 			out = append(out, j)
 		}
 	}
-	for _, id := range touched {
-		base, exists, err := o.Base.Get(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		merged, ok := applyJobOps(base, exists, id, ops)
-		if !ok || !q.Matches(merged) {
+	for _, d := range docs {
+		if !d.existsMine || !q.Matches(d.mine) {
 			continue
 		}
+		j := d.mine
 		if q.SummaryOnly {
-			merged.Content, merged.Result, merged.Thumbnail, merged.Progress = nil, nil, nil, nil
+			j.Content, j.Result, j.Thumbnail, j.Progress = nil, nil, nil, nil
 		}
-		out = append(out, merged)
+		out = append(out, j)
 	}
-	// Même ordre que la base : le plus récent d'abord.
 	sort.SliceStable(out, func(i, k int) bool { return out[i].CreatedAt.After(out[k].CreatedAt) })
 	if len(out) > limit {
 		out = out[:limit]
@@ -209,19 +234,44 @@ func (o *Overlay) List(ctx context.Context, q ListQuery) ([]Job, error) {
 	return out, nil
 }
 
-// touchedDocs : les documents visés par mes opérations en attente, sans
-// doublon, dans l'ordre des opérations.
-func touchedDocs(ops []changes.Op) []string {
-	seen := map[string]bool{}
-	var ids []string
-	for _, op := range ops {
-		if op.Kind != changes.KindDocument || seen[op.Target] {
-			continue
-		}
-		seen[op.Target] = true
-		ids = append(ids, op.Target)
+// FindByHash : un document que je supprime n'est plus un doublon pour moi.
+func (o *Overlay) FindByHash(ctx context.Context, hash string) (Job, bool, error) {
+	job, ok, err := o.Base.FindByHash(ctx, hash)
+	if err != nil || !ok {
+		return job, ok, err
 	}
-	return ids
+	ops, err := o.pending(ctx)
+	if err != nil {
+		return Job{}, false, err
+	}
+	job, ok = applyJobOps(job, ok, job.ID, ops)
+	return job, ok, nil
+}
+
+// CountByFolder : la base, corrigée de mes déplacements et suppressions en
+// attente.
+func (o *Overlay) CountByFolder(ctx context.Context) (map[string]int, error) {
+	counts, err := o.Base.CountByFolder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ops, err := o.pending(ctx)
+	if err != nil || len(ops) == 0 {
+		return counts, err
+	}
+	docs, err := o.targeted(ctx, ops)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range docs {
+		if d.inBase {
+			counts[d.base.FolderID]--
+		}
+		if d.existsMine {
+			counts[d.mine.FolderID]++
+		}
+	}
+	return counts, nil
 }
 
 // --- Tout le reste : la machine écrit directement ---
@@ -256,6 +306,7 @@ type jobField struct {
 var jobFields = []jobField{
 	{"tags", func(j Job) any { return j.Tags }, func(j *Job, v json.RawMessage) error { return json.Unmarshal(v, &j.Tags) }},
 	{"comment", func(j Job) any { return j.Comment }, func(j *Job, v json.RawMessage) error { return json.Unmarshal(v, &j.Comment) }},
+	{"folder_id", func(j Job) any { return j.FolderID }, func(j *Job, v json.RawMessage) error { return json.Unmarshal(v, &j.FolderID) }},
 }
 
 func jobFieldByName(name string) (jobField, bool) {
@@ -294,6 +345,11 @@ func applyJobOps(base Job, exists bool, id string, ops []changes.Op) (Job, bool)
 // Applier applique les opérations en attente portant sur des documents.
 type Applier struct {
 	Base Store
+	// Folders, s'il est donné, vérifie qu'un document n'est rangé que dans
+	// un dossier qui existe encore au commit (la suppression d'un dossier
+	// est immédiate, un déplacement en attente vers lui devient un
+	// conflit).
+	Folders FolderStore
 }
 
 func (a Applier) Kinds() []changes.Kind { return []changes.Kind{changes.KindDocument} }
@@ -337,6 +393,22 @@ func (a Applier) Apply(ctx context.Context, scope tenancy.Scope, ops []changes.O
 					Reason: "ce champ a été modifié entre-temps", Current: now})
 				continue
 			}
+			if op.Field == "folder_id" && a.Folders != nil {
+				var folderID string
+				if err := json.Unmarshal([]byte(op.After), &folderID); err != nil {
+					return nil, nil, fmt.Errorf("webapp: commit folder %s: %w", id, err)
+				}
+				if folderID != "" {
+					_, ok, err := a.Folders.For(scope).GetFolder(ctx, folderID)
+					if err != nil {
+						return nil, nil, err
+					}
+					if !ok {
+						conflicts = append(conflicts, changes.Conflict{Op: op, Reason: "dossier de destination supprimé entre-temps"})
+						continue
+					}
+				}
+			}
 			set[op.Field] = json.RawMessage(op.After)
 			applied = append(applied, op)
 		default:
@@ -370,6 +442,14 @@ func (a Applier) Apply(ctx context.Context, scope tenancy.Scope, ops []changes.O
 				return nil, nil, fmt.Errorf("webapp: commit comment %s: %w", id, err)
 			}
 			if err := base.SetComment(ctx, id, comment); err != nil {
+				return nil, nil, err
+			}
+		case "folder_id":
+			var folderID string
+			if err := json.Unmarshal(raw, &folderID); err != nil {
+				return nil, nil, fmt.Errorf("webapp: commit folder %s: %w", id, err)
+			}
+			if err := base.SetFolder(ctx, id, folderID); err != nil {
 				return nil, nil, err
 			}
 		}

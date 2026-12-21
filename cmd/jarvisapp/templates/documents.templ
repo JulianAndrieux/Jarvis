@@ -23,6 +23,61 @@ type DocumentRow struct {
 	Family       formats.Family
 	Ext          string
 	HasThumbnail bool
+	// FolderPath : le dossier du document, montré sur la carte quand la
+	// grille mêle plusieurs dossiers (recherche) ; vide sinon.
+	FolderPath string
+	FolderID   string
+}
+
+// FolderOption : un dossier proposé dans une liste de choix (déplacer).
+type FolderOption struct {
+	ID   string
+	Path string
+}
+
+// FolderNode : un dossier de l'arbre de la bibliothèque. Count : les
+// documents de tout son sous-arbre.
+type FolderNode struct {
+	ID       string
+	Name     string
+	Count    int
+	Open     bool // sur le chemin du dossier courant
+	Current  bool
+	Children []FolderNode
+}
+
+// FolderInfo : le dossier d'un document, pour sa fiche.
+type FolderInfo struct {
+	Enabled bool
+	ID      string
+	Path    string
+	Options []FolderOption
+}
+
+// DocumentsView : la bibliothèque — arbre à gauche, contenu du dossier
+// courant à droite.
+type DocumentsView struct {
+	Docs    []DocumentRow
+	Filters DocumentFilters
+	Types   []TypeFilter
+	// Folders : false si les dossiers ne sont pas configurés (tout à plat).
+	Folders    bool
+	FolderID   string
+	Breadcrumb []FolderOption // de la racine (exclue) au dossier courant
+	Tree       []FolderNode
+	RootCount  int
+	Subfolders []FolderNode
+	Options    []FolderOption // tous les dossiers, pour « déplacer vers »
+	Total      int            // nombre de documents correspondants (au-delà de la limite affichée)
+	Searching  bool
+	// FolderAICount : documents indexés du dossier courant (sous-dossiers
+	// compris), que le bouton « Traiter avec l'IA » mettrait en file.
+	FolderAICount int
+}
+
+// FolderAIConfirm : la confirmation avant de traiter tout un dossier.
+func FolderAIConfirm(n int) string {
+	return fmt.Sprintf("Traiter avec l'IA les %d documents indexés de ce dossier ? Ils passeront après les imports normaux et le tri des emails.", n)
 }
 
 // TypeFilter est un filtre par type de la bibliothèque.
@@ -67,18 +122,12 @@ type DocumentFilters struct {
 	From   string // AAAA-MM-JJ, inclus
 	To     string // AAAA-MM-JJ, inclus
 	Error  string
+	// Folder : le dossier courant ; Scope "all" : chercher partout plutôt
+	// que dans le dossier courant et ses sous-dossiers.
+	Folder string
+	Scope  string
 	// Status : "indexed" (documents stockés sans traitement IA) ou "".
 	Status string
-	// Folder : dossier affiché (normalisé), sous-dossiers compris ;
-	// FolderAICount : ses documents indexés, que le bouton « Traiter avec
-	// l'IA » mettrait en file.
-	Folder        string
-	FolderAICount int
-}
-
-// FolderAIConfirm : la confirmation avant de traiter tout un dossier.
-func FolderAIConfirm(n int) string {
-	return fmt.Sprintf("Traiter avec l'IA les %d documents indexés de ce dossier ? Ils passeront après les imports normaux et le tri des emails.", n)
 }
 
 // activeType : le filtre par type sélectionné ("" : tous).
@@ -91,9 +140,9 @@ func activeType(filters []TypeFilter) string {
 	return ""
 }
 
-// Active : un filtre de recherche ou de date est en cours.
+// Active : un filtre de recherche, de date ou de statut est en cours.
 func (f DocumentFilters) Active() bool {
-	return f.Search != "" || f.From != "" || f.To != "" || f.Status != "" || f.Folder != ""
+	return f.Search != "" || f.From != "" || f.To != "" || f.Status != ""
 }
 
 // indexedToggle : les filtres actuels, statut « indexé » basculé.
@@ -106,12 +155,12 @@ func indexedToggle(f DocumentFilters) DocumentFilters {
 	return f
 }
 
-// filterURL : lien d'un filtre par type qui garde la recherche, les
-// dates, le statut et le dossier. url.Values échappe la recherche (un
-// « & » la coupait).
+// filterURL : lien d'un filtre par type qui garde la recherche, les dates,
+// le dossier et le statut. url.Values échappe la recherche (un « & » la
+// coupait).
 func filterURL(value string, f DocumentFilters) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"type": value, "q": f.Search, "from": f.From, "to": f.To, "status": f.Status, "folder": f.Folder} {
+	for k, v := range map[string]string{"type": value, "q": f.Search, "from": f.From, "to": f.To, "folder": f.Folder, "scope": f.Scope, "status": f.Status} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -122,75 +171,265 @@ func filterURL(value string, f DocumentFilters) string {
 	return "/documents?" + q.Encode()
 }
 
-templ DocumentsPage(docs []DocumentRow, f DocumentFilters, filters []TypeFilter) {
+func folderHref(id string) string {
+	if id == "" {
+		return "/documents"
+	}
+	return "/documents?folder=" + url.QueryEscape(id)
+}
+
+// importHref : l'import, avec le dossier courant comme destination.
+func importHref(path string) string {
+	if path == "" || path == "/" {
+		return "/import"
+	}
+	return "/import?folder=" + url.QueryEscape(path)
+}
+
+func currentPath(v DocumentsView) string {
+	if len(v.Breadcrumb) == 0 {
+		return "/"
+	}
+	return v.Breadcrumb[len(v.Breadcrumb)-1].Path
+}
+
+func currentName(v DocumentsView) string {
+	if len(v.Breadcrumb) == 0 {
+		return ""
+	}
+	p := v.Breadcrumb[len(v.Breadcrumb)-1].Path
+	return p[strings.LastIndex(p, "/")+1:]
+}
+
+func parentOf(v DocumentsView) string {
+	if len(v.Breadcrumb) < 2 {
+		return ""
+	}
+	return v.Breadcrumb[len(v.Breadcrumb)-2].ID
+}
+
+templ DocumentsPage(v DocumentsView) {
 	@Layout("Jarvis — documents", "documents") {
 		<div class="page-wide">
 			<div class="page-title">
 				<h2>Documents</h2>
-				<a class="button button-primary" href="/import">+ Importer</a>
+				<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
 			</div>
-			<form class="search-bar" method="get" action="/documents">
-				<input type="text" name="q" id="q" value={ f.Search } placeholder="Rechercher : nom, type, tag, ou contenu du document…"/>
-				<label class="date-field">Importé du <input type="date" name="from" value={ f.From }/></label>
-				<label class="date-field">au <input type="date" name="to" value={ f.To }/></label>
-				for _, tf := range filters {
-					if tf.Active && tf.Value != "" {
-						<input type="hidden" name="type" value={ tf.Value }/>
-					}
-				}
-				if f.Status != "" {
-					<input type="hidden" name="status" value={ f.Status }/>
-				}
-				if f.Folder != "" {
-					<input type="hidden" name="folder" value={ f.Folder }/>
-				}
-				<button type="submit">Rechercher</button>
-				if f.Active() {
-					<a class="button button-ghost" href={ templ.SafeURL(filterURL(activeType(filters), DocumentFilters{})) }>Effacer</a>
-				}
-			</form>
-			if f.Error != "" {
-				<p class="form-error" role="alert">{ f.Error }</p>
-			}
-			<div class="type-filters">
-				for _, tf := range filters {
-					<a class={ "chip", "filter-chip", templ.KV("active", tf.Active) } href={ templ.SafeURL(filterURL(tf.Value, f)) }>{ tf.Label }</a>
-				}
-				<a class={ "chip", "filter-chip", "chip-indexed", templ.KV("active", f.Status == string(webapp.StatusIndexed)) } href={ templ.SafeURL(filterURL(activeType(filters), indexedToggle(f))) } title="Documents stockés et indexés, pas encore traités par l'IA">🗂 Indexés (sans IA)</a>
-			</div>
-			if f.Folder != "" {
-				<div class="card folder-banner">
-					<strong>Dossier { f.Folder }</strong> <span class="muted">(sous-dossiers compris)</span>
-					if f.FolderAICount > 0 {
-						<form hx-post="/documents/ai" hx-target="#folder-ai-result" hx-swap="innerHTML" hx-confirm={ FolderAIConfirm(f.FolderAICount) }>
-							<input type="hidden" name="folder" value={ f.Folder }/>
-							<button type="submit" class="button-primary">🤖 Traiter les { fmt.Sprint(f.FolderAICount) } documents de ce dossier avec l'IA</button>
-						</form>
-					}
-					<div id="folder-ai-result"></div>
-				</div>
-			}
-			if len(docs) == 0 {
-				<div class="empty-state">
-					if f.Search != "" {
-						<p>Aucun document ne correspond à « { f.Search } ».</p>
-					} else if f.Active() {
-						<p>Aucun document importé à ces dates.</p>
-					} else {
-						<p>Aucun document pour l'instant.</p>
-						<a class="button button-primary" href="/import">Importer un premier PDF</a>
-					}
+			if v.Folders {
+				<div class="library">
+					<nav class="folder-tree" aria-label="Dossiers">
+						<ul>
+							<li>
+								<a href="/documents" class={ templ.KV("current", v.FolderID == "") }>🏠 Racine <span class="folder-count">{ fmt.Sprint(v.RootCount) }</span></a>
+								@folderBranch(v.Tree)
+							</li>
+						</ul>
+					</nav>
+					<div>
+						@libraryContent(v)
+					</div>
 				</div>
 			} else {
-				<p class="muted">{ fmt.Sprint(len(docs)) } document(s)</p>
-				<div class="doc-grid">
-					for _, d := range docs {
-						@documentCard(d, true)
+				@libraryContent(v)
+			}
+		</div>
+	}
+}
+
+// folderBranch : un niveau de l'arbre, dépliable ; ouvert sur le chemin du
+// dossier courant.
+templ folderBranch(nodes []FolderNode) {
+	if len(nodes) > 0 {
+		<ul>
+			for _, n := range nodes {
+				<li>
+					if len(n.Children) > 0 {
+						<details open?={ n.Open }>
+							<summary>
+								<a href={ templ.SafeURL(folderHref(n.ID)) } class={ templ.KV("current", n.Current) }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
+							</summary>
+							@folderBranch(n.Children)
+						</details>
+					} else {
+						<a class={ "leaf", templ.KV("current", n.Current) } href={ templ.SafeURL(folderHref(n.ID)) }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
 					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ libraryContent(v DocumentsView) {
+	if v.Folders {
+		<div class="breadcrumb">
+			<a href="/documents">Racine</a>
+			for _, c := range v.Breadcrumb {
+				<span>›</span>
+				<a href={ templ.SafeURL(folderHref(c.ID)) }>{ c.Path[strings.LastIndex(c.Path, "/")+1:] }</a>
+			}
+		</div>
+		@folderActions(v)
+		<div id="folder-message"></div>
+		if v.FolderID != "" && v.FolderAICount > 0 {
+			<div class="card folder-banner">
+				<form hx-post="/documents/ai" hx-target="#folder-ai-result" hx-swap="innerHTML" hx-confirm={ FolderAIConfirm(v.FolderAICount) }>
+					<input type="hidden" name="folder" value={ v.FolderID }/>
+					<button type="submit" class="button-primary">🤖 Traiter les { fmt.Sprint(v.FolderAICount) } documents de ce dossier avec l'IA</button>
+					<span class="muted">(sous-dossiers compris, priorité basse)</span>
+				</form>
+				<div id="folder-ai-result"></div>
+			</div>
+		}
+	}
+	<form class="search-bar" method="get" action="/documents">
+		<input type="text" name="q" id="q" value={ v.Filters.Search } placeholder="Rechercher : nom, type, tag, ou contenu du document…"/>
+		<label class="date-field">Importé du <input type="date" name="from" value={ v.Filters.From }/></label>
+		<label class="date-field">au <input type="date" name="to" value={ v.Filters.To }/></label>
+		for _, tf := range v.Types {
+			if tf.Active && tf.Value != "" {
+				<input type="hidden" name="type" value={ tf.Value }/>
+			}
+		}
+		if v.FolderID != "" {
+			<input type="hidden" name="folder" value={ v.FolderID }/>
+			<label class="date-field"><input type="checkbox" name="scope" value="all" checked?={ v.Filters.Scope == "all" }/> partout</label>
+		}
+		if v.Filters.Status != "" {
+			<input type="hidden" name="status" value={ v.Filters.Status }/>
+		}
+		<button type="submit">Rechercher</button>
+		if v.Filters.Active() {
+			<a class="button button-ghost" href={ templ.SafeURL(filterURL(activeType(v.Types), DocumentFilters{Folder: v.FolderID})) }>Effacer</a>
+		}
+	</form>
+	if v.Filters.Error != "" {
+		<p class="form-error" role="alert">{ v.Filters.Error }</p>
+	}
+	<div class="type-filters">
+		for _, tf := range v.Types {
+			<a class={ "chip", "filter-chip", templ.KV("active", tf.Active) } href={ templ.SafeURL(filterURL(tf.Value, v.Filters)) }>{ tf.Label }</a>
+		}
+		<a class={ "chip", "filter-chip", "chip-indexed", templ.KV("active", v.Filters.Status == string(webapp.StatusIndexed)) } href={ templ.SafeURL(filterURL(activeType(v.Types), indexedToggle(v.Filters))) } title="Documents stockés et indexés, pas encore traités par l'IA">🗂 Indexés (sans IA)</a>
+	</div>
+	if len(v.Subfolders) > 0 && !v.Searching {
+		<div class="subfolders">
+			for _, sf := range v.Subfolders {
+				<a class="subfolder" href={ templ.SafeURL(folderHref(sf.ID)) }>📁 { sf.Name } <span class="folder-count">{ fmt.Sprint(sf.Count) }</span></a>
+			}
+		</div>
+	}
+	if len(v.Docs) == 0 {
+		<div class="empty-state">
+			if v.Filters.Search != "" {
+				<p>Aucun document ne correspond à « { v.Filters.Search } ».</p>
+			} else if v.Filters.Status != "" && v.Filters.From == "" && v.Filters.To == "" {
+				<p>Aucun document indexé en attente de traitement IA.</p>
+			} else if v.Filters.Active() {
+				<p>Aucun document importé à ces dates.</p>
+			} else if v.FolderID != "" {
+				<p>Aucun document dans ce dossier.</p>
+			} else {
+				<p>Aucun document pour l'instant.</p>
+				<a class="button button-primary" href="/import">Importer un premier PDF</a>
+			}
+		</div>
+	} else {
+		if v.Total > len(v.Docs) {
+			<p class="muted">{ fmt.Sprint(len(v.Docs)) } document(s) affichés sur { fmt.Sprint(v.Total) } — affine la recherche ou range-les dans des sous-dossiers.</p>
+		} else {
+			<p class="muted">{ fmt.Sprint(len(v.Docs)) } document(s)</p>
+		}
+		if v.Folders {
+			<form id="move-form" class="move-bar" hx-post="/documents/move" hx-target="#folder-message">
+				<span class="muted">Sélection :</span>
+				<select name="folder" aria-label="Dossier de destination">
+					<option value="">/ (racine)</option>
+					for _, o := range v.Options {
+						<option value={ o.ID }>{ o.Path }</option>
+					}
+				</select>
+				<button type="submit">Déplacer</button>
+			</form>
+		}
+		<div class="doc-grid">
+			for _, d := range v.Docs {
+				<div class="doc-card-wrap">
+					if v.Folders {
+						<label class="card-select" title="Sélectionner"><input type="checkbox" form="move-form" name="ids" value={ d.ID }/></label>
+					}
+					@documentCard(d, true)
 				</div>
 			}
 		</div>
 	}
+}
+
+// folderActions : créer un sous-dossier ; sur un dossier, le renommer, le
+// déplacer, le supprimer (refusé s'il n'est pas vide).
+templ folderActions(v DocumentsView) {
+	<div class="folder-actions">
+		<details>
+			<summary class="button">+ Nouveau dossier</summary>
+			<form hx-post="/folders" hx-target="#folder-message">
+				<input type="hidden" name="parent" value={ v.FolderID }/>
+				<input type="text" name="name" required placeholder="Nom du dossier" aria-label="Nom du dossier"/>
+				<button type="submit" class="button-primary">Créer</button>
+			</form>
+		</details>
+		if v.FolderID != "" {
+			<details>
+				<summary class="button">✎ Renommer</summary>
+				<form hx-post={ "/folders/" + v.FolderID + "/rename" } hx-target="#folder-message">
+					<input type="text" name="name" required value={ currentName(v) } aria-label="Nouveau nom"/>
+					<button type="submit">Renommer</button>
+				</form>
+			</details>
+			<details>
+				<summary class="button">↪ Déplacer</summary>
+				<form hx-post={ "/folders/" + v.FolderID + "/move" } hx-target="#folder-message">
+					<select name="parent" aria-label="Nouveau parent">
+						<option value="" selected?={ parentOf(v) == "" }>/ (racine)</option>
+						for _, o := range v.Options {
+							if o.ID != v.FolderID {
+								<option value={ o.ID } selected?={ o.ID == parentOf(v) }>{ o.Path }</option>
+							}
+						}
+					</select>
+					<button type="submit">Déplacer</button>
+				</form>
+			</details>
+			<button
+				class="button-danger"
+				hx-delete={ "/folders/" + v.FolderID }
+				hx-target="#folder-message"
+				hx-confirm={ "Supprimer le dossier " + currentPath(v) + " ? (seulement s'il est vide)" }
+			>🗑 Supprimer le dossier</button>
+		}
+	</div>
+}
+
+// FolderMessage : la réponse d'une action de dossier refusée (nom en
+// double, dossier non vide, boucle…), affichée au-dessus de la grille.
+templ FolderMessage(msg string) {
+	<p class="form-error" role="alert">{ msg }</p>
+}
+
+// FolderForm : le dossier d'un document sur sa fiche, et de quoi le
+// déplacer.
+templ FolderForm(jobID string, f FolderInfo, saved bool) {
+	<form id="folder-form" hx-post={ "/documents/" + jobID + "/folder" } hx-target="#folder-form" hx-swap="outerHTML">
+		<label class="muted" for="folder-select">Dossier</label>
+		<select id="folder-select" name="folder">
+			<option value="" selected?={ f.ID == "" }>/ (racine)</option>
+			for _, o := range f.Options {
+				<option value={ o.ID } selected?={ o.ID == f.ID }>{ o.Path }</option>
+			}
+		</select>
+		<button type="submit">Déplacer</button>
+		if saved {
+			<span class="muted">✓ rangé dans <a href={ templ.SafeURL(folderHref(f.ID)) }>{ f.Path }</a></span>
+		}
+	</form>
 }
 
 // documentCard : la carte d'un document dans une grille — la
@@ -221,6 +460,9 @@ templ documentCard(d DocumentRow, deletable bool) {
 					<span class="chip">{ tag }</span>
 				}
 			</div>
+			if d.FolderPath != "" {
+				<div class="folder-chip">📁 { d.FolderPath }</div>
+			}
 			<div class="doc-date">{ d.CreatedAt }</div>
 		</div>
 		if deletable {
@@ -311,9 +553,6 @@ func documentMeta(job webapp.Job, view ResultView) []string {
 			}
 			meta = append(meta, verb+job.FinishedAt.Sub(job.StartedAt).Round(1e9).String())
 		}
-	}
-	if job.Folder != "" {
-		meta = append(meta, "dossier "+job.Folder)
 	}
 	return meta
 }
@@ -417,7 +656,7 @@ templ DocumentPanel(job webapp.Job, view ResultView, docTypes []string) {
 }
 
 templ panelHeader(job webapp.Job, view ResultView) {
-	<a class="panel-back" href="/documents">← Documents</a>
+	<a class="panel-back" href={ templ.SafeURL(folderHref(view.Folder.ID)) }>← Documents</a>
 	<h1 class="panel-title">{ job.Filename }</h1>
 	<div class="panel-badges">
 		<span class="chip">{ fileFamily(job).Label() }</span>
@@ -440,6 +679,9 @@ templ panelHeader(job webapp.Job, view ResultView) {
 		}
 	</div>
 	<div class="panel-meta">
+		if view.Folder.Enabled {
+			<span><a href={ templ.SafeURL(folderHref(view.Folder.ID)) }>📁 { view.Folder.Path }</a></span>
+		}
 		for _, m := range documentMeta(job, view) {
 			<span>{ m }</span>
 		}
@@ -447,6 +689,11 @@ templ panelHeader(job webapp.Job, view ResultView) {
 	<div class="panel-actions">
 		<a class="button" href={ templ.SafeURL("/documents/" + job.ID + "/original") }>⬇ Télécharger l'original</a>
 	</div>
+	// Pas pendant le traitement : le volet se rafraîchit et effacerait le
+	// choix en cours (même raison que le commentaire).
+	if view.Folder.Enabled && job.Status != webapp.StatusPending && job.Status != webapp.StatusRunning {
+		@FolderForm(job.ID, view.Folder, false)
+	}
 }
 
 templ dataTab(job webapp.Job, view ResultView) {

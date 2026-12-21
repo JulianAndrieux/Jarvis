@@ -28,7 +28,7 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 	b := root.For(envScope(tenancy.EnvID("B-" + stamp)))
 
 	id := "job-" + stamp
-	if _, err := a.Create(ctx, Job{ID: id, Filename: "facture.pdf", Status: StatusDone, CreatedAt: time.Now(), Content: []byte("%PDF-1.4 A")}); err != nil {
+	if _, err := a.Create(ctx, Job{ID: id, Filename: "facture.pdf", Status: StatusDone, CreatedAt: time.Now(), Content: []byte("%PDF-1.4 A"), SourceHash: "hash-" + stamp}); err != nil {
 		t.Fatalf("create dans A : %v", err)
 	}
 
@@ -41,6 +41,12 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 	}
 	if jobs, err := b.List(ctx, ListQuery{Search: "facture"}); err != nil || len(jobs) != 0 {
 		t.Errorf("B.List(recherche) = %d jobs (err=%v), veut 0 — la recherche ne doit pas traverser les environnements", len(jobs), err)
+	}
+	if _, ok, err := b.FindByHash(ctx, "hash-"+stamp); err != nil || ok {
+		t.Errorf("B.FindByHash = (ok=%v, err=%v) : un doublon ne se cherche que dans son environnement", ok, err)
+	}
+	if counts, err := b.CountByFolder(ctx); err != nil || len(counts) != 0 {
+		t.Errorf("B.CountByFolder = %v (err=%v), veut vide", counts, err)
 	}
 	if data, ok, err := b.ReadFile(ctx, id, FileOriginal); err != nil || ok || data != nil {
 		t.Errorf("B.ReadFile = (ok=%v, err=%v) : les octets d'un autre environnement ne doivent jamais sortir", ok, err)
@@ -58,6 +64,7 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 		{"SetThumbnail", func() error { return b.SetThumbnail(ctx, id, []byte("png")) }},
 		{"SetProgress", func() error { return b.SetProgress(ctx, id, nil) }},
 		{"WriteFile", func() error { return b.WriteFile(ctx, id, FileOriginal, []byte("pirate")) }},
+		{"SetFolder", func() error { return b.SetFolder(ctx, id, "pirate") }},
 	} {
 		if err := c.call(); err == nil {
 			t.Errorf("B.%s a réussi sur un job de A", c.name)
@@ -101,7 +108,13 @@ func TestFakeStore_IsolationContract(t *testing.T) {
 // pense — c'est ce qui empêche d'écrire dans un environnement vide (ou de
 // lire tout le monde) par simple oubli de câblage.
 func TestStore_RefusesEveryMethodWithoutScope(t *testing.T) {
-	unscoped := NewFakeStore().For(tenancy.Scope{})
+	assertEveryMethodRefusesWithoutScope(t, NewFakeStore().For(tenancy.Scope{}))
+}
+
+// assertEveryMethodRefusesWithoutScope appelle chaque méthode de unscoped
+// (sauf For) avec des arguments nuls et exige tenancy.ErrNoEnv.
+func assertEveryMethodRefusesWithoutScope(t *testing.T, unscoped any) {
+	t.Helper()
 	v := reflect.ValueOf(unscoped)
 	ctx := reflect.ValueOf(context.Background())
 

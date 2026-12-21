@@ -86,6 +86,8 @@ func main() {
 	watchInterval := flag.Duration("watch-interval", watch.DefaultInterval, "Intervalle de sondage de --watch-dir")
 	watchEnv := flag.String("watch-env", string(tenancy.Local), "Environnement auquel appartiennent les fichiers déposés dans --watch-dir : un document ingéré doit avoir un propriétaire")
 	indexConcurrency := flag.Int("index-concurrency", 1, "Imports « stocker et indexer » traités simultanément (conversion + texte natif, CPU seulement, sans modèle ; 1 ou 2)")
+	watchMaxBacklog := flag.Int("watch-max-backlog", 50, "Documents en attente de traitement au-delà desquels --watch-dir ne prend plus de nouveaux fichiers (ils restent dans le dossier jusqu'au passage suivant) ; 0 = sans limite")
+	foldersCollection := flag.String("folders-collection", "folders", "Collection MongoDB des dossiers de la bibliothèque (onglet Documents)")
 	vlmConcurrency := flag.Int("vlm-concurrency", 1, "Nombre de pages traitées en parallèle pour le VLM, par document ; 1 (défaut) = séquentiel. Le VLM (appels multimodaux) sature vite en parallèle, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible")
 	llmConcurrency := flag.Int("llm-concurrency", 1, "Nombre de pages traitées en parallèle pour l'extraction LLM, par document ; 1 (défaut) = séquentiel. Un contenu dense (page transcrite par le VLM) peut faire échouer le serveur llama.cpp (\"Context size has been exceeded\") au-delà de 1 en parallèle sur ce type de matériel, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible")
 	agentURL := flag.String("agent-url", "", "URL du serveur du modèle de l'agent des tickets (compatible OpenAI, appels d'outils) ; vide = --llm-url")
@@ -302,7 +304,19 @@ func main() {
 		"emails":       mailStore,
 	})
 
+	// Dossiers de la bibliothèque : index (unicité d'un nom parmi ses
+	// frères, doublons par empreinte) posés à chaque démarrage, idempotents ;
+	// un échec se dit sans empêcher de servir.
+	folderStore := webapp.NewMongoFolderStore(jobStore.Database(), *foldersCollection)
+	if err := folderStore.EnsureIndexes(context.Background()); err != nil {
+		log.Printf("jarvisapp: index des dossiers : %v", err)
+	}
+	if err := jobStore.EnsureIndexes(context.Background()); err != nil {
+		log.Printf("jarvisapp: index des documents : %v", err)
+	}
+
 	jobs := webapp.NewJobManager(jobStore, runner)
+	jobs.Folders = folderStore
 	jobs.Changes = recorder
 	jobs.Staged, jobs.Stager = changeset, stager
 	jobs.Renderer = parsing.PdftoppmRenderer{}
@@ -342,15 +356,29 @@ func main() {
 		w := &watch.Watcher{
 			Dir:      *watchDir,
 			Interval: *watchInterval,
-			OnFile: func(ctx context.Context, filename string, content []byte) error {
+			OnFile: func(ctx context.Context, relDir, filename string, content []byte) error {
 				// Portée explicite : un fichier déposé dans un dossier n'a
 				// pas de session, mais il a un environnement — sans lui, il
-				// n'appartiendrait à personne.
+				// n'appartiendrait à personne. Son sous-dossier devient son
+				// dossier dans la bibliothèque.
 				ctx = tenancy.WithScope(ctx, tenancy.System(tenancy.EnvID(*watchEnv)))
-				_, err := jobs.Submit(ctx, filename, content)
-				return err
+				res, err := jobs.SubmitFile(ctx, webapp.Submission{Filename: filename, Content: content, Folder: "/" + relDir})
+				if err != nil {
+					return err
+				}
+				if res.Duplicate {
+					return fmt.Errorf("%w dans %s", watch.ErrDuplicate, res.Path)
+				}
+				return nil
 			},
-			Logf: log.Printf,
+			Backlog: func(ctx context.Context) (int, error) {
+				ctx = tenancy.WithScope(ctx, tenancy.System(tenancy.EnvID(*watchEnv)))
+				// Les indexations d'un import en masse (file séparée, sans
+				// modèle) n'arrêtent pas le dossier surveillé.
+				return jobs.Count(ctx, webapp.ListQuery{Status: webapp.StatusPending, ExcludeIndexOnly: true})
+			},
+			MaxBacklog: *watchMaxBacklog,
+			Logf:       log.Printf,
 		}
 		go func() {
 			if err := w.Run(context.Background()); err != nil {
@@ -654,7 +682,8 @@ func main() {
 		srv.Changeset = changeset
 		srv.Committer = &changes.Committer{Staged: changeset, Appliers: []changes.Applier{
 			notes.Applier{Base: notesStore},
-			webapp.Applier{Base: jobStore},
+			webapp.Applier{Base: jobStore, Folders: folderStore},
+			webapp.FolderApplier{Base: folderStore},
 		}}
 		if *changesetAutoCommit {
 			// Même Committer que le bouton : les conflits par champ restent
