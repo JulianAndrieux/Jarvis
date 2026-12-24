@@ -114,9 +114,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      modèle cloud, ou partage par sensibilité — réponse : « Let's start
      only with Claude »), qui élargit l'exception 5 : celle-ci ne donnait à
      Claude que du code. Seul ce que l'assistant va chercher part, pas la
-     base entière ; rien ne part tant qu'aucune question n'est posée.
-     `--assistant=false` le coupe. Claude n'a aucun outil intégré (ni
-     fichier, ni terminal, ni web) : seulement les outils de Jarvis.
+     base entière ; rien ne part tant qu'aucune question n'est posée **ni
+     aucune consigne planifiée active** (jalon 58) — une consigne planifiée
+     envoie, à son heure et sans geste de l'utilisateur, la même chose
+     qu'une question. `--assistant=false` coupe tout,
+     `--assistant-schedules=false` les seules consignes planifiées. Claude
+     n'a aucun outil intégré (ni fichier, ni terminal, ni web) : seulement
+     les outils de Jarvis.
   10. **Sauvegardes de la base (`internal/backup`, jalon 57) : une archive
      compressée de toute la base (documents, emails, notes, comptes…) peut
      partir chaque soir vers le service cloud choisi par l'utilisateur**,
@@ -3506,6 +3510,92 @@ décisions : `docs/plan-multi-environnement.md`.
     (`-tags=integration`, `MONGO_LOCAL_URI` + `MONGO_URI` : état, `Mirror`,
     réplication bout en bout, `mongodump`/`mongorestore` aller-retour) et
     l'installation de mongod en replica set (`docs/base-locale.md`).
+
+- **Jalon 58 — consignes planifiées de l'assistant (ticket « Assistant :
+  consignes planifiées (résumé du matin, rapports récurrents) ») : fait,
+  testé (contrat Mongo passé sur Atlas), en attente de validation
+  utilisateur.** Une consigne récurrente (« chaque matin à 7 h 30, résume
+  ce que je dois payer, les emails auxquels je dois répondre et mes tâches
+  de la semaine ») que Jarvis fait exécuter par l'assistant en arrière-plan.
+  - **`assistant.Schedule`** (texte, titre, `Frequency`, active, prochaine
+    exécution, créneau à rattraper, dernière exécution, conversation, lu à)
+    et **`ScheduleStore`** : `FakeScheduleStore` et `MongoScheduleStore`
+    (`--assistant-schedules-collection`, défaut `assistant_schedules`) sous
+    le même contrat, le contrat d'isolation et la norme « aucune méthode
+    sans portée » — privée à son auteur (environnement **et** user), 20 au
+    plus par user. `Directory().Due` traverse les portées par nature (le
+    planificateur doit voir toutes les consignes échues) : un type à part,
+    exclu nommément de la norme, qui ne rend que des références ;
+    l'exécution relit la consigne par `For(portée du propriétaire)`.
+    **Hors changeset et hors journal**, comme la liste de suivi des
+    marchés : une consigne n'est visible que de son auteur. Les actions de
+    l'assistant pendant une exécution, elles, passent par le journal et le
+    changeset du propriétaire.
+  - **Fréquences** (`Frequency.Next`, fonction pure) : chaque jour, jours
+    de la semaine choisis, chaque semaine (un jour), le N de chaque mois (le
+    dernier jour si le mois est plus court : le 31 → 30 avril, 28 février).
+    **Fuseau du serveur** (pas de fuseau par consigne : l'application est
+    locale). **Changement d'heure** : une heure qui n'existe pas (02:30 au
+    passage à l'heure d'été) est normalisée par `time.Date` (03:30 ce
+    jour-là) ; une heure ambiguë (passage à l'heure d'hiver) n'est exécutée
+    qu'une fois ; un résumé à 07:30 garde 07:30 locale.
+  - **`assistant.Scheduler`** : un passage par minute (et un tout de suite
+    au démarrage) ; **une consigne à la fois** (jamais plusieurs sessions
+    Claude simultanées). Chaque consigne échue est d'abord réservée
+    (`Claim`, conditionnel sur la prochaine exécution lue : deux passages,
+    ou deux processus, ne l'exécutent pas deux fois), puis exécutée par
+    `Service.AskAndWait` dans **sa conversation** (créée au premier passage,
+    titrée par la consigne, recréée si l'utilisateur l'a supprimée ; chaque
+    exécution y ajoute un échange « Consigne planifiée (jeudi 24/12
+    07:30) : … »). **Portée du propriétaire** : son rôle relu à chaque
+    exécution (`accounts.Manager.RoleIn`, compte actif et encore membre ;
+    sans authentification, seule l'identité locale), session
+    `schedule:<id>` — jamais vide, sinon journal et changeset seraient
+    ignorés. Propriétaire sans accès : exécution sautée, raison notée.
+  - **Rattrapage** : seul le dernier créneau manqué compte (trois jours
+    d'arrêt ne font pas trois résumés) ; fait au redémarrage s'il date de
+    moins de 12 h (`CatchUpWindow`), sinon sauté — dit dans la conversation
+    (« Exécution du 23/12 23:00 sautée : Jarvis était arrêté »). Réactiver
+    une consigne repart de maintenant (la période inactive n'est pas
+    rattrapée). Limite assumée : un redémarrage **pendant** une exécution
+    laisse la conversation « interrompue » (mécanisme du jalon 55) et le
+    créneau, déjà réservé, n'est pas rejoué.
+  - **Limite d'usage de Claude** : aucun ticket de reprise n'avait livré
+    d'erreur typée, d'où `assistant.DeferredError` (`ErrDeferred`) :
+    `claudecode.Assistant` y enveloppe une erreur reconnue par
+    `usageLimit` — **heuristique assumée** sur le texte du CLI (« usage
+    limit reached|<instant unix> », « limit reached », « hit your limit » ;
+    sans heure lisible et future : une heure plus tard ; le vrai message
+    n'a pas été observé ici). L'exécution est **reportée** à cette heure (15
+    min au moins) pour le même créneau, au-delà de 12 h après l'heure
+    prévue elle est sautée. Une erreur non reconnue reste une erreur,
+    visible dans « dernière exécution », jamais répétée en boucle ;
+    conversation occupée : report de 5 min.
+  - **Interface** : section **Planifiées** de l'onglet Assistant (libellé
+    de la fréquence, prochaine et dernière exécution — issue, heure,
+    première ligne de l'erreur —, lien vers la conversation ; lancer
+    maintenant — sans toucher à la prochaine exécution —, activer/
+    désactiver, modifier, supprimer — la conversation est gardée) ;
+    barre latérale **« ☀ Résumés du jour »** : les consignes réussies
+    aujourd'hui dont la conversation n'a pas été ouverte (l'ouvrir les
+    marque lues). Une consigne d'un autre répond 404.
+  - Flags : `--assistant-schedules` (défaut vrai, sans effet sans
+    assistant), `--assistant-schedules-collection`. L'essai à blanc du
+    déploiement et la relecture visuelle n'exécutent jamais de consigne
+    (`--assistant-schedules=false`, collection
+    `assistant_schedules_check`, test de garde).
+  - Testé : fréquences (chaque genre, fin de mois, années bissextiles,
+    fuseau, les deux changements d'heure), contrats Fake/Mongo et
+    isolation (Atlas : passés), `Store.Append`/`ScheduleID` (contrat des
+    conversations étendu), `AskAndWait` (portée, report, occupée),
+    planificateur à horloge injectée (portée du propriétaire, une
+    conversation par consigne, recréée, rattrapage < 12 h, sauté au-delà,
+    plusieurs créneaux manqués → une exécution, report et reprise du même
+    créneau, report minimal, erreur, inactive, accès retiré, double passage
+    concurrent, lancer maintenant, réactivation, non lus du jour),
+    `usageLimit`, `RoleIn`, pages, actions, 404 d'une consigne d'un autre,
+    échappement, barre latérale. **Non validé** : le vrai message de
+    limite d'usage du CLI, et une vraie exécution planifiée avec Claude.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

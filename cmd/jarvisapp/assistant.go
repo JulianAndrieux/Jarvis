@@ -23,6 +23,7 @@ func (s *Server) assistantRoutes(r chi.Router) {
 	r.Get("/assistant/{id}/thread", s.handleAssistantThread)
 	r.Post("/assistant/{id}/messages", s.handleAssistantAsk)
 	r.Post("/assistant/{id}/delete", s.handleAssistantDelete)
+	s.scheduleRoutes(r)
 }
 
 func (s *Server) assistantEnabled(w http.ResponseWriter, r *http.Request) bool {
@@ -45,6 +46,9 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 			ID: c.ID, Title: c.Title, When: c.UpdatedAt.Local().Format("02/01 15:04"),
 			Running: c.Active(now, s.Assistant.BusyLimit()),
 		})
+	}
+	if err := s.withSchedules(r, &v); err != nil {
+		return templates.AssistantView{}, err
 	}
 	return v, nil
 }
@@ -93,6 +97,7 @@ func (s *Server) assistantThread(w http.ResponseWriter, r *http.Request) (templa
 		http.NotFound(w, r)
 		return templates.AssistantThread{}, false
 	}
+	s.markScheduleSeen(r, conv)
 	return threadView(conv, time.Now(), s.Assistant.BusyLimit()), true
 }
 

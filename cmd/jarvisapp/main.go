@@ -134,6 +134,8 @@ func main() {
 	assistantOn := flag.Bool("assistant", true, "Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic) ; false = désactivé ; sans effet si Claude Code est introuvable")
 	assistantCollection := flag.String("assistant-collection", "assistant_conversations", "Collection MongoDB des conversations avec l'assistant")
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
+	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
+	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
 	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
@@ -824,6 +826,29 @@ func main() {
 	} else {
 		log.Printf("jarvisapp: authentification désactivée (%s absent) : un seul environnement, aucun écran de connexion", *authConfig)
 	}
+	// Consignes planifiées de l'assistant : construites après les comptes
+	// (la portée d'un propriétaire en dépend), démarrées après le règlement
+	// d'un déploiement en attente (plus bas).
+	var scheduler *assistant.Scheduler
+	switch {
+	case srv.Assistant == nil:
+		// assistant désactivé : rien à planifier (déjà dit plus haut)
+	case !*assistantSchedules:
+		log.Printf("jarvisapp: consignes planifiées désactivées (--assistant-schedules=false)")
+	default:
+		schedCtx, cancelSched := context.WithTimeout(context.Background(), 10*time.Second)
+		schedStore, err := assistant.NewMongoScheduleStore(schedCtx, mongoConn, *mongoDB, *assistantSchedulesCollection)
+		cancelSched()
+		if err != nil {
+			log.Fatalf("jarvisapp: consignes planifiées : %v", err)
+		}
+		scheduler = &assistant.Scheduler{
+			Service: srv.Assistant, Store: schedStore, Directory: schedStore.Directory(),
+			Location: time.Local, ScopeFor: scheduleScopeFor(srv.Accounts),
+			Log: log.Printf, DefaultScope: tenancy.LocalScope(),
+		}
+		srv.Schedules = scheduler
+	}
 	if *agentDev {
 		srv.Unpushed = git.Unpushed
 	}
@@ -878,6 +903,12 @@ func main() {
 		log.Printf("jarvisapp: tickets orphelins : %v", err)
 	} else if n > 0 {
 		log.Printf("jarvisapp: %d ticket(s) en cours au redémarrage (échec, revue ou déploiement repris : voir leur fil)", n)
+	}
+	if scheduler != nil {
+		// Le premier passage rattrape ce qui a été manqué pendant l'arrêt
+		// (moins de 12 h), puis une fois par minute.
+		go scheduler.Run(context.Background())
+		log.Printf("jarvisapp: consignes planifiées actives (fuseau %s)", time.Local)
 	}
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)

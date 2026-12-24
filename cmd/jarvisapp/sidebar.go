@@ -67,6 +67,7 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 		v.Errors = v.Errors[:sidebarMax]
 	}
 	v.Payments, v.PaymentsMore = buildPayments(now, toPay)
+	v.Briefs = s.sidebarBriefs(r)
 	v.Markets = s.sidebarMarkets(r)
 	v.Pending, v.AutoCommit = s.pendingCount(r), s.AutoCommit
 	v.Envs, v.CurrentEnv = s.envOptions(r)

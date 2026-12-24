@@ -297,3 +297,72 @@ func TestDefaultInstructions_SayTheSafetyRules(t *testing.T) {
 		}
 	}
 }
+
+// AskAndWait : la réponse est rendue une fois enregistrée, la conversation
+// libérée, et les outils voient la portée passée en argument.
+func TestAskAndWait_ScopeOfCaller(t *testing.T) {
+	var seen tenancy.Scope
+	runner := &fakeRunner{script: func(ctx context.Context, req Request) (Reply, error) {
+		seen, _ = tenancy.FromContext(ctx)
+		return Reply{Text: "résumé"}, nil
+	}}
+	svc, _ := newService(runner)
+	owner := tenancy.Scope{Env: "envA", User: "alice", Session: "schedule:x", Role: tenancy.RoleMember}
+	conv, err := svc.StartFor(context.Background(), owner, "Résumé du matin", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conv.ScheduleID != "x" || conv.Title != "Résumé du matin" {
+		t.Errorf("conversation = %+v", conv)
+	}
+	msg, err := svc.AskAndWait(context.Background(), owner, conv.ID, "Résume")
+	if err != nil || msg.Text != "résumé" {
+		t.Fatalf("AskAndWait = %+v, %v", msg, err)
+	}
+	if seen != owner {
+		t.Errorf("portée vue par le modèle = %+v, veut %+v", seen, owner)
+	}
+	got, ok, _ := svc.Store.For(owner).Get(context.Background(), conv.ID)
+	if !ok || got.Running || len(got.Messages) != 2 || got.ScheduleID != "x" {
+		t.Errorf("conversation = %+v, %v", got, ok)
+	}
+	// Invisible depuis la portée par défaut.
+	if _, ok, _ := svc.Get(context.Background(), conv.ID); ok {
+		t.Error("la conversation d'alice est visible de l'identité locale")
+	}
+}
+
+func TestAskAndWait_Deferred(t *testing.T) {
+	until := testNow.Add(2 * time.Hour)
+	runner := &fakeRunner{script: func(context.Context, Request) (Reply, error) {
+		return Reply{}, &DeferredError{Until: until, Reason: "limite d'usage de Claude"}
+	}}
+	svc, _ := newService(runner)
+	scope := tenancy.LocalScope()
+	conv, _ := svc.StartFor(context.Background(), scope, "t", "s")
+	msg, err := svc.AskAndWait(context.Background(), scope, conv.ID, "Résume")
+	var d *DeferredError
+	if !errors.Is(err, ErrDeferred) || !errors.As(err, &d) || !d.Until.Equal(until) {
+		t.Fatalf("erreur = %v", err)
+	}
+	if !strings.Contains(msg.Error, "reportée") {
+		t.Errorf("message = %+v", msg)
+	}
+	got, _, _ := svc.Get(context.Background(), conv.ID)
+	if got.Running || len(got.Messages) != 2 || !strings.Contains(got.Messages[1].Error, "reportée") {
+		t.Errorf("conversation = %+v", got)
+	}
+	// Une autre erreur est rendue aussi ; une réponse vide en est une.
+	runner.script = func(context.Context, Request) (Reply, error) { return Reply{Text: " "}, nil }
+	if _, err := svc.AskAndWait(context.Background(), scope, conv.ID, "Résume"); err == nil || errors.Is(err, ErrDeferred) {
+		t.Errorf("réponse vide : %v", err)
+	}
+	// Occupée : ErrBusy, sans appel au modèle.
+	if err := svc.Store.For(scope).Begin(context.Background(), conv.ID, Message{Role: RoleUser, Text: "x", At: testNow}, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	n := len(runner.requests)
+	if _, err := svc.AskAndWait(context.Background(), scope, conv.ID, "Résume"); !errors.Is(err, ErrBusy) || len(runner.requests) != n {
+		t.Errorf("conversation occupée : %v", err)
+	}
+}

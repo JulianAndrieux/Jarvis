@@ -32,3 +32,30 @@ func TestMongoStore_Contract(t *testing.T) {
 func TestMongoStore_Isolation(t *testing.T) {
 	storeIsolationContract(t, mongoStore(t), time.Now().Format("150405.000000"))
 }
+
+func mongoScheduleStore(t *testing.T) *MongoScheduleStore {
+	t.Helper()
+	uri := os.Getenv("MONGO_URI")
+	if uri == "" {
+		t.Skip("MONGO_URI non défini, test ignoré")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := NewMongoScheduleStore(ctx, uri, "jarvis", "assistant_schedules_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Même contrat que FakeScheduleStore, contre Atlas (instants tronqués à la
+// seconde : Claim compare exactement).
+func TestMongoScheduleStore_Contract(t *testing.T) {
+	s := mongoScheduleStore(t)
+	scheduleStoreContract(t, s, s.Directory(), time.Now().Format("150405.000000"))
+}
+
+func TestMongoScheduleStore_Isolation(t *testing.T) {
+	s := mongoScheduleStore(t)
+	scheduleIsolationContract(t, s, s.Directory(), time.Now().Format("150405.000000"))
+}

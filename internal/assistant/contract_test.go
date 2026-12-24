@@ -100,7 +100,23 @@ func storeContract(t *testing.T, root Store, stamp string) {
 		t.Errorf("la liste porte les messages : %+v", list[0])
 	}
 
+	// Une conversation liée à une consigne planifiée garde son lien ; Append
+	// ajoute un message sans la rendre occupée.
+	id3 := "e-" + stamp
+	if err := s.Create(ctx, Conversation{ID: id3, Title: "Résumé du matin", ScheduleID: "sch-1", CreatedAt: at(0), UpdatedAt: at(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(ctx, id3, Message{Role: RoleAssistant, Error: "Exécution sautée", At: at(6)}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = s.Get(ctx, id3)
+	if got.ScheduleID != "sch-1" || got.Running || len(got.Messages) != 1 || got.Messages[0].Error != "Exécution sautée" || !got.UpdatedAt.Equal(at(6)) {
+		t.Errorf("après Append = %+v", got)
+	}
+	_ = s.Delete(ctx, id3)
+
 	for _, call := range []func() error{
+		func() error { return s.Append(ctx, "absent-"+stamp, Message{At: at(5)}) },
 		func() error { return s.Begin(ctx, "absent-"+stamp, Message{At: at(5)}, at(4)) },
 		func() error { return s.AddStep(ctx, "absent-"+stamp, Step{}) },
 		func() error { return s.Finish(ctx, "absent-"+stamp, Message{At: at(5)}) },
@@ -145,6 +161,9 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 		}
 		if err := other.Begin(ctx, id, Message{Text: "x", At: at}, at.Add(-time.Hour)); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s : Begin = %v", name, err)
+		}
+		if err := other.Append(ctx, id, Message{Text: "x", At: at}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s : Append = %v", name, err)
 		}
 		if err := other.AddStep(ctx, id, Step{}); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s : AddStep = %v", name, err)

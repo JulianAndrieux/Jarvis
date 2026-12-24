@@ -55,6 +55,57 @@ type AssistantView struct {
 	Conversations []AssistantConvRow
 	Error         string
 	Draft         string
+	// SchedulesOn : les consignes planifiées sont disponibles ; Schedules :
+	// les miennes ; ScheduleForm : le formulaire de création (saisie rendue
+	// après un refus).
+	SchedulesOn  bool
+	Schedules    []AssistantScheduleRow
+	ScheduleForm AssistantScheduleForm
+}
+
+// AssistantScheduleRow : une consigne planifiée dans la liste.
+type AssistantScheduleRow struct {
+	ID     string
+	Title  string
+	Label  string
+	Active bool
+	// Next : prochaine exécution ("" : aucune) ; Last : issue de la
+	// dernière ; LastWhen, LastError : quand, et pourquoi (première ligne ;
+	// LastErrorFull au survol).
+	Next          string
+	Last          string
+	LastWhen      string
+	LastError     string
+	LastErrorFull string
+	LastOK        bool
+	ConvID        string
+}
+
+// AssistantScheduleForm : création ou modification d'une consigne.
+type AssistantScheduleForm struct {
+	// Action : où poster ; ID : vide pour une création.
+	Action string
+	ID     string
+	Text   string
+	Kind   string
+	Time   string
+	// Days : jours cochés, indexés de 0 (dimanche) à 6.
+	Days  [7]bool
+	Day   string
+	Error string
+}
+
+// scheduleDays : les cases des jours, du lundi au dimanche.
+var scheduleDays = []struct {
+	N    int
+	Name string
+}{{1, "Lun"}, {2, "Mar"}, {3, "Mer"}, {4, "Jeu"}, {5, "Ven"}, {6, "Sam"}, {0, "Dim"}}
+
+var scheduleKinds = []struct{ Value, Name string }{
+	{"daily", "Chaque jour"},
+	{"weekdays", "Les jours choisis"},
+	{"weekly", "Chaque semaine (un jour)"},
+	{"monthly", "Chaque mois, le…"},
 }
 
 templ assistantStyle() {
@@ -140,7 +191,141 @@ templ assistantStyle() {
 			cursor: pointer;
 			color: var(--muted);
 		}
+		.schedule-form textarea {
+			min-height: 4rem;
+		}
+		.schedule-form .freq {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.6rem 1rem;
+			margin-top: 0.6rem;
+		}
+		.schedule-form .days label {
+			margin-right: 0.4rem;
+			white-space: nowrap;
+		}
+		.schedule-form input[type="number"] {
+			width: 4.5rem;
+		}
+		.schedule-list .meta {
+			font-size: 0.85rem;
+		}
+		.schedule-list li.inactive .title {
+			color: var(--muted);
+		}
 	</style>
+}
+
+// scheduleFormFields : texte et fréquence d'une consigne.
+templ scheduleFormFields(f AssistantScheduleForm) {
+	if f.Error != "" {
+		<p class="error">{ f.Error }</p>
+	}
+	<textarea name="text" placeholder="Résume ce que je dois payer, les emails auxquels je dois répondre et mes tâches de la semaine." required>{ f.Text }</textarea>
+	<div class="freq">
+		<select name="kind" aria-label="Fréquence">
+			for _, k := range scheduleKinds {
+				<option value={ k.Value } selected?={ f.Kind == k.Value }>{ k.Name }</option>
+			}
+		</select>
+		<label>à <input type="time" name="time" value={ f.Time } required/></label>
+		<span class="days" title="Jours choisis, ou le jour de la semaine">
+			for _, d := range scheduleDays {
+				<label><input type="checkbox" name="weekday" value={ fmt.Sprint(d.N) } checked?={ f.Days[d.N] }/> { d.Name }</label>
+			}
+		</span>
+		<label title="Le dernier jour du mois s'il est plus court">jour du mois <input type="number" name="day" min="1" max="31" value={ f.Day }/></label>
+	</div>
+}
+
+// assistantSchedules : la section « Planifiées » de la page d'accueil.
+templ assistantSchedules(v AssistantView) {
+	<section>
+		<h3>Planifiées <span class="count">{ fmt.Sprint(len(v.Schedules)) }</span></h3>
+		<p class="muted">
+			Des consignes que Jarvis fait exécuter par l'assistant à heure fixe, avec tes droits, dans une conversation
+			dédiée. Comme une question, chaque exécution envoie ce que l'assistant lit à l'API d'Anthropic.
+			Une exécution manquée (Jarvis arrêté) est faite au redémarrage si elle date de moins de 12 h.
+		</p>
+		if len(v.Schedules) == 0 {
+			<p class="muted">Aucune consigne planifiée.</p>
+		} else {
+			<ul class="assistant-list schedule-list card">
+				for _, sc := range v.Schedules {
+					<li class={ templ.KV("inactive", !sc.Active) }>
+						<div class="title">
+							<a href={ templ.SafeURL("/assistant/schedules/" + sc.ID) }>{ sc.Title }</a>
+							<div class="meta muted">
+								{ sc.Label }
+								if sc.Active && sc.Next != "" {
+									· prochaine : { sc.Next }
+								}
+								if !sc.Active {
+									· désactivée
+								}
+							</div>
+							<div class="meta">
+								if sc.Last == "" {
+									<span class="muted">Jamais exécutée</span>
+								} else {
+									<span class={ templ.KV("muted", sc.LastOK), templ.KV("error", !sc.LastOK) }>{ sc.Last } { sc.LastWhen }</span>
+									if sc.LastError != "" {
+										<span class="muted" title={ sc.LastErrorFull }>— { sc.LastError }</span>
+									}
+								}
+								if sc.ConvID != "" {
+									· <a href={ templ.SafeURL("/assistant/" + sc.ConvID) }>Voir la conversation</a>
+								}
+							</div>
+						</div>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/run") }>
+							<button type="submit" class="button-ghost">Lancer maintenant</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/toggle") }>
+							<button type="submit" class="button-ghost">
+								if sc.Active {
+									Désactiver
+								} else {
+									Activer
+								}
+							</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/delete") } onsubmit="return confirm('Supprimer cette consigne ? Sa conversation est gardée.')">
+							<button type="submit" class="button-ghost" title="Supprimer la consigne">✕</button>
+						</form>
+					</li>
+				}
+			</ul>
+		}
+		<form class="card assistant-ask schedule-form" method="post" action="/assistant/schedules">
+			@scheduleFormFields(v.ScheduleForm)
+			<div class="row">
+				<span class="muted">À l'heure du serveur de Jarvis.</span>
+				<button type="submit" class="button-primary">Planifier</button>
+			</div>
+		</form>
+	</section>
+}
+
+// AssistantSchedulePage : modifier une consigne planifiée.
+templ AssistantSchedulePage(f AssistantScheduleForm) {
+	@Layout("Consigne planifiée", "assistant") {
+		@assistantStyle()
+		<div class="page-wide">
+			<div class="page-title">
+				<h2>Consigne planifiée</h2>
+				<a href="/assistant">← Assistant</a>
+			</div>
+			<form class="card assistant-ask schedule-form" method="post" action={ templ.SafeURL(f.Action) }>
+				@scheduleFormFields(f)
+				<div class="row">
+					<span class="muted">La prochaine exécution est recalculée depuis maintenant.</span>
+					<button type="submit" class="button-primary">Enregistrer</button>
+				</div>
+			</form>
+		</div>
+	}
 }
 
 templ AssistantPage(v AssistantView) {
@@ -184,6 +369,9 @@ templ AssistantPage(v AssistantView) {
 					</ul>
 				}
 			</section>
+			if v.SchedulesOn {
+				@assistantSchedules(v)
+			}
 		</div>
 	}
 }

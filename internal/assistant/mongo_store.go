@@ -140,6 +140,23 @@ func (s *MongoStore) Begin(ctx context.Context, id string, user Message, staleBe
 	return nil
 }
 
+func (s *MongoStore) Append(ctx context.Context, id string, msg Message) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	res, err := s.Conversations.UpdateOne(ctx, s.key(id), bson.M{
+		"$push": bson.M{"messages": msg},
+		"$set":  bson.M{"updated_at": msg.At},
+	})
+	if err != nil {
+		return fmt.Errorf("assistant: message dans %s : %w", id, err)
+	}
+	if res.MatchedCount == 0 {
+		return fmt.Errorf("%w : %s", ErrNotFound, id)
+	}
+	return nil
+}
+
 func (s *MongoStore) AddStep(ctx context.Context, id string, step Step) error {
 	if err := s.ensure(); err != nil {
 		return err

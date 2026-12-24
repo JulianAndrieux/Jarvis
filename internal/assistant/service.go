@@ -112,19 +112,32 @@ func cleanQuestion(text string) (string, error) {
 	return text, nil
 }
 
+func newID() (string, error) {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("assistant: identifiant : %w", err)
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// titleOf : la première ligne d'un texte, raccourcie.
+func titleOf(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return clip(strings.TrimSpace(first), 70)
+}
+
 // Start ouvre une conversation sur une première question.
 func (s *Service) Start(ctx context.Context, text string) (Conversation, error) {
 	text, err := cleanQuestion(text)
 	if err != nil {
 		return Conversation{}, err
 	}
-	raw := make([]byte, 8)
-	if _, err := rand.Read(raw); err != nil {
-		return Conversation{}, fmt.Errorf("assistant: identifiant : %w", err)
+	id, err := newID()
+	if err != nil {
+		return Conversation{}, err
 	}
 	now := s.now()
-	first, _, _ := strings.Cut(text, "\n")
-	c := Conversation{ID: hex.EncodeToString(raw), Title: clip(strings.TrimSpace(first), 70), CreatedAt: now, UpdatedAt: now}
+	c := Conversation{ID: id, Title: titleOf(text), CreatedAt: now, UpdatedAt: now}
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
@@ -157,13 +170,49 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 	return nil
 }
 
+// StartFor ouvre une conversation vide dans la portée donnée, liée à une
+// consigne planifiée (scheduleID).
+func (s *Service) StartFor(ctx context.Context, scope tenancy.Scope, title, scheduleID string) (Conversation, error) {
+	id, err := newID()
+	if err != nil {
+		return Conversation{}, err
+	}
+	now := s.now()
+	c := Conversation{ID: id, Title: titleOf(title), ScheduleID: scheduleID, CreatedAt: now, UpdatedAt: now}
+	if err := s.Store.For(scope).Create(ctx, c); err != nil {
+		return Conversation{}, err
+	}
+	return c, nil
+}
+
+// AskAndWait pose une question dans la portée donnée et attend la réponse
+// (le planificateur des consignes). La réponse est enregistrée dans la
+// conversation comme pour Ask ; l'erreur du modèle est aussi rendue —
+// *DeferredError si l'exécution est à reporter. ErrBusy si une réponse est
+// déjà en préparation.
+func (s *Service) AskAndWait(ctx context.Context, scope tenancy.Scope, id, text string) (Message, error) {
+	text, err := cleanQuestion(text)
+	if err != nil {
+		return Message{}, err
+	}
+	if s.Runner == nil {
+		return Message{}, errors.New("assistant: aucun modèle configuré")
+	}
+	now := s.now()
+	if err := s.Store.For(scope).Begin(ctx, id, Message{Role: RoleUser, Text: text, At: now}, now.Add(-s.BusyLimit())); err != nil {
+		return Message{}, err
+	}
+	return s.answer(scope, id)
+}
+
 // Wait attend la fin des réponses en préparation (tests, arrêt).
 func (s *Service) Wait() { s.wg.Wait() }
 
 // answer prépare la réponse : les outils agissent avec la portée de celui
 // qui a posé la question — sa session comprise, donc ses actions sont
 // journalisées et passent par son changeset comme s'il les avait faites.
-func (s *Service) answer(scope tenancy.Scope, id string) {
+// Elle rend le message enregistré, et l'erreur s'il n'y a pas de réponse.
+func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	base := tenancy.WithScope(context.Background(), scope)
 	store := s.Store.For(scope)
 	system := DefaultInstructions
@@ -194,15 +243,17 @@ func (s *Service) answer(scope tenancy.Scope, id string) {
 	case err != nil:
 		msg.Error = err.Error()
 	case strings.TrimSpace(reply.Text) == "":
-		msg.Error = "le modèle n'a rien répondu"
+		err = errors.New("le modèle n'a rien répondu")
+		msg.Error = err.Error()
 	default:
 		msg.Text, msg.CostUSD, msg.Turns = strings.TrimSpace(reply.Text), reply.CostUSD, reply.Turns
 	}
 	ctx, cancel := context.WithTimeout(base, 30*time.Second)
 	defer cancel()
-	if err := store.Finish(ctx, id, msg); err != nil {
-		s.logf("assistant: réponse de %s non enregistrée : %v", id, err)
+	if ferr := store.Finish(ctx, id, msg); ferr != nil {
+		s.logf("assistant: réponse de %s non enregistrée : %v", id, ferr)
 	}
+	return msg, err
 }
 
 // run fait répondre le modèle ; une panique devient une erreur de la

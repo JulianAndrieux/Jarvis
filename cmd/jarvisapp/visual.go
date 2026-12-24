@@ -63,6 +63,11 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// lancerait Claude et agirait sur des données.
 	overrides["assistant"] = "false"
 	overrides["assistant-collection"] = "assistant_check"
+	// Consignes planifiées : jamais exécutées depuis une instance de
+	// contrôle (elles lanceraient Claude à leur heure), même si un futur
+	// câblage démarrait le planificateur hors de l'assistant.
+	overrides["assistant-schedules"] = "false"
+	overrides["assistant-schedules-collection"] = "assistant_schedules_check"
 	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"

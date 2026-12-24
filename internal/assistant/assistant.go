@@ -60,10 +60,13 @@ type Message struct {
 type Conversation struct {
 	ID string `bson:"_id"`
 	// Env et User : renseignés par le Store, jamais par l'appelant.
-	Env      tenancy.EnvID  `bson:"env_id"`
-	User     tenancy.UserID `bson:"user_id"`
-	Title    string         `bson:"title"`
-	Messages []Message      `bson:"messages"`
+	Env   tenancy.EnvID  `bson:"env_id"`
+	User  tenancy.UserID `bson:"user_id"`
+	Title string         `bson:"title"`
+	// ScheduleID : la consigne planifiée dont c'est la conversation (vide :
+	// une conversation ordinaire).
+	ScheduleID string    `bson:"schedule_id"`
+	Messages   []Message `bson:"messages"`
 	// Running : une réponse est en préparation depuis RunStartedAt ; Live :
 	// ses étapes au fil de l'eau (vidées quand la réponse est enregistrée).
 	Running      bool      `bson:"running"`
@@ -106,6 +109,9 @@ type Store interface {
 	// occupée, d'un seul geste : refusé (ErrBusy) si une réponse est en
 	// préparation depuis staleBefore ou après.
 	Begin(ctx context.Context, id string, user Message, staleBefore time.Time) error
+	// Append ajoute un message sans toucher à l'état occupé (un créneau
+	// planifié sauté, par exemple).
+	Append(ctx context.Context, id string, msg Message) error
 	// AddStep ajoute une étape à la réponse en préparation.
 	AddStep(ctx context.Context, id string, step Step) error
 	// Finish enregistre la réponse et libère la conversation.

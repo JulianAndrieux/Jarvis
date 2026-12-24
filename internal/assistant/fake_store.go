@@ -118,6 +118,22 @@ func (s *FakeStore) Begin(ctx context.Context, id string, user Message, staleBef
 	return nil
 }
 
+func (s *FakeStore) Append(ctx context.Context, id string, msg Message) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	s.shared.mu.Lock()
+	defer s.shared.mu.Unlock()
+	c, ok := s.shared.convs[s.key(id)]
+	if !ok {
+		return fmt.Errorf("%w : %s", ErrNotFound, id)
+	}
+	c.Messages = append(append([]Message(nil), c.Messages...), msg)
+	c.UpdatedAt = msg.At
+	s.shared.convs[s.key(id)] = c
+	return nil
+}
+
 func (s *FakeStore) AddStep(ctx context.Context, id string, step Step) error {
 	if err := s.ensure(); err != nil {
 		return err

@@ -70,6 +70,9 @@ type Server struct {
 	// Assistant : la conversation avec Claude, qui cherche et agit dans les
 	// données de Jarvis (jalon 55) ; nil désactive l'onglet.
 	Assistant *assistant.Service
+	// Schedules : les consignes planifiées de l'assistant (résumé du
+	// matin…) ; nil masque la section « Planifiées ».
+	Schedules *assistant.Scheduler
 	// Market et Trading : marchés Polymarket en lecture seule et liste de
 	// suivi (jalon 53) ; l'un ou l'autre nil désactive l'onglet Marchés.
 	Market  polymarket.Client
