@@ -3349,6 +3349,74 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
     inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
 
+- **Ticket « Tickets et assistant : reprise automatique après la limite
+  d'usage de Claude » : fait.** Vu le 20/12/2026 : une analyse a échoué sur
+  « You've hit your 5-hour limit · resets 6:40pm (Europe/Luxembourg) · out
+  of usage credits » ; le ticket est resté en échec jusqu'à une relance à
+  la main (la relève ne prend que les brouillons), et l'assistant
+  affichait l'erreur brute.
+  - **`internal/usagelimit`** (nouveau, paquet feuille) : `Error{ResetAt,
+    Text}` (`ResetAt` zéro = heure inconnue), `As`, `ResumeAt` (remise à
+    zéro + 2 min ; inconnue ou passée : maintenant + 30 min), `Clock`
+    (heure locale « 15:04 »), `Message`, et `Tracker` (la pause en cours,
+    en mémoire, la plus tardive gardée, sûr sur nil). Paquet à part parce
+    que `claudecode` importe déjà `tickets` et `assistant` : y déclarer
+    l'erreur ferait un cycle.
+  - **`claudecode.ParseUsageLimit`** (`limit.go`, alias `ErrUsageLimit`) :
+    « hit your … limit », « out of (usage) credits », « usage limit
+    reached », sans casse ; heure « resets 6:40pm (Fuseau) » (12am/12pm,
+    format 24 h), calculée dans le fuseau du message (`time/tzdata`
+    embarqué : `Europe/Luxembourg` partout), le lendemain si déjà passée ;
+    heure illisible : reconnue quand même, `ResetAt` nul. Appliqué dans
+    `CLI.Run` aux seuls chemins d'erreur (flux `result` en échec, stderr),
+    qui note aussi la pause dans le `Tracker`. Un `result` en échec sans
+    texte reprend le dernier texte de Claude.
+  - **Tickets** : statut **`pause_claude`** (`Paused`, pas `Active()` : il
+    ne bloque ni un déploiement ni un brouillon local), persisté avec
+    `PausedStage`, `ResumeAt`, `PausedFeedback` (Mongo : `$set` de
+    `Update`). Analyse, développement ou relecture interrompus par la
+    limite → pause, événement « Limite d'usage de Claude atteinte —
+    reprise vers 18:40 » (+ « nouvel essai toutes les 30 min » si l'heure
+    est inconnue), jamais un échec ni « Relecture impossible »
+    (`MultiReviewer` propage la limite). Une relecture interrompue reprend
+    le **développement** dans la même copie de travail, avec une consigne
+    (un tour de plus, mais la vérification est refaite par Jarvis). La
+    relève reprend d'abord un ticket en pause arrivé à son heure, et ne
+    lance **aucun brouillon Claude** tant qu'une pause court ; son sommeil
+    est raccourci jusqu'à la prochaine reprise. `RunResumes` assure les
+    reprises quand `--ticket-pickup 0`. `RecoverOrphaned` laisse les
+    tickets en pause intacts et réalimente le `Tracker` : un redémarrage
+    garde l'heure de reprise. La boucle ne se raccourcit que vers une
+    reprise **future** (une reprise passée mais bloquée par un ticket actif
+    attend l'intervalle normal, au lieu d'interroger Atlas chaque seconde) ;
+    une reprise impossible pour de bon (développement plus configuré) passe
+    le ticket en échec avec la raison, une erreur passagère la repousse de
+    30 min. `resume` est sérialisé (bouton et relève ne lancent jamais deux
+    agents sur la même copie) et recalcule la pause affichée depuis les
+    tickets encore en pause au lieu de l'effacer. Fiche : heure de reprise, « ▶ Reprendre
+    maintenant » (`POST /tickets/{id}/resume`), annulation possible.
+  - **Assistant** : une réponse interrompue dit « Limite d'usage de Claude
+    atteinte, de nouveau disponible vers 18:40 » (`Message.Limited`) ; la
+    page Assistant affiche le bandeau tant que la limite court.
+    **Barre latérale** : « ⏸ Claude en pause jusqu'à 18:40 » ; un ticket
+    en pause est « En cours » (« En pause — reprise vers HH:MM »), pas en
+    erreur ; idem pour le tableau de bord.
+  - **Limites assumées** : le blocage ne vaut que pour la relève — un
+    lancement manuel ou par le pilote automatique reste permis (s'il
+    touche la limite, il se met en pause à son tour) ; la pause vue par
+    l'assistant est en mémoire (après un redémarrage, le bandeau revient
+    au prochain refus, ou par les tickets en pause) ; seul le texte réel
+    du 20/12 est garanti par les tests, un autre format retombe sur un
+    essai toutes les 30 min.
+  - Testé : `usagelimit` ; reconnaissance sur le texte réel (avec et sans
+    heure, déjà passée, autre fuseau, midi/minuit/24 h, autres erreurs non
+    reconnues) et faux binaire (flux et stderr) ; transitions et contrat
+    Fake/Mongo des champs de pause ; Manager à horloge injectée (pause au
+    lieu d'échec, 30 min répétées, reprise à l'heure, aucun autre ticket
+    Claude avant, développement et relecture interrompus, redémarrage,
+    reprise immédiate et annulation) ; assistant ; pages (bandeau, barre
+    latérale, fiche et route de reprise, normes de routes).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

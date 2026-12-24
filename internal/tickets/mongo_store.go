@@ -47,12 +47,20 @@ func (s *MongoStore) Get(ctx context.Context, id string) (Ticket, bool, error) {
 }
 
 func (s *MongoStore) Update(ctx context.Context, t Ticket) error {
-	res, err := s.Collection.UpdateByID(ctx, t.ID, bson.M{"$set": bson.M{
+	set := bson.M{
 		"title": t.Title, "need": t.Need, "acceptance": t.Acceptance,
 		"status": t.Status, "plan": t.Plan, "updated_at": time.Now(),
 		"branch": t.Branch, "diff": t.Diff, "report": t.Report, "pushed": t.Pushed,
 		"review": t.Review, "agent": t.Agent,
-	}})
+		"paused_stage": t.PausedStage, "paused_feedback": t.PausedFeedback,
+	}
+	update := bson.M{"$set": set}
+	if t.ResumeAt.IsZero() {
+		update["$unset"] = bson.M{"resume_at": ""}
+	} else {
+		set["resume_at"] = t.ResumeAt
+	}
+	res, err := s.Collection.UpdateByID(ctx, t.ID, update)
 	if err != nil {
 		return fmt.Errorf("tickets: update %s: %w", t.ID, err)
 	}

@@ -39,6 +39,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 	"github.com/JulianAndrieux/Jarvis/internal/webguard"
 )
@@ -66,6 +67,9 @@ type Server struct {
 	// Assistant : la conversation avec Claude, qui cherche et agit dans les
 	// données de Jarvis (jalon 55) ; nil désactive l'onglet.
 	Assistant *assistant.Service
+	// ClaudeLimits : la pause en cours de Claude (limite d'usage), partagée
+	// avec les tickets et l'assistant ; nil : jamais en pause.
+	ClaudeLimits *usagelimit.Tracker
 	// Market et Trading : marchés Polymarket en lecture seule et liste de
 	// suivi (jalon 53) ; l'un ou l'autre nil désactive l'onglet Marchés.
 	Market  polymarket.Client

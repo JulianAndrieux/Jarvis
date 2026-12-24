@@ -36,6 +36,9 @@ type SidebarView struct {
 	// choix. Le changement passe par la session, jamais par l'URL.
 	Envs       []EnvOption
 	CurrentEnv string
+	// ClaudePause : fin de la limite d'usage de Claude en cours, « 18:40 »
+	// ("" : Claude disponible).
+	ClaudePause string
 }
 
 // EnvOption : un environnement proposé dans le sélecteur.

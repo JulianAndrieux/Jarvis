@@ -25,6 +25,9 @@ const (
 	Deployed     Status = "deploye"
 	Failed       Status = "echec"
 	Cancelled    Status = "annule"
+	// Paused : travail de Claude interrompu par sa limite d'usage ; il
+	// reprend seul à ResumeAt, à l'étape PausedStage. Pas un échec.
+	Paused Status = "pause_claude"
 )
 
 // transitions : seules ces étapes s'enchaînent. Pas de plan validé sans
@@ -32,12 +35,15 @@ const (
 // se relance.
 var transitions = map[Status][]Status{
 	Draft:        {Analyzing, Cancelled},
-	Analyzing:    {PlanReady, Failed},
+	Analyzing:    {PlanReady, Failed, Paused},
 	PlanReady:    {PlanApproved, Analyzing, Cancelled},
 	PlanApproved: {Developing, Cancelled},
-	Developing:   {Review, Failed},
-	Review:       {Accepted, Deploying, Developing, Cancelled},
-	Accepted:     {Deploying, Cancelled},
+	Developing:   {Review, Failed, Paused},
+	// Une pause reprend à l'étape interrompue, ou s'annule ; en échec si elle
+	// ne peut plus reprendre (développement plus configuré).
+	Paused:   {Analyzing, Developing, Cancelled, Failed},
+	Review:   {Accepted, Deploying, Developing, Cancelled},
+	Accepted: {Deploying, Cancelled},
 	// Un déploiement se confirme (nouvelle version en service) ou revient
 	// en revue (échec, retour arrière) — jamais annulé en plein vol.
 	Deploying: {Deployed, Review},
@@ -82,13 +88,16 @@ func (s Status) Label() string {
 		return "Échec"
 	case Cancelled:
 		return "Annulé"
+	case Paused:
+		return "En pause (limite Claude)"
 	default:
 		return string(s)
 	}
 }
 
 // Active : l'agent travaille sur le ticket (l'interface se met à jour
-// d'elle-même).
+// d'elle-même). Paused n'en est pas : un ticket en pause ne bloque ni un
+// déploiement ni un brouillon du modèle local.
 func (s Status) Active() bool { return s == Analyzing || s == Developing || s == Deploying }
 
 // AgentKind : qui travaille sur le ticket (jalon 41) — Claude Code, ou
@@ -174,9 +183,16 @@ type Ticket struct {
 	// calme (rien à vérifier au redémarrage, il peut être repris). Écrit
 	// seulement par Store.SetDeployStarted, jamais par Update.
 	DeployStartedAt time.Time `bson:"deploy_started_at,omitempty"`
-	CreatedAt       time.Time `bson:"created_at"`
-	UpdatedAt       time.Time `bson:"updated_at"`
-	Events          []Event   `bson:"events,omitempty"`
+	// PausedStage, ResumeAt, PausedFeedback : pour un ticket en pause
+	// (limite d'usage de Claude), l'étape interrompue, l'heure de reprise
+	// automatique et la consigne à redonner au développeur. Persistés : un
+	// redémarrage ne perd pas la reprise.
+	PausedStage    Status    `bson:"paused_stage,omitempty"`
+	ResumeAt       time.Time `bson:"resume_at,omitempty"`
+	PausedFeedback string    `bson:"paused_feedback,omitempty"`
+	CreatedAt      time.Time `bson:"created_at"`
+	UpdatedAt      time.Time `bson:"updated_at"`
+	Events         []Event   `bson:"events,omitempty"`
 }
 
 // MaxList borne ce que List ramène : un appelant qui reçoit autant de
@@ -188,7 +204,8 @@ const MaxList = 500
 type Store interface {
 	Create(ctx context.Context, t Ticket) error
 	Get(ctx context.Context, id string) (Ticket, bool, error)
-	// Update réécrit titre, besoin, critères, statut et plan. Jamais le fil
+	// Update réécrit titre, besoin, critères, statut, plan, branche, diff,
+	// rapport, relecture, agent et champs de pause. Jamais le fil
 	// (AppendEvent), pour qu'une mise à jour ne perde pas un événement
 	// ajouté entre-temps par l'agent, ni deploy_started_at
 	// (SetDeployStarted).

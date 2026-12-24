@@ -55,6 +55,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/triage"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/visual"
 	"github.com/JulianAndrieux/Jarvis/internal/vlm"
 	"github.com/JulianAndrieux/Jarvis/internal/watch"
@@ -466,9 +467,13 @@ func main() {
 	// laisser de la place à la conversation (--agent-context-chars).
 	brief := agent.ProjectBrief(string(claudeMD), 2500)
 	codeMap := agent.PackageMap(dir, 3000)
+	// Limite d'usage de Claude : une seule pause, vue par les tickets,
+	// l'assistant, la barre latérale et la page Assistant.
+	claudeLimits := &usagelimit.Tracker{}
 	ticketManager := &tickets.Manager{
-		Store: ticketStore,
-		Gate:  modelGate,
+		Limits: claudeLimits,
+		Store:  ticketStore,
+		Gate:   modelGate,
 		Analyst: &agent.Analyzer{
 			Model:           agent.HTTPModel{BaseURL: *agentURL, Model: *agentModel, HTTP: &http.Client{Timeout: *agentTimeout}, MaxTokens: *agentMaxTokens, Temperature: *agentTemperature},
 			Tools:           agent.Tools{Root: dir},
@@ -564,7 +569,7 @@ func main() {
 	// Claude Code (jalon 41) : mêmes étapes, même vérification par Jarvis,
 	// mais le travail d'agent part à Claude plutôt qu'au modèle local.
 	if bin, err := findClaude(*claudeBin); err == nil {
-		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout}
+		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout, Limits: claudeLimits}
 		snapRoot := *worktreesDir
 		if snapRoot == "" {
 			home, _ := os.UserHomeDir()
@@ -589,7 +594,7 @@ func main() {
 		log.Printf("jarvisapp: pilote automatique des tickets activé (déploiement si vérification et relecture réussies)")
 	}
 
-	srv := &Server{Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
+	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
 			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
@@ -655,7 +660,8 @@ func main() {
 		}
 		srv.Assistant = &assistant.Service{
 			Store:        convStore,
-			Runner:       claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout}, Hub: hub, URL: toolsURL},
+			Runner:       claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits}, Hub: hub, URL: toolsURL},
+			Limits:       claudeLimits,
 			Tools:        &assistant.Toolbox{Notes: srv.Notes, Mail: mailService, Jobs: jobs},
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,
@@ -779,6 +785,10 @@ func main() {
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)
 		log.Printf("jarvisapp: relève des tickets toutes les %s", *ticketPickup)
+	} else if ticketManager.Claude != nil {
+		// Sans relève, les tickets en pause (limite d'usage de Claude)
+		// reprennent quand même seuls à leur heure.
+		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
 	if err := http.Serve(ln, mux); err != nil {
 		log.Fatalf("jarvisapp: %v", err)

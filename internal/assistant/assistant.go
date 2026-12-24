@@ -47,8 +47,11 @@ type Message struct {
 	// Steps : ce que l'assistant a fait pour cette réponse.
 	Steps []Step `bson:"steps"`
 	// Error : la réponse n'a pas abouti (Text est alors vide).
-	Error string    `bson:"error"`
-	At    time.Time `bson:"at"`
+	Error string `bson:"error"`
+	// Limited : l'échec vient de la limite d'usage de Claude (Error est
+	// alors le message lisible, avec l'heure de reprise).
+	Limited bool      `bson:"limited,omitempty"`
+	At      time.Time `bson:"at"`
 	// Provenance de la réponse : consignes données au modèle, coût et
 	// nombre de tours rapportés par le CLI.
 	System  string  `bson:"system"`

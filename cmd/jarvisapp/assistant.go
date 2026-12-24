@@ -39,7 +39,7 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-	v := templates.AssistantView{Error: errMsg, Draft: draft}
+	v := templates.AssistantView{Error: errMsg, Draft: draft, ClaudePause: s.claudePause()}
 	for _, c := range list {
 		v.Conversations = append(v.Conversations, templates.AssistantConvRow{
 			ID: c.ID, Title: c.Title, When: c.UpdatedAt.Local().Format("02/01 15:04"),
@@ -93,7 +93,9 @@ func (s *Server) assistantThread(w http.ResponseWriter, r *http.Request) (templa
 		http.NotFound(w, r)
 		return templates.AssistantThread{}, false
 	}
-	return threadView(conv, time.Now(), s.Assistant.BusyLimit()), true
+	t := threadView(conv, time.Now(), s.Assistant.BusyLimit())
+	t.ClaudePause = s.claudePause()
+	return t, true
 }
 
 func stepViews(steps []assistant.Step) []templates.AssistantStep {
@@ -114,7 +116,7 @@ func stepViews(steps []assistant.Step) []templates.AssistantStep {
 func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration) templates.AssistantThread {
 	t := templates.AssistantThread{ID: c.ID, Title: c.Title, Running: c.Active(now, busyLimit)}
 	for _, m := range c.Messages {
-		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error,
+		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error, Limited: m.Limited,
 			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04")}
 		if m.CostUSD > 0 {
 			v.Cost = strings.Replace(fmt.Sprintf("≈ %.2f $", m.CostUSD), ".", ",", 1)

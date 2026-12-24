@@ -34,6 +34,12 @@ templ Sidebar(v SidebarView) {
 				</a>
 			</section>
 		}
+	if v.ClaudePause != "" {
+		<section class="side-block side-claude-pause">
+			<div class="side-title">⏸ Claude en pause jusqu'à { v.ClaudePause }</div>
+			<p class="side-empty">Limite d'usage atteinte : tickets et assistant reprennent ensuite.</p>
+		</section>
+	}
 	<section class="side-block">
 		<div class="side-title">🗓 Cette semaine <span class="count">{ fmt.Sprint(len(v.Week) + v.WeekMore) }</span></div>
 		if len(v.Week) == 0 {

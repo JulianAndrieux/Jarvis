@@ -86,6 +86,10 @@ templ TicketPanel(t tickets.Ticket, a TicketActions) {
 		<div id="ticket-panel" class="ticket-panel" hx-get={ "/tickets/" + t.ID + "/panel" } hx-trigger="load delay:2s" hx-swap="outerHTML">
 			@ticketPanelBody(t, a)
 		</div>
+	} else if t.Status == tickets.Paused {
+		<div id="ticket-panel" class="ticket-panel" hx-get={ "/tickets/" + t.ID + "/panel" } hx-trigger="load delay:30s" hx-swap="outerHTML">
+			@ticketPanelBody(t, a)
+		</div>
 	} else {
 		<div id="ticket-panel" class="ticket-panel">
 			@ticketPanelBody(t, a)
@@ -147,13 +151,16 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 					<input type="text" name="feedback" placeholder="Ce qu'il faut changer dans le plan…"/>
 					<button type="submit">Demander une révision</button>
 				</form>
+			case tickets.Paused:
+				<p class="warn-box">⏸ Limite d'usage de Claude atteinte — reprise automatique vers { pauseClock(t) } ({ pausedStageLabel(t) }). Le travail déjà fait est gardé.</p>
+				<button class="button-primary" hx-post={ "/tickets/" + t.ID + "/resume" } hx-target="#ticket-panel" hx-swap="outerHTML">▶ Reprendre maintenant</button>
 			case tickets.PlanApproved:
 				<p class="warn-box">Plan validé. Le développement automatique n'est pas configuré sur cette instance.</p>
 			case tickets.Cancelled:
 				<p class="warn-box">Ticket annulé : sa copie de travail et sa branche ont été supprimées. Le ressusciter le remet en brouillon (le plan est gardé, l'ancien diff et son rapport sont oubliés).</p>
 				<button class="button-primary" hx-post={ "/tickets/" + t.ID + "/resurrect" } hx-target="#ticket-panel" hx-swap="outerHTML">✚ Ressusciter le ticket</button>
 		}
-		if t.Status == tickets.Draft || t.Status == tickets.PlanReady || t.Status == tickets.Failed || t.Status == tickets.PlanApproved || t.Status == tickets.Review {
+		if t.Status == tickets.Draft || t.Status == tickets.PlanReady || t.Status == tickets.Failed || t.Status == tickets.PlanApproved || t.Status == tickets.Review || t.Status == tickets.Paused {
 			<button class="button-ghost" hx-post={ "/tickets/" + t.ID + "/cancel" } hx-target="#ticket-panel" hx-swap="outerHTML">Annuler le ticket</button>
 		}
 	</div>

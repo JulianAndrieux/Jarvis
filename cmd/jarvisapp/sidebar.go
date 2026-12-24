@@ -11,6 +11,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
@@ -54,6 +55,7 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	v.Markets = s.sidebarMarkets(r)
 	v.Pending, v.AutoCommit = s.pendingCount(r), s.AutoCommit
 	v.Envs, v.CurrentEnv = s.envOptions(r)
+	v.ClaudePause = s.claudePause()
 	w.Header().Set("Cache-Control", "no-store")
 	renderPage(w, r, http.StatusOK, templates.Sidebar(v), "sidebar")
 }
@@ -126,6 +128,10 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 		case tickets.Analyzing, tickets.Developing, tickets.Deploying:
 			item.Detail = t.Status.Label()
 			v.Running = append(v.Running, item)
+		case tickets.Paused:
+			// Limite d'usage de Claude : il reprendra seul, pas une erreur.
+			item.Detail = "En pause — reprise vers " + usagelimit.Clock(t.ResumeAt)
+			v.Running = append(v.Running, item)
 		case tickets.PlanReady, tickets.Review:
 			item.Detail = "À valider : " + t.Status.Label()
 			v.Running = append(v.Running, item)
@@ -144,6 +150,15 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 		v.Errors = v.Errors[:sidebarMax]
 	}
 	return v
+}
+
+// claudePause : l'heure de fin de la limite d'usage de Claude en cours ("" :
+// pas de pause).
+func (s *Server) claudePause() string {
+	if until, ok := s.ClaudeLimits.Until(); ok {
+		return usagelimit.Clock(until)
+	}
+	return ""
 }
 
 // firstLine : la première ligne d'un message d'erreur, bornée.

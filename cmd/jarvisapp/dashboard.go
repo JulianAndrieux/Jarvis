@@ -229,7 +229,8 @@ func buildDashboard(now time.Time, d dashboardData) templates.DashboardView {
 					continue
 				case tickets.PlanReady, tickets.Review:
 					toValidate++
-				case tickets.Analyzing, tickets.Developing, tickets.Deploying:
+				case tickets.Analyzing, tickets.Developing, tickets.Deploying, tickets.Paused:
+					// En pause (limite d'usage de Claude) : il reprendra seul.
 					running++
 				case tickets.Failed:
 					failed++
