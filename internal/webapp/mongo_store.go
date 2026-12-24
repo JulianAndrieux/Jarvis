@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -53,14 +55,46 @@ func NewMongoStore(ctx context.Context, uri, database, collection string) (*Mong
 		return nil, fmt.Errorf("webapp: ping mongodb: %w", err)
 	}
 	db := client.Database(database)
-	return &MongoStore{
+	s := &MongoStore{
 		Collection: db.Collection(collection),
 		Files:      db.GridFSBucket(options.GridFSBucket().SetName(collection + "_files")),
 		// Scopé sur l'unique environnement tant que l'authentification
 		// n'existe pas : choix du câblage, explicite ici, que le jalon 45
 		// remplacera par la portée de la session.
 		scope: tenancy.Scope{Env: tenancy.Local, Role: tenancy.RoleOwner},
-	}, nil
+	}
+	s.ensureIndexes(ctx)
+	return s, nil
+}
+
+// jobIndexes : les filtres fréquents de la collection, toujours précédés de
+// l'environnement (le cloisonnement est dans chaque filtre). Ticket
+// « Import en masse » : l'attente du calme et le traitement d'un dossier
+// comptent par statut, la grille trie par date — sans index, autant de
+// parcours complets d'une collection de milliers de documents lourds. Le
+// doublon par SHA-256 et la grille d'un dossier ont les leurs
+// (EnsureIndexes).
+var jobIndexes = []bson.D{
+	{{Key: "env_id", Value: 1}, {Key: "status", Value: 1}},
+	{{Key: "env_id", Value: 1}, {Key: "created_at", Value: -1}},
+}
+
+// ensureIndexes crée les index (idempotent). Un échec est journalisé sans
+// empêcher le démarrage : un index est une optimisation, et un index de
+// mêmes clés déjà créé avec d'autres options ne doit pas rendre
+// l'application inutilisable. Un index par appel, pour qu'un conflit
+// n'empêche pas les autres.
+func (s *MongoStore) ensureIndexes(ctx context.Context) {
+	for _, keys := range jobIndexes {
+		_, err := s.Collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys})
+		var se mongo.ServerError
+		if errors.As(err, &se) && se.HasErrorCode(85) {
+			continue // IndexOptionsConflict : les mêmes clés sont déjà indexées, sous un autre nom
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "webapp: index %v de %s : %v\n", keys, s.Collection.Name(), err)
+		}
+	}
 }
 
 // Database : la base des jobs, pour y ranger les collections voisines
@@ -101,12 +135,12 @@ func (s *MongoStore) Create(ctx context.Context, job Job) (Job, error) {
 	// l'insertion échoue ensuite, le fichier orphelin est retiré.
 	if job.Content != nil {
 		if err := s.putFile(ctx, job.ID, FileOriginal, job.Content); err != nil {
-			return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, err)
+			return Job{}, wrapQuota(fmt.Errorf("webapp: mongo create %s: %w", job.ID, err))
 		}
 	}
 	if _, err := s.Collection.InsertOne(ctx, doc); err != nil {
 		_ = s.deleteFile(ctx, job.ID, FileOriginal)
-		return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, err)
+		return Job{}, wrapQuota(fmt.Errorf("webapp: mongo create %s: %w", job.ID, err))
 	}
 	return job, nil
 }
@@ -155,7 +189,7 @@ func (s *MongoStore) WriteFile(ctx context.Context, id string, name FileName, da
 		return fmt.Errorf("webapp: mongo write %s/%s: job not found", id, name)
 	}
 	if err := s.putFile(ctx, id, name, data); err != nil {
-		return fmt.Errorf("webapp: mongo write %s/%s: %w", id, name, err)
+		return wrapQuota(fmt.Errorf("webapp: mongo write %s/%s: %w", id, name, err))
 	}
 	return nil
 }
@@ -264,11 +298,13 @@ func (s *MongoStore) Update(ctx context.Context, job Job) error {
 		"result_json": resultJSON,
 		"err":         job.Err,
 		"search_text": job.SearchText,
+		"index_only":  job.IndexOnly,
+		"ocr_pages":   job.OCRPages,
 	}}
 
 	res, err := s.Collection.UpdateOne(ctx, s.key(job.ID), update)
 	if err != nil {
-		return fmt.Errorf("webapp: mongo update %s: %w", job.ID, err)
+		return wrapQuota(fmt.Errorf("webapp: mongo update %s: %w", job.ID, err))
 	}
 	if res.MatchedCount == 0 {
 		return fmt.Errorf("webapp: mongo update %s: job not found", job.ID)
@@ -284,7 +320,7 @@ func (s *MongoStore) SetThumbnail(ctx context.Context, id string, png []byte) er
 	}
 	res, err := s.Collection.UpdateOne(ctx, s.key(id), bson.M{"$inc": bson.M{"version": 1}, "$set": bson.M{"thumbnail": png}})
 	if err != nil {
-		return fmt.Errorf("webapp: mongo set thumbnail %s: %w", id, err)
+		return wrapQuota(fmt.Errorf("webapp: mongo set thumbnail %s: %w", id, err))
 	}
 	if res.MatchedCount == 0 {
 		return fmt.Errorf("webapp: mongo set thumbnail %s: job not found", id)
@@ -513,6 +549,10 @@ func (s *MongoStore) jobFilter(q ListQuery) bson.M {
 	if q.Status != "" {
 		and = append(and, bson.M{"status": string(q.Status)})
 	}
+	if q.ExcludeIndexOnly {
+		// Champ absent (omitempty) ou faux : pas une indexation.
+		and = append(and, bson.M{"index_only": bson.M{"$ne": true}})
+	}
 	if q.FolderFilter {
 		or := bson.A{bson.M{"folder_id": bson.M{"$in": append([]string{}, q.Folders...)}}}
 		if slices.Contains(q.Folders, "") {
@@ -595,6 +635,10 @@ type mongoJobDoc struct {
 	MIME       string `bson:"mime,omitempty"`
 	Size       int64  `bson:"size,omitempty"`
 	SourceHash string `bson:"source_hash,omitempty"`
+	// Import en masse : mode indexation seule, pages à lire par OCR (cf.
+	// Job).
+	IndexOnly bool `bson:"index_only,omitempty"`
+	OCRPages  int  `bson:"ocr_pages,omitempty"`
 }
 
 func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
@@ -604,6 +648,7 @@ func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
 		CreatedAt: job.CreatedAt, StartedAt: job.StartedAt, FinishedAt: job.FinishedAt, Err: job.Err,
 		Tags: job.Tags, Comment: job.Comment, FolderID: job.FolderID, SearchText: job.SearchText, Thumbnail: job.Thumbnail,
 		Format: job.Format, MIME: job.MIME, Size: job.Size, SourceHash: job.SourceHash,
+		IndexOnly: job.IndexOnly, OCRPages: job.OCRPages,
 		Version: 1,
 	}
 	if job.Result != nil {
@@ -630,6 +675,7 @@ func docToJob(doc mongoJobDoc) (Job, error) {
 		CreatedAt: doc.CreatedAt, StartedAt: doc.StartedAt, FinishedAt: doc.FinishedAt, Err: doc.Err,
 		Tags: doc.Tags, Comment: doc.Comment, FolderID: doc.FolderID, SearchText: doc.SearchText, Thumbnail: doc.Thumbnail,
 		Format: doc.Format, MIME: doc.MIME, Size: doc.Size, SourceHash: doc.SourceHash,
+		IndexOnly: doc.IndexOnly, OCRPages: doc.OCRPages,
 		Version: doc.Version,
 	}
 	if len(doc.ResultJSON) > 0 {
@@ -674,6 +720,36 @@ func (s *MongoStore) MigrateToEnv(ctx context.Context, env tenancy.EnvID) (int64
 		return 0, fmt.Errorf("webapp: migrate to env %s: %w", env, err)
 	}
 	return res.ModifiedCount, nil
+}
+
+// atlasQuotaCode : code d'erreur d'Atlas (AtlasError) quand l'espace de
+// stockage de la base est plein — « you are over your space quota ».
+const atlasQuotaCode = 8000
+
+// isAtlasQuotaError reconnaît l'erreur d'Atlas « espace plein » : code
+// 8000 avec « space quota » dans le message ; à défaut d'erreur serveur
+// reconnaissable (enveloppée par GridFS, par exemple), le texte seul.
+// Non vérifiable ici sans remplir une vraie base : si Atlas change de
+// formulation, l'import retombe sur une erreur par fichier, sans perte.
+func isAtlasQuotaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	var se mongo.ServerError
+	if errors.As(err, &se) && se.HasErrorCode(atlasQuotaCode) {
+		return strings.Contains(msg, "space quota")
+	}
+	return strings.Contains(msg, "over your space quota")
+}
+
+// wrapQuota rend une erreur de quota sous ErrStorageFull (message d'origine
+// gardé), toute autre erreur telle quelle.
+func wrapQuota(err error) error {
+	if !isAtlasQuotaError(err) {
+		return err
+	}
+	return fmt.Errorf("%w : %v", ErrStorageFull, err)
 }
 
 // CountUnstamped compte les jobs sans environnement. Sert à le dire au

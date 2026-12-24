@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/deploy"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 type fakeBase struct {
@@ -32,6 +34,37 @@ func deployingTicket(t *testing.T) (*tickets.Manager, *tickets.FakeStore, string
 	store := tickets.NewFakeStore()
 	store.Create(context.Background(), tickets.Ticket{ID: "t1", Title: "Commentaires", Status: tickets.Deploying, CreatedAt: time.Now()})
 	return &tickets.Manager{Store: store}, store, filepath.Join(t.TempDir(), "deploy.json")
+}
+
+// Ticket « Import en masse » : les indexations en attente (relancées au
+// redémarrage, sans modèle) ne bloquent pas un déploiement ; un document en
+// vrai traitement, si — même au-delà des 200 premiers jobs listés.
+func TestBusyReason_IgnoresIndexOnlyJobs(t *testing.T) {
+	ctx := context.Background()
+	store := webapp.NewFakeStore()
+	jobs := webapp.NewJobManager(store, nil)
+	tm := &tickets.Manager{Store: tickets.NewFakeStore()}
+	base := store.For(jobs.DefaultScope)
+	for i := 0; i < 250; i++ {
+		if _, err := base.Create(ctx, webapp.Job{
+			ID: fmt.Sprintf("idx-%d", i), Filename: "a.pdf", Status: webapp.StatusPending,
+			IndexOnly: true, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy := busyReason(jobs, tm)
+	if got := busy(ctx); got != "" {
+		t.Fatalf("busyReason avec seulement des indexations = %q, veut vide", got)
+	}
+	if _, err := base.Create(ctx, webapp.Job{
+		ID: "doc", Filename: "b.pdf", Status: webapp.StatusRunning, CreatedAt: time.Now().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := busy(ctx); !strings.Contains(got, "1 document(s) en traitement") {
+		t.Fatalf("busyReason = %q, veut « 1 document(s) en traitement »", got)
+	}
 }
 
 func lastEvent(tk tickets.Ticket) string {

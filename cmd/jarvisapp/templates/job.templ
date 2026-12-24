@@ -119,6 +119,8 @@ func statusLabel(s webapp.Status) string {
 		return "Terminé"
 	case webapp.StatusFailed:
 		return "Échec"
+	case webapp.StatusIndexed:
+		return "Indexé"
 	default:
 		return string(s)
 	}
@@ -252,6 +254,13 @@ templ JobFragment(job webapp.Job, view ResultView) {
 			<p class="status-failed">Échec — <strong>{ job.Filename }</strong></p>
 			<div class="error-box">{ job.Err }</div>
 			<p class="muted">{ formatDuration(job) }</p>
+			@persistedNote(job.ID)
+			<a class="button" href={ templ.SafeURL("/documents/" + job.ID) }>Ouvrir le document →</a>
+		</div>
+	} else if job.Status == webapp.StatusIndexed {
+		<div id={ "job-" + job.ID } class="card">
+			<p class="status-done">Indexé — <strong>{ job.Filename }</strong></p>
+			<p class="muted">Stocké, texte natif cherchable, aucune donnée extraite : le traitement IA se lance depuis le document.</p>
 			@persistedNote(job.ID)
 			<a class="button" href={ templ.SafeURL("/documents/" + job.ID) }>Ouvrir le document →</a>
 		</div>

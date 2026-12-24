@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"html"
@@ -337,6 +338,16 @@ func fileExt(name string) string {
 	}
 	return ""
 }
+
+// bufferWriter dirige le corps d'un rendu vers un tampon (les en-têtes
+// restent ceux de la réponse).
+type bufferWriter struct {
+	http.ResponseWriter
+	buf *bytes.Buffer
+}
+
+func (b *bufferWriter) Write(p []byte) (int, error) { return b.buf.Write(p) }
+func (b *bufferWriter) WriteHeader(int)             {}
 
 func readUploaded(h *multipart.FileHeader) ([]byte, error) {
 	f, err := h.Open()

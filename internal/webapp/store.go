@@ -47,6 +47,12 @@ type ListQuery struct {
 	// (ticket "Ajouter un filtre sur les documents").
 	CreatedFrom   time.Time
 	CreatedBefore time.Time
+	// ExcludeIndexOnly écarte les jobs de l'import en masse en mode
+	// « stocker et indexer » (Job.IndexOnly) : l'attente du calme avant un
+	// déploiement ne les compte pas — ils sont relancés au redémarrage
+	// (RecoverOrphaned), et un import de milliers de fichiers bloquerait
+	// sinon tout déploiement pendant des heures.
+	ExcludeIndexOnly bool
 	// FolderFilter, s'il est vrai, ne retient que les documents dont le
 	// dossier (Job.FolderID) est dans Folders — "" désignant la racine,
 	// c'est-à-dire aussi les documents d'avant les dossiers, sans champ.
@@ -71,6 +77,9 @@ func (q ListQuery) Matches(j Job) bool {
 		return false
 	}
 	if q.Format != "" && string(familyOf(j)) != q.Format {
+		return false
+	}
+	if q.ExcludeIndexOnly && j.IndexOnly {
 		return false
 	}
 	if !q.CreatedFrom.IsZero() && j.CreatedAt.Before(q.CreatedFrom) {

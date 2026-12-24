@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -222,6 +224,12 @@ func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 	filters := templates.DocumentFilters{Search: q.Get("q"), From: q.Get("from"), To: q.Get("to"), Folder: q.Get("folder"), Scope: q.Get("scope")}
 	query := webapp.ListQuery{Search: filters.Search, Format: typeFilter, SummaryOnly: true}
 	query.CreatedFrom, query.CreatedBefore, filters.Error = importDateRange(filters.From, filters.To)
+	// Liste blanche : seul le statut « indexé » (import en masse, sans IA)
+	// est exposé comme filtre.
+	if q.Get("status") == string(webapp.StatusIndexed) {
+		query.Status = webapp.StatusIndexed
+		filters.Status = string(webapp.StatusIndexed)
+	}
 
 	v := templates.DocumentsView{Filters: filters, Types: typeFilters(typeFilter), Searching: filters.Active()}
 	var tree *webapp.FolderTree
@@ -246,6 +254,11 @@ func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Folders = true
 		v.FolderID = folderID
+		if folderID != "" {
+			// « Traiter les N documents de ce dossier avec l'IA » :
+			// sous-dossiers compris.
+			v.FolderAICount, _ = s.Jobs.CountFolderForAI(r.Context(), folderID)
+		}
 		for _, f := range tree.Breadcrumb(folderID) {
 			v.Breadcrumb = append(v.Breadcrumb, templates.FolderOption{ID: f.ID, Path: tree.Path(f.ID)})
 		}
@@ -380,21 +393,51 @@ func (s *Server) handleSubmitFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	for _, it := range items {
-		res, err := s.importOne(r, it)
+	// Import en masse (« stocker et indexer ») : aucun modèle à l'import, le
+	// traitement IA se lance ensuite à la demande.
+	indexOnly := first(r.MultipartForm.Value["mode"]) == "index"
+
+	// Réponse mise en tampon : le statut (507 si Atlas est plein) n'est
+	// connu qu'après avoir essayé.
+	var out bytes.Buffer
+	bw := &bufferWriter{ResponseWriter: w, buf: &out}
+	imported, stopped := 0, false
+	for i, it := range items {
+		res, err := s.importOne(r, it, indexOnly)
 		name := html.EscapeString(it.header.Filename)
 		switch {
+		case errors.Is(err, webapp.ErrStorageFull):
+			// Une seule fois pour tout l'import, pas une erreur par fichier.
+			stopped = true
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s<br>%d fichier(s) importé(s), %d non importé(s).</div></div>`,
+				html.EscapeString(webapp.StorageFullMessage), imported, len(items)-i)
 		case err != nil:
-			fmt.Fprintf(w, `<div class="card"><div class="error-box">%s : %s</div></div>`, name, html.EscapeString(err.Error()))
+			fmt.Fprintf(&out, `<div class="card"><div class="error-box">%s : %s</div></div>`, name, html.EscapeString(err.Error()))
 		case res.Duplicate:
-			if rerr := templates.DuplicateCard(it.header.Filename, res.Job.ID, res.Job.Filename, res.Job.FolderID, res.Path).Render(r.Context(), w); rerr != nil {
+			if rerr := templates.DuplicateCard(it.header.Filename, res.Job.ID, res.Job.Filename, res.Job.FolderID, res.Path).Render(r.Context(), bw); rerr != nil {
 				fmt.Fprintf(os.Stderr, "jarvisapp: render duplicate: %v\n", rerr)
 			}
+		case indexOnly:
+			imported++
+			// Pas de carte qui se sonde : des milliers de fichiers peuvent
+			// partir d'un coup.
+			fmt.Fprintf(&out, `<div class="card"><p class="status-done"><strong>%s</strong> : stocké, indexation en file (sans IA) — <a href="/documents/%s">voir</a></p></div>`,
+				name, url.PathEscape(res.Job.ID))
 		default:
-			s.renderJob(w, r, res.Job)
+			imported++
+			s.renderJob(bw, r, res.Job)
+		}
+		if stopped {
+			break
 		}
 	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// HTMX n'insère pas une réponse en erreur : 200 pour lui, 507 sinon.
+	if stopped && r.Header.Get("HX-Request") == "" {
+		w.WriteHeader(http.StatusInsufficientStorage)
+	}
+	w.Write(out.Bytes())
 }
 
 // pairPaths : les fichiers du champ field, chacun rangé selon le chemin
@@ -417,8 +460,9 @@ func pairPaths(form *multipart.Form, field string) ([]importItem, error) {
 	return items, nil
 }
 
-// importOne lit et importe un fichier reçu.
-func (s *Server) importOne(r *http.Request, it importItem) (webapp.SubmitResult, error) {
+// importOne lit et importe un fichier reçu ; indexOnly : « stocker et
+// indexer » (sans modèle).
+func (s *Server) importOne(r *http.Request, it importItem, indexOnly bool) (webapp.SubmitResult, error) {
 	if it.err != nil {
 		return webapp.SubmitResult{}, it.err
 	}
@@ -429,13 +473,13 @@ func (s *Server) importOne(r *http.Request, it importItem) (webapp.SubmitResult,
 	if err != nil {
 		return webapp.SubmitResult{}, err
 	}
-	return s.Jobs.SubmitFile(r.Context(), webapp.Submission{Filename: it.header.Filename, Content: content, Folder: it.folder})
+	return s.Jobs.SubmitFile(r.Context(), webapp.Submission{Filename: it.header.Filename, Content: content, Folder: it.folder, IndexOnly: indexOnly})
 }
 
 // apiImportResult : le sort d'un fichier envoyé à l'API d'import.
 type apiImportResult struct {
 	File           string `json:"file"`
-	Status         string `json:"status"` // imported, duplicate, error
+	Status         string `json:"status"` // imported, duplicate, error, not_imported (Atlas plein)
 	ID             string `json:"id,omitempty"`
 	Folder         string `json:"folder,omitempty"`
 	ExistingID     string `json:"existing_id,omitempty"`
@@ -446,7 +490,10 @@ type apiImportResult struct {
 // handleAPIImport : POST /api/documents/import — multipart, champ
 // « folder » (destination), fichiers « file », et pour chacun, facultatif,
 // son chemin relatif « path » (dans le même ordre). Réponse JSON, un
-// résultat par fichier.
+// résultat par fichier. « mode=index » : import en masse « stocker et
+// indexer » (sans modèle) — le mode de l'import du PC. Atlas plein : l'import
+// s'arrête au premier refus, réponse 507 avec StorageFullMessage et les
+// fichiers restants en « not_imported ».
 func (s *Server) handleAPIImport(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadTotal)
 	writeJSON := func(status int, v any) {
@@ -467,11 +514,20 @@ func (s *Server) handleAPIImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(http.StatusBadRequest, map[string]string{"error": "aucun fichier (champ « file »)"})
 		return
 	}
+	indexOnly := first(r.MultipartForm.Value["mode"]) == "index"
 	results := make([]apiImportResult, 0, len(items))
-	for _, it := range items {
+	for i, it := range items {
 		out := apiImportResult{File: it.header.Filename}
-		res, err := s.importOne(r, it)
+		res, err := s.importOne(r, it, indexOnly)
 		switch {
+		case errors.Is(err, webapp.ErrStorageFull):
+			// Une seule erreur pour tout l'import : ce fichier et les
+			// suivants ne sont pas importés.
+			for _, rest := range items[i:] {
+				results = append(results, apiImportResult{File: rest.header.Filename, Status: "not_imported"})
+			}
+			writeJSON(http.StatusInsufficientStorage, map[string]any{"error": webapp.StorageFullMessage, "results": results})
+			return
 		case err != nil:
 			out.Status, out.Error = "error", err.Error()
 		case res.Duplicate:

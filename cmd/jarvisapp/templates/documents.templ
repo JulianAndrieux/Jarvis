@@ -70,6 +70,14 @@ type DocumentsView struct {
 	Options    []FolderOption // tous les dossiers, pour « déplacer vers »
 	Total      int            // nombre de documents correspondants (au-delà de la limite affichée)
 	Searching  bool
+	// FolderAICount : documents indexés du dossier courant (sous-dossiers
+	// compris), que le bouton « Traiter avec l'IA » mettrait en file.
+	FolderAICount int
+}
+
+// FolderAIConfirm : la confirmation avant de traiter tout un dossier.
+func FolderAIConfirm(n int) string {
+	return fmt.Sprintf("Traiter avec l'IA les %d documents indexés de ce dossier ? Ils passeront après les imports normaux et le tri des emails.", n)
 }
 
 // TypeFilter est un filtre par type de la bibliothèque.
@@ -118,6 +126,8 @@ type DocumentFilters struct {
 	// que dans le dossier courant et ses sous-dossiers.
 	Folder string
 	Scope  string
+	// Status : "indexed" (documents stockés sans traitement IA) ou "".
+	Status string
 }
 
 // activeType : le filtre par type sélectionné ("" : tous).
@@ -130,14 +140,27 @@ func activeType(filters []TypeFilter) string {
 	return ""
 }
 
-// Active : un filtre de recherche ou de date est en cours.
-func (f DocumentFilters) Active() bool { return f.Search != "" || f.From != "" || f.To != "" }
+// Active : un filtre de recherche, de date ou de statut est en cours.
+func (f DocumentFilters) Active() bool {
+	return f.Search != "" || f.From != "" || f.To != "" || f.Status != ""
+}
 
-// filterURL : lien d'un filtre par type qui garde la recherche et les
-// dates. url.Values échappe la recherche (un « & » la coupait).
+// indexedToggle : les filtres actuels, statut « indexé » basculé.
+func indexedToggle(f DocumentFilters) DocumentFilters {
+	if f.Status == string(webapp.StatusIndexed) {
+		f.Status = ""
+	} else {
+		f.Status = string(webapp.StatusIndexed)
+	}
+	return f
+}
+
+// filterURL : lien d'un filtre par type qui garde la recherche, les dates,
+// le dossier et le statut. url.Values échappe la recherche (un « & » la
+// coupait).
 func filterURL(value string, f DocumentFilters) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"type": value, "q": f.Search, "from": f.From, "to": f.To, "folder": f.Folder, "scope": f.Scope} {
+	for k, v := range map[string]string{"type": value, "q": f.Search, "from": f.From, "to": f.To, "folder": f.Folder, "scope": f.Scope, "status": f.Status} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -247,6 +270,16 @@ templ libraryContent(v DocumentsView) {
 		</div>
 		@folderActions(v)
 		<div id="folder-message"></div>
+		if v.FolderID != "" && v.FolderAICount > 0 {
+			<div class="card folder-banner">
+				<form hx-post="/documents/ai" hx-target="#folder-ai-result" hx-swap="innerHTML" hx-confirm={ FolderAIConfirm(v.FolderAICount) }>
+					<input type="hidden" name="folder" value={ v.FolderID }/>
+					<button type="submit" class="button-primary">🤖 Traiter les { fmt.Sprint(v.FolderAICount) } documents de ce dossier avec l'IA</button>
+					<span class="muted">(sous-dossiers compris, priorité basse)</span>
+				</form>
+				<div id="folder-ai-result"></div>
+			</div>
+		}
 	}
 	<form class="search-bar" method="get" action="/documents">
 		<input type="text" name="q" id="q" value={ v.Filters.Search } placeholder="Rechercher : nom, type, tag, ou contenu du document…"/>
@@ -261,6 +294,9 @@ templ libraryContent(v DocumentsView) {
 			<input type="hidden" name="folder" value={ v.FolderID }/>
 			<label class="date-field"><input type="checkbox" name="scope" value="all" checked?={ v.Filters.Scope == "all" }/> partout</label>
 		}
+		if v.Filters.Status != "" {
+			<input type="hidden" name="status" value={ v.Filters.Status }/>
+		}
 		<button type="submit">Rechercher</button>
 		if v.Filters.Active() {
 			<a class="button button-ghost" href={ templ.SafeURL(filterURL(activeType(v.Types), DocumentFilters{Folder: v.FolderID})) }>Effacer</a>
@@ -273,6 +309,7 @@ templ libraryContent(v DocumentsView) {
 		for _, tf := range v.Types {
 			<a class={ "chip", "filter-chip", templ.KV("active", tf.Active) } href={ templ.SafeURL(filterURL(tf.Value, v.Filters)) }>{ tf.Label }</a>
 		}
+		<a class={ "chip", "filter-chip", "chip-indexed", templ.KV("active", v.Filters.Status == string(webapp.StatusIndexed)) } href={ templ.SafeURL(filterURL(activeType(v.Types), indexedToggle(v.Filters))) } title="Documents stockés et indexés, pas encore traités par l'IA">🗂 Indexés (sans IA)</a>
 	</div>
 	if len(v.Subfolders) > 0 && !v.Searching {
 		<div class="subfolders">
@@ -285,6 +322,8 @@ templ libraryContent(v DocumentsView) {
 		<div class="empty-state">
 			if v.Filters.Search != "" {
 				<p>Aucun document ne correspond à « { v.Filters.Search } ».</p>
+			} else if v.Filters.Status != "" && v.Filters.From == "" && v.Filters.To == "" {
+				<p>Aucun document indexé en attente de traitement IA.</p>
 			} else if v.Filters.Active() {
 				<p>Aucun document importé à ces dates.</p>
 			} else if v.FolderID != "" {
@@ -506,9 +545,13 @@ func documentMeta(job webapp.Job, view ResultView) []string {
 	if view.PageCount > 0 {
 		meta = append(meta, fmt.Sprintf("%d page(s)", view.PageCount))
 	}
-	if job.Status == webapp.StatusDone || job.Status == webapp.StatusFailed {
+	if job.Status == webapp.StatusDone || job.Status == webapp.StatusFailed || job.Status == webapp.StatusIndexed {
 		if !job.StartedAt.IsZero() && !job.FinishedAt.IsZero() {
-			meta = append(meta, "traité en "+job.FinishedAt.Sub(job.StartedAt).Round(1e9).String())
+			verb := "traité en "
+			if job.Status == webapp.StatusIndexed {
+				verb = "indexé en "
+			}
+			meta = append(meta, verb+job.FinishedAt.Sub(job.StartedAt).Round(1e9).String())
 		}
 	}
 	return meta
@@ -573,6 +616,16 @@ templ DocumentPanel(job webapp.Job, view ResultView, docTypes []string) {
 	} else {
 		<section class="doc-panel" id="doc-panel" data-tabs>
 			@panelHeader(job, view)
+			if job.Status == webapp.StatusIndexed {
+				<div class="card indexed-notice">
+					<p>🗂 <strong>Indexé</strong> : stocké, texte natif cherchable, aucune donnée extraite.</p>
+					if job.OCRPages > 0 {
+						<p class="warn-box">{ fmt.Sprint(job.OCRPages) } page(s) à lire par OCR — lance le traitement IA.</p>
+					}
+					<button class="button-primary" hx-post={ "/documents/" + job.ID + "/ai" } hx-target="#doc-panel" hx-swap="outerHTML">🤖 Traiter avec l'IA</button>
+					<p class="muted">Priorité basse : passe après les imports normaux et le tri des emails.</p>
+				</div>
+			}
 			// Hors des onglets : visible dès l'ouverture du document.
 			<div class="card" id="comment-section">
 				@CommentForm(job.ID, job.Comment, false)
@@ -648,6 +701,8 @@ templ dataTab(job webapp.Job, view ResultView) {
 		<p class="muted">Fichier stocké tel quel : pas d'aperçu ni d'extraction de données pour ce type de fichier. Il reste téléchargeable et retrouvable par son nom et ses tags.</p>
 	} else if job.Status == webapp.StatusFailed {
 		<div class="error-box">{ job.Err }</div>
+	} else if job.Status == webapp.StatusIndexed {
+		<p class="muted">Pas encore traité par l'IA : aucune donnée extraite. Le texte natif est dans l'onglet Texte OCR.</p>
 	} else if view.DocType == "" {
 		<p class="warn-box">
 			⚠ Aucun type de document reconnu (confiance { fmt.Sprintf("%.2f", view.ClassificationConfidence) }) —

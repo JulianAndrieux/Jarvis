@@ -327,6 +327,12 @@ templ Layout(title string, active string) {
 				.chip-pending, .chip-running { background: var(--warn-soft); color: var(--warn); }
 				.chip-failed { background: var(--danger-soft); color: var(--danger); }
 				.chip-review { background: var(--warn-soft); color: var(--warn); }
+				.chip-indexed { background: var(--accent-soft); color: var(--accent); }
+				.folder-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: .6rem 0; }
+				.folder-banner form { margin: 0; }
+				.indexed-notice p { margin: .3rem 0; }
+				.bulk-options { display: flex; flex-direction: column; gap: .5rem; margin: .8rem 0; font-size: .9rem; }
+				.bulk-options input[type="text"] { margin-left: .4rem; }
 				.dot { width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 
 				/* Statuts (conservés : utilisés aussi par les tests serveur) */

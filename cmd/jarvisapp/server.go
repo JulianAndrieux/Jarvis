@@ -8,10 +8,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -212,6 +214,9 @@ func (s *Server) Routes() chi.Router {
 	r.Post("/documents/{id}/tags", s.handleDocumentTags)
 	r.Post("/documents/{id}/comment", s.handleDocumentComment)
 	r.Post("/documents/{id}/reprocess", s.handleDocumentReprocess)
+	// Traitement IA à la demande (import en masse) : un document, un dossier.
+	r.Post("/documents/{id}/ai", s.handleDocumentAI)
+	r.Post("/documents/ai", s.handleFolderAI)
 	r.Delete("/documents/{id}", s.handleDocumentDelete)
 	s.folderRoutes(r)
 
@@ -442,6 +447,53 @@ func (s *Server) handleDocumentReprocess(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.handleDocumentPanel(w, r)
+}
+
+// handleDocumentAI lance le traitement IA (priorité basse) d'un document
+// stocké — typiquement indexé par l'import en masse — et rend le volet,
+// qui se sonde lui-même pendant le traitement.
+func (s *Server) handleDocumentAI(w http.ResponseWriter, r *http.Request) {
+	err := s.Jobs.ProcessWithAI(r.Context(), chi.URLParam(r, "id"))
+	switch {
+	case errors.Is(err, webapp.ErrNotFound):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, webapp.ErrBusy):
+		http.Error(w, "document déjà en cours de traitement", http.StatusConflict)
+		return
+	case errors.Is(err, webapp.ErrNotIndexed):
+		http.Error(w, "document déjà traité par l'IA — change son type pour le ré-extraire", http.StatusConflict)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.handleDocumentPanel(w, r)
+}
+
+// handleFolderAI met en file (priorité basse) le traitement IA de tous
+// les documents indexés d'un dossier.
+func (s *Server) handleFolderAI(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulaire invalide : "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	// L'identifiant du dossier (sous-dossiers compris) ; jamais la racine.
+	folder := r.FormValue("folder")
+	if folder == "" {
+		http.Error(w, "dossier manquant : la racine (toute la bibliothèque) n'est pas acceptée", http.StatusBadRequest)
+		return
+	}
+	n, err := s.Jobs.ProcessFolderWithAI(r.Context(), folder)
+	if errors.Is(err, webapp.ErrFolderNotFound) || errors.Is(err, webapp.ErrFoldersDisabled) {
+		http.Error(w, "dossier introuvable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<p class="ok-box">%d documents mis en file (priorité basse).</p>`, n)
+	if err != nil {
+		fmt.Fprintf(w, `<p class="error-box">Certains documents n'ont pas pu être mis en file : %s</p>`, html.EscapeString(err.Error()))
+	}
 }
 
 // handleDocumentPanel rend le volet droit de la vue détail (jalon 22) :

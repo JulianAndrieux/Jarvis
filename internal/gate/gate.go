@@ -20,8 +20,6 @@ package gate
 import (
 	"context"
 	"sync"
-
-	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
 
 // Profils de modèles (jalon 37, internal/models) : les documents et le
@@ -38,14 +36,14 @@ type Gate struct {
 	// traitement.
 	Switch func(ctx context.Context, profile string) error
 
-	slots      int
-	fairOnce   sync.Once
-	mu         sync.Mutex
-	held       int
-	pending    int
-	waiting    map[tenancy.EnvID][]chan struct{}
-	order      []tenancy.EnvID
-	lastServed int
+	slots    int
+	fairOnce sync.Once
+	mu       sync.Mutex
+	held     int
+	// pending compte les rangs d'attente des deux files réunies.
+	pending int
+	// queues : une file équitable par priorité (indexée par Priority).
+	queues [priorityCount]roundRobin
 }
 
 // New crée une porte laissant passer n travaux à la fois (n <= 0 : 1).
@@ -62,6 +60,14 @@ func New(n int) *Gate {
 func (g *Gate) Acquire() func() {
 	release, _ := g.AcquireFair(context.Background(), "", "")
 	return release
+}
+
+// Waiting rend le nombre de travaux en attente de la porte, toutes
+// priorités confondues.
+func (g *Gate) Waiting() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pending
 }
 
 // AcquireFor attend son tour puis charge le profil demandé, sans
