@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
@@ -103,6 +104,9 @@ type InfraConfig struct {
 	WatchDir, OutDir           string
 	WorktreesDir               string
 	AgentDev                   bool
+	// DBLocal : la base locale sert, Atlas en réplique (jalon 57) ;
+	// DBFallback : base locale injoignable, Atlas sert en repli.
+	DBLocal, DBFallback bool
 }
 
 // buildInfra décrit l'infrastructure réelle : composants, rôle, sonde et
@@ -120,7 +124,7 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 			Check: projectinfo.FuncCheck(func(context.Context) (string, error) {
 				return "en service depuis " + started.Format("15:04"), nil
 			})},
-		{ID: "mongo", Title: "MongoDB Atlas", Role: cfg.MongoDB + " : " + cfg.JobsCollection + " · GridFS · " + cfg.TicketsCol, Col: 2, Row: 1,
+		{ID: "mongo", Title: mongoTitle(cfg), Role: cfg.MongoDB + " : " + cfg.JobsCollection + " · GridFS · " + cfg.TicketsCol, Col: 2, Row: 1,
 			Check: projectinfo.FuncCheck(s.mongoStatus)},
 
 		{ID: "convert", Title: "Conversions", Role: "LibreOffice · sips (→ PDF)", Col: 0, Row: 2, Check: projectinfo.BinaryCheck("soffice", "libreoffice")},
@@ -155,6 +159,27 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 		{From: "pipeline", To: "vlm", Label: "pages scannées"},
 		{From: "pipeline", To: "llm", Label: "texte → JSON"},
 	}
+	// Base locale (jalon 57) : Atlas devient une réplique, et les
+	// sauvegardes du soir ont leur nœud.
+	if cfg.DBLocal || cfg.DBFallback {
+		sync, fallback := s.DBSync, cfg.DBFallback
+		nodes = append(nodes, projectinfo.Node{ID: "atlas", Title: "Atlas (réplique)", Role: "tenue à jour par les change streams", Col: 3, Row: 1,
+			Check: projectinfo.FuncCheck(func(context.Context) (string, error) {
+				var st dbsync.Status
+				if sync != nil {
+					st = sync.Status()
+				}
+				return replicationDetail(time.Now(), st, fallback)
+			})})
+		edges = append(edges, projectinfo.Edge{From: "mongo", To: "atlas", Label: "réplication"})
+	}
+	if s.Backups != nil {
+		st := s.Backups.Status()
+		backups := s.Backups
+		nodes = append(nodes, projectinfo.Node{ID: "backups", Title: fmt.Sprintf("Sauvegardes %02d:%02d", st.Hour, st.Minute), Role: "mongodump · archive compressée", Col: 3, Row: 0,
+			Check: projectinfo.FuncCheck(func(context.Context) (string, error) { return backupDetail(backups.Status()) })})
+		edges = append(edges, projectinfo.Edge{From: "mongo", To: "backups", Label: "chaque soir"})
+	}
 	// Agent servi par un autre modèle (la machine dédiée) : son propre nœud.
 	if cfg.AgentURL != "" && cfg.AgentURL != cfg.LLMURL {
 		nodes = append(nodes, projectinfo.Node{ID: "agentllm", Title: "Modèle agent " + cfg.AgentModel, Role: "appels d'outils", Col: 3, Row: 3, Check: projectinfo.LlamaCheck(client, cfg.AgentURL)})
@@ -165,7 +190,18 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 	return projectinfo.Diagram{Nodes: nodes, Edges: edges}
 }
 
-// mongoStatus : une vraie requête sur Atlas, avec sa latence.
+// mongoTitle : la base en service.
+func mongoTitle(cfg InfraConfig) string {
+	switch {
+	case cfg.DBLocal:
+		return "MongoDB local"
+	case cfg.DBFallback:
+		return "MongoDB Atlas (repli)"
+	}
+	return "MongoDB Atlas"
+}
+
+// mongoStatus : une vraie requête sur la base en service, avec sa latence.
 func (s *Server) mongoStatus(ctx context.Context) (string, error) {
 	start := time.Now()
 	if _, err := s.Jobs.List(ctx, webapp.ListQuery{SummaryOnly: true, Limit: 1}); err != nil {

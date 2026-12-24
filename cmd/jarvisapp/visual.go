@@ -70,6 +70,14 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"
+	// Base locale (jalon 57) : une instance de contrôle utilise la base
+	// locale si elle répond, mais ne réplique jamais vers Atlas, ne
+	// sauvegarde jamais, n'envoie rien et ne touche pas au vrai marqueur de
+	// repli.
+	overrides["db-sync"] = "false"
+	overrides["backup"] = "false"
+	overrides["backup-upload-cmd"] = ""
+	overrides["db-fallback-marker"] = filepath.Join(os.TempDir(), "jarvis-check-db-fallback.json")
 	return overrides
 }
 

@@ -110,6 +110,19 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      base entière ; rien ne part tant qu'aucune question n'est posée.
      `--assistant=false` le coupe. Claude n'a aucun outil intégré (ni
      fichier, ni terminal, ni web) : seulement les outils de Jarvis.
+  10. **Sauvegardes de la base (`internal/backup`, jalon 57) : une archive
+     compressée de toute la base (documents, emails, notes, comptes…) peut
+     partir chaque soir vers le service cloud choisi par l'utilisateur**,
+     par la commande `--backup-upload-cmd` (rclone…), lancée sans shell.
+     Décision explicite de l'utilisateur (ticket « MongoDB »). **Rien ne
+     part tant que l'option est vide.** Jarvis ne chiffre pas l'archive :
+     un remote rclone `crypt` (phrase de passe gardée hors du serveur) est
+     recommandé. Depuis ce jalon, **la base de référence est la base
+     MongoDB locale du serveur** (`MONGO_LOCAL_URI`) ; Atlas en est une
+     réplique tenue à jour par Jarvis (`internal/dbsync`), et sert en repli
+     si la base locale est injoignable au démarrage — les exceptions 2 à 4
+     restent donc vraies (les mêmes données sont dans Atlas).
+     Installation et restauration : `docs/base-locale.md`.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -3349,6 +3362,49 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
     inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
 
+- **Jalon 57 — base locale prioritaire, Atlas en réplique, sauvegarde
+  chaque soir (ticket « MongoDB ») : fait, testé sans base réelle, en
+  attente de validation utilisateur sur le serveur.**
+  - **Choix de la base au démarrage** (`dbsync.Decide`, fonction pure ;
+    `cmd/jarvisapp/database.go`) : base locale (`--mongo-local-uri` /
+    `MONGO_LOCAL_URI`, replica set à un nœud) si elle répond, et tous les
+    stores reçoivent son URI ; injoignable : **repli sur Atlas**, noté dans
+    `~/.jarvis/db-fallback.json` ; au retour, sauvegarde de la base locale
+    puis copie Atlas → local (Atlas a fait foi), marqueur retiré. Le repli
+    ne se décide qu'au démarrage (basculer à chaud deux bases sans
+    coordination les ferait diverger). Sans URI locale : comportement
+    d'avant, testé.
+  - **Réplication** (`dbsync.Replicator`) : change stream de toute la base
+    (`fullDocument: updateLookup`, collections non répliquées filtrées par
+    le serveur), chaque événement appliqué sur Atlas de façon idempotente
+    (upsert du document complet, delete, drop, rename) puis son jeton
+    enregistré dans `_jarvis_sync` (base locale, jamais répliquée) — un
+    arrêt net (déploiement) reprend au jeton. Erreur : dite (Admin, barre
+    latérale au-delà de 15 min) et retentée, jamais fatale. Historique
+    perdu (oplog dépassé), 10 échecs d'affilée sur un événement, ou état
+    sans jeton : **convergence complète** local → Atlas (`dbsync.Mirror` :
+    upsert de tout, suppression de ce qui manque à la source, index
+    recopiés, jamais de collection supprimée en entier), le jeton étant pris
+    **avant** pour rejouer ce qui s'écrit pendant.
+  - **Sauvegarde** (`internal/backup`) : `mongodump --archive --gzip` de la
+    base en service à `--backup-time` (22:00, heure locale), rattrapée au
+    démarrage si le créneau a été manqué ; 14 archives gardées
+    (`~/.jarvis/backups`) ; URI par un fichier `--config` 0600, jamais en
+    argument ; envoi par `--backup-upload-cmd` (exception n° 10), dont
+    l'échec garde la copie locale et se voit dans l'Admin.
+  - Collections des instances de contrôle (`*_deploycheck`,
+    `*_visualcheck`, `*_check…`) jamais répliquées ni sauvegardées (motif
+    verrouillé par `TestReplicated`) ; l'essai à blanc et la relecture
+    visuelle tournent avec `--db-sync=false --backup=false` et un autre
+    marqueur de repli (test de garde).
+  - Admin › Architecture : « MongoDB local » (ou « Atlas (repli) »), nœuds
+    « Atlas (réplique) » et « Sauvegardes 22:00 ».
+  - **Non validé ici** (variables d'environnement refusées dans
+    l'environnement de développement) : les tests d'intégration
+    (`-tags=integration`, `MONGO_LOCAL_URI` + `MONGO_URI` : état, `Mirror`,
+    réplication bout en bout, `mongodump`/`mongorestore` aller-retour) et
+    l'installation de mongod en replica set (`docs/base-locale.md`).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
@@ -3467,5 +3523,8 @@ résolus — voir jalon 11.
   `-tags=integration`, `MONGO_URI` requis). Un bug réel de persistance
   (`doc_type` jamais mis à jour) a été trouvé et corrigé dans la foulée.
 - Infrastructure MongoDB multi-provider + copie locale périodique
-  (mentionnée par l'utilisateur au jalon 12) — pas détaillée, hors
-  scope du code applicatif pour l'instant.
+  (mentionnée par l'utilisateur au jalon 12) — **en partie résolue au
+  jalon 57** : base locale de référence, Atlas en réplique, sauvegarde
+  quotidienne locale et envoi vers un service cloud par une commande
+  configurée. Reste : le choix du ou des services cloud (à configurer par
+  l'utilisateur, `--backup-upload-cmd`).

@@ -8,6 +8,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
@@ -50,6 +52,20 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	// Une source illisible laisse son bloc vide plutôt que de casser la
 	// barre (affichée sur toutes les pages).
 	v := buildSidebar(now, tasks, active, failed, tks, mails)
+	var syncSt *dbsync.Status
+	var bkSt *backup.Status
+	if s.DBSync != nil {
+		st := s.DBSync.Status()
+		syncSt = &st
+	}
+	if s.Backups != nil {
+		st := s.Backups.Status()
+		bkSt = &st
+	}
+	v.Errors = append(infraErrors(time.Now(), syncSt, bkSt), v.Errors...)
+	if len(v.Errors) > sidebarMax {
+		v.Errors = v.Errors[:sidebarMax]
+	}
 	v.Payments, v.PaymentsMore = buildPayments(now, toPay)
 	v.Markets = s.sidebarMarkets(r)
 	v.Pending, v.AutoCommit = s.pendingCount(r), s.AutoCommit
@@ -144,6 +160,33 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 		v.Errors = v.Errors[:sidebarMax]
 	}
 	return v
+}
+
+// infraAlertAfter : une erreur de réplication ou de sauvegarde n'est
+// signalée qu'au-delà de cette durée (une coupure réseau de quelques
+// secondes ne doit pas alerter).
+const infraAlertAfter = 15 * time.Minute
+
+// infraErrors : réplication vers Atlas ou sauvegarde du soir en échec
+// durable (jalon 57). nil = composant désactivé.
+func infraErrors(now time.Time, sync *dbsync.Status, bk *backup.Status) []templates.SideItem {
+	var out []templates.SideItem
+	if sync != nil && sync.LastError != "" && now.Sub(sync.LastErrorSince) >= infraAlertAfter {
+		out = append(out, templates.SideItem{Href: "/admin/architecture", Icon: "🗄", Title: "Réplication vers Atlas",
+			Detail: firstLine(sync.LastError, 90), Full: sync.LastError})
+	}
+	if bk != nil {
+		last := bk.LastSuccess
+		switch {
+		case bk.LastError != "" && (last == nil || bk.LastAttemptAt.After(last.At)) && now.Sub(bk.LastAttemptAt) >= infraAlertAfter:
+			out = append(out, templates.SideItem{Href: "/admin/architecture", Icon: "🗄", Title: "Sauvegarde de la base",
+				Detail: firstLine(bk.LastError, 90), Full: bk.LastError})
+		case last != nil && last.UploadError != "":
+			out = append(out, templates.SideItem{Href: "/admin/architecture", Icon: "🗄", Title: "Sauvegarde : envoi vers le cloud",
+				Detail: firstLine(last.UploadError, 90), Full: last.UploadError})
+		}
+	}
+	return out
 }
 
 // firstLine : la première ligne d'un message d'erreur, bornée.

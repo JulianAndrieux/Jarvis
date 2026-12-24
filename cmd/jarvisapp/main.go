@@ -34,10 +34,12 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/agent"
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/bbox"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/classify"
 	"github.com/JulianAndrieux/Jarvis/internal/claudecode"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/deploy"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
@@ -140,6 +142,15 @@ func main() {
 	authConfig := flag.String("auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")
 	accountsPrefix := flag.String("accounts-prefix", "accounts_", "Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions)")
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
+	mongoLocalFlag := flag.String("mongo-local-uri", "", "URI de la base MongoDB locale du serveur (replica set, cf. docs/base-locale.md), utilisée en priorité, Atlas devenant sa réplique (jalon 57) ; vide = variable MONGO_LOCAL_URI ; vide aussi = Atlas seul")
+	dbSync := flag.Bool("db-sync", true, "Réplication base locale → Atlas (change streams) et resynchronisation après un repli ; sans effet sans base locale")
+	dbFallbackMarker := flag.String("db-fallback-marker", "", "Marqueur d'un repli sur Atlas (base locale injoignable au démarrage) ; vide = ~/.jarvis/db-fallback.json")
+	backupOn := flag.Bool("backup", true, "Sauvegarde quotidienne de la base en service (mongodump, archive compressée)")
+	backupDir := flag.String("backup-dir", "", "Dossier des sauvegardes ; vide = ~/.jarvis/backups")
+	backupTime := flag.String("backup-time", "22:00", "Heure de la sauvegarde quotidienne (HH:MM, heure locale du serveur) ; un créneau manqué est rattrapé au démarrage")
+	backupKeep := flag.Int("backup-keep", backup.DefaultKeep, "Sauvegardes gardées sur le serveur")
+	backupUpload := flag.String("backup-upload-cmd", "", "Commande d'envoi de chaque sauvegarde vers un service cloud, lancée sans shell ({file} : chemin de l'archive, {name} : son nom), ex. rclone copyto {file} remote:jarvis/{name} — exception n° 10 ; vide = rien ne part")
+	mongodumpBin := flag.String("mongodump-bin", "", "mongodump (paquet mongodb-database-tools) ; vide = cherché sur le PATH")
 	flag.Parse()
 
 	if *vlmURL == "" || *vlmModel == "" {
@@ -151,6 +162,79 @@ func main() {
 	mongoConn := mongoURI(*mongoURIFlag, os.Getenv)
 	if mongoConn == "" {
 		log.Fatal("jarvisapp: MONGO_URI (ou --mongo-uri) est requis (les jobs sont persistés dans MongoDB)")
+	}
+	// Base locale prioritaire, Atlas en réplique, sauvegarde du soir
+	// (jalon 57). Choisie avant tout store : chacun reçoit l'URI retenue.
+	atlasConn := mongoConn
+	localConn := mongoLocalURI(*mongoLocalFlag, os.Getenv)
+	home, _ := os.UserHomeDir()
+	if *dbFallbackMarker == "" {
+		*dbFallbackMarker = filepath.Join(home, ".jarvis", "db-fallback.json")
+	}
+	marker := dbsync.FallbackMarker{Path: *dbFallbackMarker}
+	dbCtx, cancelDB := context.WithTimeout(context.Background(), 30*time.Second)
+	choice, err := resolveDatabase(dbCtx, dbConfig{AtlasURI: atlasConn, LocalURI: localConn, Sync: *dbSync, Marker: marker},
+		pingMongo, loadSyncState(localConn, *mongoDB))
+	cancelDB()
+	if err != nil {
+		log.Fatalf("jarvisapp: base de données : %v", err)
+	}
+	mongoConn = choice.URI
+	switch {
+	case choice.Local && choice.Plan.StartReplication:
+		log.Printf("jarvisapp: base : locale, Atlas en réplique")
+	case choice.Local:
+		log.Printf("jarvisapp: base : locale (réplication vers Atlas inactive)")
+	case choice.Fallback:
+		log.Printf("jarvisapp: ATTENTION — base locale injoignable (%v) : Atlas utilisé, réplication coupée ; la base locale sera resynchronisée depuis Atlas au prochain démarrage où elle répondra", choice.LocalErr)
+	default:
+		log.Printf("jarvisapp: base : Atlas (pas de base locale configurée)")
+	}
+	var backups *backup.Service
+	if *backupOn {
+		hour, minute, err := backup.ParseClock(*backupTime)
+		if err != nil {
+			log.Fatalf("jarvisapp: --backup-time : %v", err)
+		}
+		dir := *backupDir
+		if dir == "" {
+			dir = filepath.Join(home, ".jarvis", "backups")
+		}
+		// La base en service est celle qu'on sauvegarde (Atlas pendant un repli).
+		backups, err = newBackupService(mongoConn, *mongoDB, dir, *backupKeep, hour, minute, *mongodumpBin, *backupUpload, log.Printf)
+		if err != nil {
+			log.Printf("jarvisapp: ATTENTION — sauvegardes désactivées : %v", err)
+			backups = nil
+		}
+	}
+	if choice.Plan.SeedFromAtlas {
+		var backupNow func(context.Context) (backup.Result, error)
+		if backups != nil {
+			backupNow = backups.RunOnce
+		}
+		if err := seedLocal(context.Background(), atlasConn, localConn, *mongoDB, choice.Plan, backupNow, log.Printf); err != nil {
+			log.Fatalf("jarvisapp: initialisation de la base locale depuis Atlas : %v (rien n'est supprimé d'Atlas ; relancer reprend la copie)", err)
+		}
+	}
+	if choice.Plan.RemoveFallbackMarker {
+		if err := marker.Remove(); err != nil {
+			log.Printf("jarvisapp: marqueur de repli %s : %v", marker.Path, err)
+		}
+	}
+	var replicator *dbsync.Replicator
+	if choice.Plan.StartReplication {
+		replicator, err = startReplication(context.Background(), localConn, atlasConn, *mongoDB, log.Printf)
+		if err != nil {
+			log.Printf("jarvisapp: ATTENTION — réplication vers Atlas : %v", err)
+		}
+	}
+	if backups != nil {
+		go backups.Run(context.Background())
+		upload := "envoi non configuré"
+		if backups.Uploader != nil {
+			upload = "envoi configuré"
+		}
+		log.Printf("jarvisapp: sauvegarde quotidienne à %s dans %s (%d gardées, %s)", *backupTime, backups.Dir, backups.Keep, upload)
 	}
 
 	if *agentURL == "" {
@@ -537,7 +621,6 @@ func main() {
 	}
 	// Déploiement (jalon 30) : au diff accepté, fusion vérifiée dans main,
 	// essai à blanc, puis remplacement du processus par la nouvelle version.
-	home, _ := os.UserHomeDir()
 	if *deployMarker == "" {
 		*deployMarker = filepath.Join(home, ".jarvis", "deploy.json")
 	}
@@ -732,6 +815,13 @@ func main() {
 	if *agentDev {
 		srv.Unpushed = git.Unpushed
 	}
+	// Jamais un pointeur nil dans l'interface : l'Admin le croirait actif.
+	if replicator != nil {
+		srv.DBSync = replicator
+	}
+	if backups != nil {
+		srv.Backups = backups
+	}
 	srv.Infra = srv.buildInfra(InfraConfig{
 		Addr:   *addr,
 		VLMURL: *vlmURL, VLMModel: *vlmModel,
@@ -740,6 +830,7 @@ func main() {
 		MongoDB: *mongoDB, JobsCollection: *mongoCollection, TicketsCol: *ticketsCollection,
 		WatchDir: *watchDir, OutDir: *outDir, WorktreesDir: wtRoot,
 		AgentDev: *agentDev,
+		DBLocal:  choice.Local, DBFallback: choice.Fallback,
 	})
 	log.Printf("jarvisapp: analyse de %s...", dir)
 	if err := srv.Refresh(); err != nil {

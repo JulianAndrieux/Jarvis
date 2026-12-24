@@ -8,11 +8,53 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
+
+// Jalon 57 : réplication en erreur ou sauvegarde en échec dans « Erreurs à
+// suivre » — seulement si ça dure plus de 15 min (une coupure réseau de
+// quelques secondes n'alerte pas).
+func TestSidebar_ReplicationErrorListed(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	recent := &dbsync.Status{Running: true, LastError: "Atlas injoignable", LastErrorSince: now.Add(-2 * time.Minute)}
+	if got := infraErrors(now, recent, nil); len(got) != 0 {
+		t.Errorf("erreur récente listée : %+v", got)
+	}
+	old := &dbsync.Status{Running: true, LastError: "Atlas injoignable", LastErrorSince: now.Add(-20 * time.Minute)}
+	got := infraErrors(now, old, nil)
+	if len(got) != 1 || !strings.Contains(got[0].Title, "Réplication") || !strings.Contains(got[0].Full, "Atlas injoignable") || got[0].Href != "/admin/architecture" {
+		t.Errorf("erreur durable : %+v", got)
+	}
+	if got := infraErrors(now, &dbsync.Status{Running: true}, nil); len(got) != 0 {
+		t.Errorf("réplication saine listée : %+v", got)
+	}
+}
+
+func TestSidebar_BackupFailureListed(t *testing.T) {
+	now := time.Date(2026, 12, 21, 23, 0, 0, 0, time.Local)
+	failed := &backup.Status{LastError: "mongodump: connection refused", LastAttemptAt: now.Add(-time.Hour), LastSuccess: &backup.Result{At: now.Add(-25 * time.Hour)}}
+	got := infraErrors(now, nil, failed)
+	if len(got) != 1 || !strings.Contains(got[0].Title, "Sauvegarde") || !strings.Contains(got[0].Full, "connection refused") {
+		t.Errorf("échec : %+v", got)
+	}
+	upload := &backup.Status{LastSuccess: &backup.Result{At: now.Add(-time.Hour), UploadError: "quota dépassé"}}
+	if got := infraErrors(now, nil, upload); len(got) != 1 || !strings.Contains(got[0].Full, "quota") {
+		t.Errorf("envoi en échec : %+v", got)
+	}
+	fresh := &backup.Status{LastError: "x", LastAttemptAt: now.Add(-time.Minute)}
+	if got := infraErrors(now, nil, fresh); len(got) != 0 {
+		t.Errorf("échec récent listé : %+v", got)
+	}
+	ok := &backup.Status{LastSuccess: &backup.Result{At: now.Add(-time.Hour), Uploaded: true}}
+	if got := infraErrors(now, nil, ok); len(got) != 0 {
+		t.Errorf("sauvegarde réussie listée : %+v", got)
+	}
+}
 
 // Jalon 34 : barre latérale de l'application — tâches de la semaine,
 // traitements en cours, erreurs à suivre.

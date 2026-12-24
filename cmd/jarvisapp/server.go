@@ -27,8 +27,10 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/accounts"
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/codemap"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/diagram"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
@@ -101,6 +103,11 @@ type Server struct {
 	// Infra : composants sondés et dessinés sur la page Architecture
 	// (jalon 29) ; vide, le schéma est vide.
 	Infra projectinfo.Diagram
+	// DBSync : la réplication base locale → Atlas (jalon 57) ; nil =
+	// désactivée.
+	DBSync interface{ Status() dbsync.Status }
+	// Backups : les sauvegardes du soir (jalon 57) ; nil = désactivées.
+	Backups interface{ Status() backup.Status }
 	// Unpushed : commits de main pas encore sur GitHub (tickets déployés).
 	Unpushed func(ctx context.Context) ([]string, error)
 
