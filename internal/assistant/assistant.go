@@ -5,7 +5,8 @@
 //
 // Exception explicite à « aucune donnée ne sort de la machine », décidée
 // par l'utilisateur (cf. CLAUDE.md, exception 9) : ce que l'assistant lit
-// pour répondre part à l'API d'Anthropic.
+// pour répondre part à l'API d'Anthropic — sauf si l'utilisateur choisit un
+// modèle local (ModelOption, internal/assistantlocal) : alors rien ne sort.
 //
 // Le paquet ne connaît ni HTTP ni le CLI de Claude : il reçoit un Runner
 // (le modèle) et lui offre des outils (internal/mcp) qui agissent avec la
@@ -62,6 +63,9 @@ type Message struct {
 	// (changes.Op.Ref = "<conversation>/<ReplyID>") ; vide pour une
 	// question, ou une réponse d'avant ce réglage.
 	ReplyID string `bson:"reply_id"`
+	// Model : le libellé du modèle qui a répondu (vide : une question, ou
+	// une réponse d'avant le choix du modèle — Claude).
+	Model string `bson:"model"`
 }
 
 // Conversation : un fil avec l'assistant, privé à son auteur.

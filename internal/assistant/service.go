@@ -61,8 +61,76 @@ type Service struct {
 	// Validation : un changeset est configuré, donc le mode validation est
 	// possible. Sans lui, rien ne peut attendre : ModeImmediate seulement.
 	Validation bool
+	// Models : les modèles proposés à l'utilisateur (vide : Runner seul,
+	// sans choix). DefaultModel : celui d'un user qui n'a rien choisi.
+	Models       []ModelOption
+	DefaultModel string
 
 	wg sync.WaitGroup
+}
+
+// ModelOptions : les modèles proposés (vide : pas de choix).
+func (s *Service) ModelOptions() []ModelOption { return s.Models }
+
+// ModelChoice : le modèle en vigueur pour la portée du contexte.
+func (s *Service) ModelChoice(ctx context.Context) (ModelOption, error) {
+	return s.modelFor(ctx, s.scope(ctx))
+}
+
+// modelFor : le modèle choisi par le user, sinon celui par défaut. Un
+// réglage illisible, ou un modèle qui n'est plus proposé, retombe sur le
+// défaut — jamais bloquant : le modèle utilisé est gardé avec la réponse.
+// Sans Models, l'ancien Runner seul, sans libellé.
+func (s *Service) modelFor(ctx context.Context, scope tenancy.Scope) (ModelOption, error) {
+	if len(s.Models) == 0 {
+		if s.Runner == nil {
+			return ModelOption{}, errors.New("assistant: aucun modèle configuré")
+		}
+		return ModelOption{Runner: s.Runner}, nil
+	}
+	wanted := ""
+	if s.Settings != nil {
+		v, ok, err := s.Settings.For(scope).Get(ctx)
+		if err != nil {
+			s.logf("assistant: réglage illisible (%v) : modèle par défaut", err)
+		} else if ok {
+			wanted = v.Model
+		}
+	}
+	opt, _ := PickModel(s.Models, wanted, s.DefaultModel)
+	if opt.Runner == nil {
+		return ModelOption{}, fmt.Errorf("assistant: modèle %s sans moteur", opt.ID)
+	}
+	return opt, nil
+}
+
+// SetModel enregistre le modèle choisi pour la portée du contexte, sans
+// toucher au mode.
+func (s *Service) SetModel(ctx context.Context, id string) error {
+	known := false
+	for _, o := range s.Models {
+		known = known || o.ID == id
+	}
+	if !known {
+		return fmt.Errorf("%w : %q", ErrUnknownModel, id)
+	}
+	if s.Settings == nil {
+		return errors.New("assistant: réglages indisponibles")
+	}
+	return s.updateSettings(ctx, func(v *Settings) { v.Model = id })
+}
+
+// updateSettings relit le réglage puis le réécrit : Set remplace tout le
+// document, un réglage ne doit pas effacer l'autre.
+func (s *Service) updateSettings(ctx context.Context, change func(*Settings)) error {
+	store := s.Settings.For(s.scope(ctx))
+	v, _, err := store.Get(ctx)
+	if err != nil {
+		return err
+	}
+	change(&v)
+	v.UpdatedAt = s.now()
+	return store.Set(ctx, v)
 }
 
 // Mode : le réglage de l'assistant pour la portée du contexte
@@ -100,7 +168,7 @@ func (s *Service) SetMode(ctx context.Context, m Mode) error {
 		}
 		return ErrValidationUnavailable
 	}
-	return s.Settings.For(s.scope(ctx)).Set(ctx, Settings{Mode: m, UpdatedAt: s.now()})
+	return s.updateSettings(ctx, func(v *Settings) { v.Mode = m })
 }
 
 // holds : les actions de cette réponse attendent-elles une validation ? Un
@@ -212,7 +280,7 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	if s.Runner == nil {
+	if s.Runner == nil && len(s.Models) == 0 {
 		return errors.New("assistant: aucun modèle configuré")
 	}
 	scope := s.scope(ctx)
@@ -253,7 +321,7 @@ func (s *Service) AskAndWait(ctx context.Context, scope tenancy.Scope, id, text 
 	if err != nil {
 		return Message{}, err
 	}
-	if s.Runner == nil {
+	if s.Runner == nil && len(s.Models) == 0 {
 		return Message{}, errors.New("assistant: aucun modèle configuré")
 	}
 	now := s.now()
@@ -292,6 +360,9 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 		system += "\n\n" + ValidationNotice
 	}
 	origin := changes.Origin{By: changes.ByAssistant, Ref: id + "/" + replyID, Hold: hold}
+	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
+	opt, optErr := s.modelFor(mctx, scope)
+	mcancel()
 
 	var mu sync.Mutex
 	var steps []Step
@@ -306,10 +377,14 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 		}
 	}
 
-	reply, err := s.run(base, scope, origin, store, id, system, record)
+	var reply Reply
+	err := optErr
+	if err == nil {
+		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, record)
+	}
 
 	mu.Lock()
-	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID}
+	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label}
 	mu.Unlock()
 	switch {
 	case err != nil:
@@ -330,7 +405,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, id, system string, record func(Step)) (reply Reply, err error) {
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -360,7 +435,7 @@ func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.
 			return call(changes.WithOrigin(tenancy.WithScope(ctx, scope), origin), raw)
 		}
 	}
-	reply, err = s.Runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
+	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return Reply{}, fmt.Errorf("réponse arrêtée après %s", s.timeout())
 	}

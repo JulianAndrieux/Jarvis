@@ -123,7 +123,10 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      les outils de Jarvis. Ses actions peuvent être **retenues pour
      validation** (réglage par user et par environnement, onglet
      Assistant) : elles attendent alors dans le changeset de l'utilisateur
-     jusqu'à ce qu'il les valide.
+     jusqu'à ce qu'il les valide. **Sauf si l'utilisateur choisit un modèle
+     local pour l'assistant** (réglage par user et par environnement,
+     ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
+     l'inférence prend la file des modèles locaux.
   10. **Sauvegardes de la base (`internal/backup`, jalon 57) : une archive
      compressée de toute la base (documents, emails, notes, comptes…) peut
      partir chaque soir vers le service cloud choisi par l'utilisateur**,
@@ -3678,6 +3681,50 @@ décisions : `docs/plan-multi-environnement.md`.
     l'origine dans `MongoChangesetStore`) passés contre la vraie base
     (`-tags=integration`). **Non validé** : le vrai CLI de Claude face à
     `pending_validation`.
+
+- **Ticket « Assistant avec d'autres modèles » : fait, testé sans modèle,
+  en attente de validation utilisateur sur la machine.** L'assistant peut
+  répondre avec un modèle local, au choix de l'utilisateur.
+  - **Choix** : réglage « Modèle de l'assistant » de l'onglet Assistant,
+    par user et par environnement (`assistant.Settings.Model`, à côté du
+    mode ; `SetMode` et `SetModel` relisent avant d'écrire, l'un n'efface
+    pas l'autre). Options (`assistant.ModelOption`, construites par
+    `assistantModelOptions`) : Claude si Claude Code est trouvé, le LLM des
+    documents (`local-documents`, `--llm-url`), le modèle de l'agent des
+    tickets (`local-code`) s'il est servi ailleurs que le LLM. Rien de
+    réglé, ou un modèle qui n'est plus proposé : `--assistant-default-model`
+    (défaut `claude`), sinon la première option. Le choix n'est affiché
+    qu'à partir de deux options.
+  - **`internal/assistantlocal`** (nouveau) : `Runner` implémente
+    `assistant.Runner` avec un `agent.Model` (llama.cpp) — boucle d'appels
+    d'outils en Go, outils de Jarvis appelés **en mémoire** (ni Hub MCP, ni
+    CLI de Claude : rien ne sort), avec le contexte posé par
+    `assistant.Service` (portée, origine, mode validation inchangés).
+    Arguments JSON invalides non exécutés et remplacés par `{}` dans
+    l'historique, outil inconnu dit au modèle, sorties bornées et
+    anciennes sorties compactées, `<think>` retiré, limite d'étapes puis
+    dernier tour sans outils. **Tient la file des modèles pendant toute la
+    réponse** (`AcquireFair`, profil documents ou code) ; au-delà de
+    `--assistant-local-wait` (5 min) : `*assistant.DeferredError` — une
+    consigne planifiée est reportée, une question affiche l'erreur.
+  - **Provenance** : `Message.Model`, le libellé du modèle qui a répondu,
+    affiché sous chaque réponse.
+  - Flags : `--assistant-default-model`, `--assistant-local` (défaut vrai ;
+    false = Claude seul), `--assistant-local-wait`. L'assistant est activé
+    si au moins un modèle est proposé ; le Hub MCP n'est ouvert que si
+    Claude l'est. `--assistant=false` (essai à blanc, relecture visuelle)
+    coupe toujours tout.
+  - Testé : `PickModel`, contrat des réglages avec `Model`, choix par
+    user/environnement, repli, refus d'un modèle inconnu, consigne
+    planifiée au modèle du propriétaire, mode validation avec le modèle
+    local, runner local (outils, erreurs, arguments invalides, compaction,
+    limite d'étapes, file tenue et rendue, report), options construites
+    depuis les flags, pages (choix, 400, modèle affiché échappé).
+  - **Non validé** : Qwen3-8B et Devstral en réel avec ces ~18 outils —
+    les schémas plus les consignes peuvent saturer 8k jetons (« Context
+    size has been exceeded », rendu tel quel) ; piste si c'est le cas :
+    offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
+    `model` à repasser sur Atlas (`-tags=integration`).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

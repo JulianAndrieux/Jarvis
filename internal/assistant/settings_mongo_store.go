@@ -70,7 +70,7 @@ func (s *MongoSettingsStore) Set(ctx context.Context, v Settings) error {
 	}
 	v.Env, v.User = s.scope.Env, s.scope.User
 	doc := bson.M{"_id": string(s.scope.Env) + "/" + string(s.scope.User), "env_id": string(v.Env), "user_id": string(v.User),
-		"mode": string(v.Mode), "updated_at": v.UpdatedAt}
+		"mode": string(v.Mode), "model": v.Model, "updated_at": v.UpdatedAt}
 	if _, err := s.Settings.ReplaceOne(ctx, s.key(), doc, options.Replace().SetUpsert(true)); err != nil {
 		return fmt.Errorf("assistant: enregistrer les réglages : %w", err)
 	}

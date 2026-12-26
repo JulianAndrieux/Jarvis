@@ -24,6 +24,7 @@ func (s *Server) assistantRoutes(r chi.Router) {
 	// Déclarée avant /assistant/{id}/… : chi préfère de toute façon le
 	// segment statique, mais l'ordre dit l'intention.
 	r.Post("/assistant/settings", s.handleAssistantSettings)
+	r.Post("/assistant/settings/model", s.handleAssistantModel)
 	r.Post("/assistant/{id}/changes/commit", s.handleAssistantCommitReply)
 	r.Post("/assistant/{id}/changes/{op}/commit", s.handleAssistantCommitOp)
 	r.Post("/assistant/{id}/changes/{op}/discard", s.handleAssistantDiscardOp)
@@ -54,6 +55,16 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	v.Mode = string(mode)
+	for _, o := range s.Assistant.ModelOptions() {
+		v.Models = append(v.Models, templates.AssistantModelOption{ID: o.ID, Label: o.Label, Local: o.Local})
+	}
+	if len(v.Models) > 0 {
+		opt, err := s.Assistant.ModelChoice(r.Context())
+		if err != nil {
+			return templates.AssistantView{}, err
+		}
+		v.Model, v.ModelLabel, v.ModelLocal = opt.ID, opt.Label, opt.Local
+	}
 	for _, c := range list {
 		v.Conversations = append(v.Conversations, templates.AssistantConvRow{
 			ID: c.ID, Title: c.Title, When: c.UpdatedAt.Local().Format("02/01 15:04"),
@@ -157,6 +168,27 @@ func (s *Server) handleAssistantSettings(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		renderPage(w, r, http.StatusBadRequest, templates.AssistantPage(v), "assistant")
+		return
+	}
+	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+}
+
+// handleAssistantModel : le modèle de l'assistant, au choix de l'utilisateur.
+func (s *Server) handleAssistantModel(w http.ResponseWriter, r *http.Request) {
+	if !s.assistantEnabled(w, r) {
+		return
+	}
+	if err := s.Assistant.SetModel(r.Context(), r.FormValue("model")); err != nil {
+		status := http.StatusBadRequest
+		if !errors.Is(err, assistant.ErrUnknownModel) {
+			status = http.StatusInternalServerError
+		}
+		v, lerr := s.assistantView(r, err.Error(), "")
+		if lerr != nil {
+			serverError(w, lerr)
+			return
+		}
+		renderPage(w, r, status, templates.AssistantPage(v), "assistant")
 		return
 	}
 	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
@@ -277,7 +309,7 @@ func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration
 	t := templates.AssistantThread{ID: c.ID, Title: c.Title, Running: c.Active(now, busyLimit)}
 	for _, m := range c.Messages {
 		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error,
-			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04"), ReplyID: m.ReplyID}
+			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04"), ReplyID: m.ReplyID, Model: m.Model}
 		if m.ReplyID != "" {
 			ref := c.ID + "/" + m.ReplyID
 			for _, op := range pending {

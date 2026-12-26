@@ -31,6 +31,9 @@ type AssistantMessage struct {
 	// encore en attente de ma validation (conflits compris).
 	ReplyID string
 	Pending []PendingEntry
+	// Model : le modèle qui a répondu ("" : inconnu, réponse d'avant le
+	// choix du modèle).
+	Model string
 }
 
 // AssistantThread : une conversation, prête à afficher.
@@ -72,6 +75,20 @@ type AssistantView struct {
 	// peut attendre une validation).
 	Mode                string
 	ValidationAvailable bool
+	// Models : les modèles proposés (le choix n'est montré qu'à partir de
+	// deux) ; Model : celui en vigueur, ModelLabel son libellé, ModelLocal :
+	// rien ne sort de la machine. Model vide : Claude, sans choix.
+	Models     []AssistantModelOption
+	Model      string
+	ModelLabel string
+	ModelLocal bool
+}
+
+// AssistantModelOption : un modèle que l'utilisateur peut choisir.
+type AssistantModelOption struct {
+	ID    string
+	Label string
+	Local bool
 }
 
 // AssistantScheduleRow : une consigne planifiée dans la liste.
@@ -405,6 +422,28 @@ templ assistantSettings(v AssistantView) {
 	</form>
 }
 
+// assistantModelSettings : le modèle qui répond, au choix de l'utilisateur
+// (à partir de deux modèles proposés).
+templ assistantModelSettings(v AssistantView) {
+	if len(v.Models) > 1 {
+		<form class="card assistant-settings" method="post" action="/assistant/settings/model">
+			<strong>Modèle de l'assistant</strong>
+			for _, o := range v.Models {
+				<label>
+					<input type="radio" name="model" value={ o.ID } checked?={ o.ID == v.Model }/>
+					{ o.Label }
+				</label>
+			}
+			<button type="submit" class="button">Enregistrer</button>
+			<p class="muted">
+				Pour toi, dans cet environnement. Avec un modèle local, rien ne sort de la machine, mais la réponse
+				attend que les modèles locaux soient libres (documents, emails) et un petit modèle appelle moins bien
+				les outils. Avec Claude, ce que l'assistant lit pour répondre part à l'API d'Anthropic.
+			</p>
+		</form>
+	}
+}
+
 // assistantPending : sous une réponse, ses modifications qui attendent ma
 // validation.
 templ assistantPending(convID string, m AssistantMessage) {
@@ -449,8 +488,13 @@ templ AssistantPage(v AssistantView) {
 			<div class="page-title"><h2>Assistant</h2></div>
 			<p class="muted">
 				Pose une question sur tes documents, tes emails, tes notes et tes tâches, ou demande une action :
-				créer une tâche ou une note, taguer un document, archiver un email. L'assistant est Claude :
-				ce qu'il lit pour répondre part à l'API d'Anthropic. Il ne peut ni supprimer, ni envoyer un email, ni payer.
+				créer une tâche ou une note, taguer un document, archiver un email.
+				if v.ModelLocal {
+					L'assistant répond avec { v.ModelLabel }, un modèle local : rien ne sort de la machine.
+				} else {
+					L'assistant est Claude : ce qu'il lit pour répondre part à l'API d'Anthropic.
+				}
+				Il ne peut ni supprimer, ni envoyer un email, ni payer.
 			</p>
 			<form class="card assistant-ask" method="post" action="/assistant">
 				if v.Error != "" {
@@ -462,6 +506,7 @@ templ AssistantPage(v AssistantView) {
 					<button type="submit" class="button-primary">Demander</button>
 				</div>
 			</form>
+			@assistantModelSettings(v)
 			@assistantSettings(v)
 			<section>
 				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
@@ -530,6 +575,9 @@ templ AssistantThreadFragment(t AssistantThread) {
 					@assistantPending(t.ID, m)
 					<div class="when">
 						{ m.When }
+						if m.Model != "" {
+							· { m.Model }
+						}
 						if m.Cost != "" {
 							· { m.Cost }
 						}

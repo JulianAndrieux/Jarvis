@@ -131,11 +131,14 @@ func main() {
 	claudeBin := flag.String("claude-bin", "", "Claude Code (CLI claude) pour les tickets confiés à Claude (jalon 41) ; vide = cherché sur le PATH ; introuvable = tickets au modèle local seulement")
 	claudeModel := flag.String("claude-model", "", "Modèle de Claude Code pour les tickets ; vide = celui par défaut du CLI")
 	claudeTimeout := flag.Duration("claude-timeout", time.Hour, "Durée maximale d'une session de Claude Code (analyse, développement ou relecture)")
-	assistantOn := flag.Bool("assistant", true, "Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic) ; false = désactivé ; sans effet si Claude Code est introuvable")
+	assistantOn := flag.Bool("assistant", true, "Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic), ou un modèle local au choix de l'utilisateur ; false = désactivé ; sans effet si aucun modèle n'est disponible")
 	assistantCollection := flag.String("assistant-collection", "assistant_conversations", "Collection MongoDB des conversations avec l'assistant")
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
 	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
 	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
+	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
+	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
+	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
 	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
@@ -495,11 +498,13 @@ func main() {
 	// des documents : les modèles locaux ne sont jamais sollicités par
 	// les deux en même temps (cf. jalon 21 bis).
 	modelGate := gate.New(1)
+	var modelProfiles map[string][]models.Server
 	if *modelsFile != "" {
 		mc, err := models.LoadConfig(*modelsFile)
 		if err != nil {
 			log.Fatalf("jarvisapp: %v", err)
 		}
+		modelProfiles = mc.Profiles
 		switcher := &models.Switcher{Config: mc, Runner: models.ProcessRunner{Binary: mc.Binary, LogDir: mc.LogDir}, Log: log.Printf}
 		modelGate.Switch = switcher.Use
 		// Au démarrage, les modèles de documents (l'usage courant), à son
@@ -734,12 +739,39 @@ func main() {
 	}
 	// Assistant (jalon 55) : Claude, sans aucun outil intégré, avec les
 	// seuls outils de Jarvis — servis sur une adresse locale à part, derrière
-	// un jeton valable le temps d'une réponse.
-	if !*assistantOn {
+	// un jeton valable le temps d'une réponse. Ou, au choix de l'utilisateur,
+	// un modèle local (ticket « Assistant avec d'autres modèles ») : les
+	// outils sont appelés en mémoire, rien ne sort de la machine.
+	var asstModels []assistant.ModelOption
+	var claudeAsst string
+	if *assistantOn {
+		var claudeRunner assistant.Runner
+		if bin, err := findClaude(*claudeBin); err != nil {
+			log.Printf("jarvisapp: assistant : Claude Code introuvable (%v)", err)
+		} else {
+			// Le Hub MCP n'est ouvert que pour Claude.
+			hub := mcp.NewHub()
+			toolsURL, err := hub.Listen(context.Background())
+			if err != nil {
+				log.Fatalf("jarvisapp: assistant : %v", err)
+			}
+			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout}, Hub: hub, URL: toolsURL}
+			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
+		}
+		asstModels = assistantModelOptions(assistantModelConfig{
+			Claude: claudeRunner, Local: *assistantLocal,
+			LLMURL: *llmURL, LLMModel: *llmModel, AgentURL: *agentURL, AgentModel: *agentModel,
+			AgentContextChars: *agentContext, AgentToolOutputChars: *agentToolOutput, AgentMaxTokens: *agentMaxTokens,
+			AgentThinking: *agentThinking, Gate: modelGate, Profiles: modelProfiles,
+			GateWait: *assistantLocalWait, HTTPTimeout: *assistantTimeout,
+		})
+	}
+	switch {
+	case !*assistantOn:
 		log.Printf("jarvisapp: assistant désactivé (--assistant=false)")
-	} else if bin, err := findClaude(*claudeBin); err != nil {
-		log.Printf("jarvisapp: assistant désactivé : Claude Code introuvable (%v)", err)
-	} else {
+	case len(asstModels) == 0:
+		log.Printf("jarvisapp: assistant désactivé : aucun modèle (Claude Code introuvable, modèles locaux coupés)")
+	default:
 		asstCtx, cancelAsst := context.WithTimeout(context.Background(), 10*time.Second)
 		convStore, err := assistant.NewMongoStore(asstCtx, mongoConn, *mongoDB, *assistantCollection)
 		cancelAsst()
@@ -752,14 +784,10 @@ func main() {
 		if err != nil {
 			log.Fatalf("jarvisapp: assistant : réglages : %v", err)
 		}
-		hub := mcp.NewHub()
-		toolsURL, err := hub.Listen(context.Background())
-		if err != nil {
-			log.Fatalf("jarvisapp: assistant : %v", err)
-		}
 		srv.Assistant = &assistant.Service{
 			Store:        convStore,
-			Runner:       claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout}, Hub: hub, URL: toolsURL},
+			Models:       asstModels,
+			DefaultModel: *assistantDefaultModel,
 			Tools:        &assistant.Toolbox{Notes: srv.Notes, Mail: mailService, Jobs: jobs},
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,
@@ -770,7 +798,14 @@ func main() {
 			Settings:   settingsStore,
 			Validation: changeset != nil,
 		}
-		log.Printf("jarvisapp: assistant activé (Claude Code %s, outils sur %s)", bin, toolsURL)
+		labels := make([]string, 0, len(asstModels))
+		for _, o := range asstModels {
+			labels = append(labels, o.Label)
+		}
+		log.Printf("jarvisapp: assistant activé (modèles proposés : %s ; par défaut %s)", strings.Join(labels, ", "), *assistantDefaultModel)
+		if claudeAsst != "" {
+			log.Printf("jarvisapp: assistant : %s", claudeAsst)
+		}
 	}
 	if changeset != nil {
 		// Un seul commit pour tous les genres d'entités : chaque paquet

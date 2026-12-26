@@ -97,8 +97,8 @@ func Defaults(m Models) []Definition {
 		},
 		{
 			ID: Assistant, Name: "Assistant", Group: "Assistant",
-			Role:          "Répond aux questions de l'utilisateur sur ses documents, ses emails, ses notes et ses tâches, et agit par les outils de Jarvis (créer ou modifier une tâche ou une note, taguer ou commenter un document, archiver un email, marquer un paiement). Il n'a aucun autre outil : ni fichier, ni terminal, ni Internet, et rien pour supprimer, envoyer un email, payer ou créer un ticket. Ce qu'il lit pour répondre part à l'API d'Anthropic.",
-			Model:         "Claude (Claude Code)",
+			Role:          "Répond aux questions de l'utilisateur sur ses documents, ses emails, ses notes et ses tâches, et agit par les outils de Jarvis (créer ou modifier une tâche ou une note, taguer ou commenter un document, archiver un email, marquer un paiement). Il n'a aucun autre outil : ni fichier, ni terminal, ni Internet, et rien pour supprimer, envoyer un email, payer ou créer un ticket. Ce qu'il lit pour répondre part à l'API d'Anthropic seulement avec Claude ; avec un modèle local, rien ne sort de la machine.",
+			Model:         "Au choix de l'utilisateur : Claude (Claude Code) ou un modèle local",
 			Tools:         assistant.ToolNames(),
 			DefaultPrompt: assistant.DefaultInstructions,
 			Placeholders:  []Placeholder{{Name: "date", Meaning: "la date du jour, en toutes lettres"}},

@@ -457,3 +457,35 @@ func TestValidation_ReglageIllisibleRetient(t *testing.T) {
 		t.Errorf("base = %+v, veut retenue", tasks)
 	}
 }
+
+// Le mode validation vaut quel que soit le modèle choisi : une action du
+// modèle local attend elle aussi.
+func TestValidation_LocalModelActionsAreHeld(t *testing.T) {
+	f := newValidationFixture(t)
+	claude := &fakeRunner{script: func(context.Context, Request) (Reply, error) {
+		t.Error("Claude appelé alors que l'utilisateur a choisi le local")
+		return Reply{Text: "x"}, nil
+	}}
+	local := &fakeRunner{script: createTaskScript(f, "Payer le loyer")}
+	f.svc.Models = []ModelOption{
+		{ID: ModelClaude, Label: "Claude", Runner: claude},
+		{ID: ModelLocalDocuments, Label: "Qwen3-8B · local", Local: true, Runner: local},
+	}
+	f.svc.DefaultModel = ModelClaude
+	alice := aliceIn("envA")
+	setValidate(t, f, alice)
+	if err := f.svc.SetModel(alice, ModelLocalDocuments); err != nil {
+		t.Fatal(err)
+	}
+	conv := f.ask(t, alice, "rappelle-moi le loyer")
+	if tasks := f.baseTasks(t, "envA"); len(tasks) != 0 {
+		t.Fatalf("la tâche est déjà dans la base : %+v", tasks)
+	}
+	reply := conv.Messages[1]
+	if reply.Model != "Qwen3-8B · local" || len(reply.Steps) != 1 || !reply.Steps[0].Pending {
+		t.Errorf("réponse = %+v", reply)
+	}
+	if ops := f.pending(t, alice); len(ops) == 0 || !ops[0].Hold {
+		t.Errorf("opérations en attente = %+v", ops)
+	}
+}

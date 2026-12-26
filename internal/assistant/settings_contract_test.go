@@ -33,6 +33,13 @@ func settingsContract(t *testing.T, root SettingsStore, stamp string) {
 	if got, ok, _ := s.Get(ctx); !ok || got.Mode != ModeImmediate {
 		t.Errorf("après un second Set = %+v (le réglage remplace le précédent)", got)
 	}
+	// Le modèle choisi fait l'aller-retour avec le mode.
+	if err := s.Set(ctx, Settings{Mode: ModeValidate, Model: ModelLocalDocuments, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, _ := s.Get(ctx); !ok || got.Mode != ModeValidate || got.Model != ModelLocalDocuments {
+		t.Errorf("modèle après Set = %+v", got)
+	}
 }
 
 // settingsIsolationContract : le réglage est par user et par

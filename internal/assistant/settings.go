@@ -30,10 +30,12 @@ func (m Mode) Valid() bool { return m == ModeImmediate || m == ModeValidate }
 // consignes planifiées.
 type Settings struct {
 	// Env et User : renseignés par le store, jamais par l'appelant.
-	Env       tenancy.EnvID  `bson:"env_id"`
-	User      tenancy.UserID `bson:"user_id"`
-	Mode      Mode           `bson:"mode"`
-	UpdatedAt time.Time      `bson:"updated_at"`
+	Env  tenancy.EnvID  `bson:"env_id"`
+	User tenancy.UserID `bson:"user_id"`
+	Mode Mode           `bson:"mode"`
+	// Model : le modèle choisi (ModelClaude…) ; vide : celui par défaut.
+	Model     string    `bson:"model"`
+	UpdatedAt time.Time `bson:"updated_at"`
 }
 
 // SettingsStore persiste les réglages, un par (environnement, user).
