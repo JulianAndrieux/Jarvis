@@ -245,7 +245,7 @@ func TestThreadView_StaleRunIsShownInterrupted(t *testing.T) {
 	c := assistant.Conversation{ID: "c1", Title: "t", Running: true, RunStartedAt: now.Add(-3 * assistant.DefaultTimeout),
 		Messages: []assistant.Message{{Role: assistant.RoleUser, Text: "q", At: now.Add(-3 * assistant.DefaultTimeout)}},
 		Live:     []assistant.Step{{Tool: "list_tasks", Summary: "Tâches : 2", Link: "//evil.example/x"}}}
-	v := threadView(c, now, assistant.DefaultTimeout)
+	v := threadView(c, now, assistant.DefaultTimeout, nil, nil, nil)
 	if v.Running || len(v.Messages) != 2 || !strings.Contains(v.Messages[1].Error, "interrompue par un redémarrage") {
 		t.Fatalf("vue = %+v", v)
 	}

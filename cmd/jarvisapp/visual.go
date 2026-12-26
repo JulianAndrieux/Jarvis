@@ -68,6 +68,9 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// câblage démarrait le planificateur hors de l'assistant.
 	overrides["assistant-schedules"] = "false"
 	overrides["assistant-schedules-collection"] = "assistant_schedules_check"
+	// Réglages de l'assistant (validation des actions) : une instance de
+	// contrôle ne lit ni n'écrit ceux des vrais users.
+	overrides["assistant-settings-collection"] = "assistant_settings_check"
 	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"

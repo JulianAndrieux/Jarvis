@@ -38,6 +38,9 @@ type Step struct {
 	Failed  bool      `bson:"failed"`
 	Error   string    `bson:"error"`
 	At      time.Time `bson:"at"`
+	// Pending : l'action attend la validation de l'utilisateur (mode
+	// validation) — elle n'est pas encore appliquée.
+	Pending bool `bson:"pending"`
 }
 
 // Message : un tour de la conversation.
@@ -54,6 +57,11 @@ type Message struct {
 	System  string  `bson:"system"`
 	CostUSD float64 `bson:"cost_usd"`
 	Turns   int     `bson:"turns"`
+	// ReplyID : l'identifiant d'une réponse de l'assistant. Les
+	// modifications qu'elle a produites le portent
+	// (changes.Op.Ref = "<conversation>/<ReplyID>") ; vide pour une
+	// question, ou une réponse d'avant ce réglage.
+	ReplyID string `bson:"reply_id"`
 }
 
 // Conversation : un fil avec l'assistant, privé à son auteur.

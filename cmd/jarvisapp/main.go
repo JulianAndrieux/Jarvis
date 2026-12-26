@@ -135,6 +135,7 @@ func main() {
 	assistantCollection := flag.String("assistant-collection", "assistant_conversations", "Collection MongoDB des conversations avec l'assistant")
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
 	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
+	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
 	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
@@ -745,6 +746,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("jarvisapp: assistant : %v", err)
 		}
+		setCtx, cancelSet := context.WithTimeout(context.Background(), 10*time.Second)
+		settingsStore, err := assistant.NewMongoSettingsStore(setCtx, mongoConn, *mongoDB, *assistantSettingsCollection)
+		cancelSet()
+		if err != nil {
+			log.Fatalf("jarvisapp: assistant : réglages : %v", err)
+		}
 		hub := mcp.NewHub()
 		toolsURL, err := hub.Listen(context.Background())
 		if err != nil {
@@ -758,6 +765,10 @@ func main() {
 			Timeout:      *assistantTimeout,
 			Log:          log.Printf,
 			DefaultScope: tenancy.LocalScope(),
+			// Réglage « me faire valider ses actions » : possible seulement si
+			// les actions peuvent attendre dans un changeset.
+			Settings:   settingsStore,
+			Validation: changeset != nil,
 		}
 		log.Printf("jarvisapp: assistant activé (Claude Code %s, outils sur %s)", bin, toolsURL)
 	}

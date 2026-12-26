@@ -120,7 +120,10 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      qu'une question. `--assistant=false` coupe tout,
      `--assistant-schedules=false` les seules consignes planifiées. Claude
      n'a aucun outil intégré (ni fichier, ni terminal, ni web) : seulement
-     les outils de Jarvis.
+     les outils de Jarvis. Ses actions peuvent être **retenues pour
+     validation** (réglage par user et par environnement, onglet
+     Assistant) : elles attendent alors dans le changeset de l'utilisateur
+     jusqu'à ce qu'il les valide.
   10. **Sauvegardes de la base (`internal/backup`, jalon 57) : une archive
      compressée de toute la base (documents, emails, notes, comptes…) peut
      partir chaque soir vers le service cloud choisi par l'utilisateur**,
@@ -3596,6 +3599,85 @@ décisions : `docs/plan-multi-environnement.md`.
     `usageLimit`, `RoleIn`, pages, actions, 404 d'une consigne d'un autre,
     échappement, barre latérale. **Non validé** : le vrai message de
     limite d'usage du CLI, et une vraie exécution planifiée avec Claude.
+
+- **Ticket « Assistant : valider ses actions avant qu'elles s'appliquent »
+  : fait, testé (contrats Mongo passés), en attente de validation
+  utilisateur.**
+  Inspiré des « approvals » d'Atelier : avec `--changeset-auto-commit`
+  (défaut), les actions de l'assistant s'appliquaient aussitôt.
+  - **Réglage par user et par environnement** (onglet Assistant :
+    « les appliquer tout de suite » — défaut, comportement d'avant — ou
+    « me les faire valider ») : `assistant.Settings`/`SettingsStore`,
+    `FakeSettingsStore` et `MongoSettingsStore` (collection
+    `--assistant-settings-collection`, défaut `assistant_settings`, `_id` =
+    environnement/user) sous le même contrat, le contrat d'isolation et la
+    norme « aucune méthode sans portée ». Préférence privée : hors changeset
+    et hors journal. Sans changeset (`--changeset-collection ""`), le mode
+    validation est indisponible (choix grisé, `SetMode` refuse :
+    `ErrValidationUnavailable`). Un réglage illisible (Atlas en panne)
+    retient les actions, par prudence (journalisé).
+  - **Origine d'une opération** : `changes.Op` gagne `By` (`""` humain,
+    `"assistant"`), `Ref` (`<conversation>/<réponse>`) et `Hold` (à valider),
+    tous `omitempty` — un champ absent vaut humain, aucune migration. Posés
+    par le contexte (`changes.WithOrigin`) et recopiés par le `Stager` comme
+    la portée ; le journal garde `By`/`Ref`, jamais `Hold`.
+  - **Commit automatique** : `Committer.CommitWhere(…, !Hold)` — une
+    opération à valider reste en attente, **et avec elle ce qui la suit sur
+    la même entité** (l'appliquer sans elle produirait un conflit, ou une
+    écriture sur une tâche qui n'existe pas encore) : une modification
+    humaine faite sur un élément qui attend une validation attend avec lui.
+    Une opération sans `Hold` suit le même chemin qu'avant : le commit
+    automatique des modifications humaines ne change pas. Le commit manuel
+    (« Commiter tout ») valide tout, `Hold` compris.
+  - **Valider** : `Committer.CommitOps(ids…)` applique, pour chaque entité,
+    le préfixe jusqu'à la dernière opération choisie (valider une
+    modification valide les précédentes du même élément, dont elle dépend —
+    l'interface le dit). **Annuler** : `changes.Discard` — annuler une
+    création emporte ses modifications suivantes (aussi utilisé par
+    « Abandonner » de l'onglet Changements).
+  - **L'assistant est prévenu** : en mode validation, le résultat d'un outil
+    porte `"pending_validation": true` (et `Step.Pending`), le code ajoute
+    `ValidationNotice` aux consignes (pas dans `DefaultInstructions`, que
+    l'utilisateur modifie), et l'historique rappelle « (en attente de
+    validation : …) » au lieu de « (action faite : …) ».
+  - **Trou corrigé** : le serveur MCP appelle les outils avec le contexte de
+    la requête HTTP du CLI, **sans portée** — les services retombaient sur
+    leur portée par défaut (`LocalScope`), donc la promesse du jalon 55
+    (« la portée de celui qui pose la question ») ne tenait que dans les
+    tests. `Service.run` enveloppe désormais chaque outil pour lui imposer
+    la portée du demandeur et l'origine. Sans authentification, rien ne
+    change ; avec plusieurs environnements, c'est la correction d'un bug.
+  - **Limite dite** : `archive_email` et `mark_email_paid` sont des
+    écritures ciblées hors changeset (comme dans l'interface) — **toujours
+    immédiats**, résultat `"applied_now": true`, dit dans la notice et dans
+    la phrase du réglage. Un test de garde classe chaque outil d'action
+    (retenu ou direct) : un nouvel outil le fait échouer tant qu'il n'est
+    pas classé. Les consignes planifiées (jalon 58) suivent le réglage de
+    leur propriétaire. Le journal note une action dès sa mise en attente
+    (comme en commit manuel) : une action annulée y reste.
+  - **Interface** : sous chaque réponse (`Message.ReplyID`), ses
+    modifications en attente — Valider / Annuler par modification, « Valider
+    tout » (cette réponse seulement), lien vers Changements, conflits en
+    place comme dans l'onglet Changements (`POST
+    /assistant/{id}/changes/commit`, `…/{op}/commit`, `…/{op}/discard` ; une
+    opération d'une autre conversation : 404). Onglet Changements : pastille
+    « 🤖 à valider », lien vers la conversation, bouton Valider par
+    opération (`POST /changes/{id}/commit`). Barre latérale : compteur à
+    part « N actions de l'assistant à valider ». L'essai à blanc et la
+    relecture visuelle écrivent dans `assistant_settings_check` (test de
+    garde).
+  - Testé : `changes` (origine, commit automatique qui garde les actions et
+    leur suite, `Commit`/`CommitOps`/`Discard`, cloisonnement ; Mongo :
+    aller-retour de `By`/`Ref`/`Hold`, `-tags=integration`), `assistant`
+    (contrats du réglage, mode validation : non appliqué mais visible de son
+    auteur seul, Valider, Annuler, humain inchangé ; mode immédiat inchangé ;
+    par user et par environnement ; outil appelé sans portée ; garde des
+    outils d'action ; planificateur), `cmd/jarvisapp` (réglage, bloc sous la
+    réponse, Valider / Valider tout / Annuler, conflit, 404, Changements,
+    barre latérale). Contrats Mongo (`MongoSettingsStore`, aller-retour de
+    l'origine dans `MongoChangesetStore`) passés contre la vraie base
+    (`-tags=integration`). **Non validé** : le vrai CLI de Claude face à
+    `pending_validation`.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

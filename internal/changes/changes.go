@@ -79,6 +79,16 @@ type Op struct {
 	// rebase du changeset (jalon 48) ; le journal la garde pour pouvoir
 	// expliquer un conflit après coup.
 	BaseVer int `bson:"base_ver,omitempty"`
+
+	// By : qui a produit l'opération ("" : un humain, ByAssistant :
+	// l'assistant). Un champ absent vaut humain : aucune migration.
+	By string `bson:"by,omitempty"`
+	// Ref : la réponse de l'assistant qui l'a produite
+	// ("<conversation>/<réponse>").
+	Ref string `bson:"ref,omitempty"`
+	// Hold : à valider explicitement ; le commit automatique la laisse en
+	// attente, avec ce qui la suit sur la même entité.
+	Hold bool `bson:"hold,omitempty"`
 }
 
 // JSON encode une valeur pour Before/After. Une valeur inencodable rend

@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
@@ -53,8 +55,64 @@ type Service struct {
 	// DefaultScope : la portée quand le contexte n'en porte pas (choix de
 	// câblage, comme pour les autres services).
 	DefaultScope tenancy.Scope
+	// Settings : les réglages par user et par environnement (nil : toujours
+	// ModeImmediate).
+	Settings SettingsStore
+	// Validation : un changeset est configuré, donc le mode validation est
+	// possible. Sans lui, rien ne peut attendre : ModeImmediate seulement.
+	Validation bool
 
 	wg sync.WaitGroup
+}
+
+// Mode : le réglage de l'assistant pour la portée du contexte
+// (ModeImmediate si rien n'est réglé, ou si la validation est
+// indisponible).
+func (s *Service) Mode(ctx context.Context) (Mode, error) {
+	return s.modeFor(ctx, s.scope(ctx))
+}
+
+func (s *Service) modeFor(ctx context.Context, scope tenancy.Scope) (Mode, error) {
+	if !s.Validation || s.Settings == nil {
+		return ModeImmediate, nil
+	}
+	v, ok, err := s.Settings.For(scope).Get(ctx)
+	if err != nil {
+		return ModeImmediate, err
+	}
+	if !ok || !v.Mode.Valid() {
+		return ModeImmediate, nil
+	}
+	return v.Mode, nil
+}
+
+// SetMode enregistre le réglage pour la portée du contexte.
+func (s *Service) SetMode(ctx context.Context, m Mode) error {
+	if !m.Valid() {
+		return fmt.Errorf("assistant: mode inconnu %q", m)
+	}
+	if m == ModeValidate && !s.Validation {
+		return ErrValidationUnavailable
+	}
+	if s.Settings == nil {
+		if m == ModeImmediate {
+			return nil
+		}
+		return ErrValidationUnavailable
+	}
+	return s.Settings.For(s.scope(ctx)).Set(ctx, Settings{Mode: m, UpdatedAt: s.now()})
+}
+
+// holds : les actions de cette réponse attendent-elles une validation ? Un
+// réglage illisible retient, par prudence : ne pas appliquer en silence ce
+// que l'utilisateur a peut-être demandé de valider.
+func (s *Service) holds(ctx context.Context, scope tenancy.Scope) bool {
+	m, err := s.modeFor(ctx, scope)
+	if err != nil {
+		s.logf("assistant: réglage illisible (%v) : les actions attendront une validation", err)
+		return s.Validation
+	}
+	return m == ModeValidate
 }
 
 func (s *Service) now() time.Time {
@@ -221,6 +279,20 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	}
 	system = Instructions(system, s.now())
 
+	// L'origine des modifications de cette réponse : l'assistant, cette
+	// réponse, et — en mode validation — à valider explicitement.
+	replyID, idErr := newID()
+	if idErr != nil {
+		s.logf("assistant: %v", idErr)
+	}
+	sctx, scancel := context.WithTimeout(base, 15*time.Second)
+	hold := s.holds(sctx, scope)
+	scancel()
+	if hold {
+		system += "\n\n" + ValidationNotice
+	}
+	origin := changes.Origin{By: changes.ByAssistant, Ref: id + "/" + replyID, Hold: hold}
+
 	var mu sync.Mutex
 	var steps []Step
 	record := func(st Step) {
@@ -234,10 +306,10 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 		}
 	}
 
-	reply, err := s.run(base, store, id, system, record)
+	reply, err := s.run(base, scope, origin, store, id, system, record)
 
 	mu.Lock()
-	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system}
+	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID}
 	mu.Unlock()
 	switch {
 	case err != nil:
@@ -258,7 +330,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-func (s *Service) run(base context.Context, store Store, id, system string, record func(Step)) (reply Reply, err error) {
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, id, system string, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -276,6 +348,17 @@ func (s *Service) run(base context.Context, store Store, id, system string, reco
 	var tools []mcp.Tool
 	if s.Tools != nil {
 		tools = s.Tools.Tools(record)
+	}
+	// En production, le serveur MCP appelle les outils avec le contexte de
+	// la requête HTTP du CLI, qui ne porte aucune portée : sans cette
+	// enveloppe, les services retomberaient sur leur portée par défaut, pas
+	// sur celle du demandeur. Elle impose aussi l'origine (l'assistant,
+	// cette réponse, à valider ou non).
+	for i := range tools {
+		call := tools[i].Call
+		tools[i].Call = func(ctx context.Context, raw json.RawMessage) (string, error) {
+			return call(changes.WithOrigin(tenancy.WithScope(ctx, scope), origin), raw)
+		}
 	}
 	reply, err = s.Runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
 	if err != nil && ctx.Err() == context.DeadlineExceeded {

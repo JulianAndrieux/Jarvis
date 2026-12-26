@@ -55,6 +55,30 @@ func TestMongoScheduleStore_Contract(t *testing.T) {
 	scheduleStoreContract(t, s, s.Directory(), time.Now().Format("150405.000000"))
 }
 
+func mongoSettingsStore(t *testing.T) *MongoSettingsStore {
+	t.Helper()
+	uri := os.Getenv("MONGO_URI")
+	if uri == "" {
+		t.Skip("MONGO_URI non défini, test ignoré")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := NewMongoSettingsStore(ctx, uri, "jarvis", "assistant_settings_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Même contrat que FakeSettingsStore, contre Atlas.
+func TestMongoSettingsStore_Contract(t *testing.T) {
+	settingsContract(t, mongoSettingsStore(t), time.Now().Format("150405.000000"))
+}
+
+func TestMongoSettingsStore_Isolation(t *testing.T) {
+	settingsIsolationContract(t, mongoSettingsStore(t), time.Now().Format("150405.000000"))
+}
+
 func TestMongoScheduleStore_Isolation(t *testing.T) {
 	s := mongoScheduleStore(t)
 	scheduleIsolationContract(t, s, s.Directory(), time.Now().Format("150405.000000"))

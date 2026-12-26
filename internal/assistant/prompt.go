@@ -96,7 +96,10 @@ func pastEntry(m Message) string {
 		b.WriteString(clip(m.Text, pastMessageChars))
 	}
 	for _, st := range m.Steps {
-		if st.Action && !st.Failed {
+		switch {
+		case st.Action && !st.Failed && st.Pending:
+			fmt.Fprintf(&b, "\n(en attente de validation : %s — %s)", st.Summary, st.Link)
+		case st.Action && !st.Failed:
 			fmt.Fprintf(&b, "\n(action faite : %s — %s)", st.Summary, st.Link)
 		}
 	}

@@ -31,6 +31,9 @@ type SidebarView struct {
 	// compteur permanent, parce qu'un changeset oublié est invisible de
 	// tous — y compris de son auteur.
 	Pending int
+	// ToValidate : actions de l'assistant en attente de ma validation
+	// (comptées à part : elles ne sont ni en conflit ni oubliées).
+	ToValidate int
 	// AutoCommit : commit automatique actif — ce qui reste en attente est
 	// en conflit, pas privé.
 	AutoCommit bool

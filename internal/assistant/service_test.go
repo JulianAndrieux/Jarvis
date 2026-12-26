@@ -244,6 +244,21 @@ func TestService_InstructionsAreReadAtEachAnswer(t *testing.T) {
 	}
 }
 
+// Une action retenue pour validation n'est pas rappelée comme faite.
+func TestPrompt_ActionEnAttenteDite(t *testing.T) {
+	msgs := []Message{
+		{Role: RoleUser, Text: "Crée une tâche."},
+		{Role: RoleAssistant, Text: "En attente de ta validation.", Steps: []Step{
+			{Tool: "create_task", Summary: "Tâche créée : Payer Acme", Link: "/tasks", Action: true, Pending: true},
+		}},
+		{Role: RoleUser, Text: "Merci."},
+	}
+	p := Prompt(msgs)
+	if !strings.Contains(p, "(en attente de validation : Tâche créée : Payer Acme — /tasks)") || strings.Contains(p, "action faite") {
+		t.Errorf("demande :\n%s", p)
+	}
+}
+
 func TestPrompt_CarriesHistoryAndPastActions(t *testing.T) {
 	msgs := []Message{
 		{Role: RoleUser, Text: "Qu'ai-je à payer ?"},

@@ -14,6 +14,8 @@ type AssistantStep struct {
 	Action bool
 	Failed bool
 	Error  string
+	// Pending : l'action a été soumise à ma validation (mode validation).
+	Pending bool
 }
 
 // AssistantMessage : un tour de la conversation.
@@ -25,6 +27,10 @@ type AssistantMessage struct {
 	When  string
 	// Cost : coût rapporté par Claude Code pour cette réponse ("" : inconnu).
 	Cost string
+	// ReplyID : l'identifiant de la réponse ; Pending : ses modifications
+	// encore en attente de ma validation (conflits compris).
+	ReplyID string
+	Pending []PendingEntry
 }
 
 // AssistantThread : une conversation, prête à afficher.
@@ -61,6 +67,11 @@ type AssistantView struct {
 	SchedulesOn  bool
 	Schedules    []AssistantScheduleRow
 	ScheduleForm AssistantScheduleForm
+	// Mode : le réglage des actions ("immediate" ou "validate") ;
+	// ValidationAvailable : un changeset est configuré (sans lui, rien ne
+	// peut attendre une validation).
+	Mode                string
+	ValidationAvailable bool
 }
 
 // AssistantScheduleRow : une consigne planifiée dans la liste.
@@ -190,6 +201,43 @@ templ assistantStyle() {
 		.assistant-steps details summary {
 			cursor: pointer;
 			color: var(--muted);
+		}
+		.assistant-settings {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.5rem 1.2rem;
+			margin: 1rem 0;
+		}
+		.assistant-settings p {
+			flex-basis: 100%;
+			margin: 0;
+			font-size: 0.85rem;
+		}
+		.assistant-pending {
+			margin-top: 0.8rem;
+			padding: 0.6rem 0.8rem;
+			border-radius: var(--radius);
+			background: var(--accent-soft);
+			font-size: 0.9rem;
+		}
+		.assistant-pending .row {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 1rem;
+		}
+		.assistant-pending ul {
+			list-style: none;
+			padding: 0;
+			margin: 0.5rem 0;
+		}
+		.assistant-pending li {
+			padding: 0.25rem 0;
+		}
+		.assistant-pending li form {
+			display: inline-block;
+			margin-left: 0.4rem;
 		}
 		.schedule-form textarea {
 			min-height: 4rem;
@@ -328,6 +376,72 @@ templ AssistantSchedulePage(f AssistantScheduleForm) {
 	}
 }
 
+// assistantSettings : appliquer les actions de l'assistant tout de suite,
+// ou me les faire valider.
+templ assistantSettings(v AssistantView) {
+	<form class="card assistant-settings" method="post" action="/assistant/settings">
+		<strong>Actions de l'assistant</strong>
+		<label>
+			<input type="radio" name="mode" value="immediate" checked?={ v.Mode != "validate" }/>
+			les appliquer tout de suite
+		</label>
+		<label>
+			if v.ValidationAvailable {
+				<input type="radio" name="mode" value="validate" checked?={ v.Mode == "validate" }/>
+			} else {
+				<input type="radio" name="mode" value="validate" disabled/>
+			}
+			me les faire valider
+		</label>
+		<button type="submit" class="button">Enregistrer</button>
+		<p class="muted">
+			Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents)
+			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements.
+			Archiver un email et le marquer payé s'appliquent toujours tout de suite.
+			if !v.ValidationAvailable {
+				<br/>Validation indisponible : aucun changeset n'est configuré (--changeset-collection).
+			}
+		</p>
+	</form>
+}
+
+// assistantPending : sous une réponse, ses modifications qui attendent ma
+// validation.
+templ assistantPending(convID string, m AssistantMessage) {
+	if len(m.Pending) > 0 {
+		<div class="assistant-pending">
+			<div class="row">
+				<strong>⏳ { plural(len(m.Pending), "modification", "modifications") } en attente de ta validation</strong>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/commit") }>
+					<input type="hidden" name="reply" value={ m.ReplyID }/>
+					<button type="submit" class="button-primary">Valider tout</button>
+				</form>
+			</div>
+			<ul>
+				for _, e := range m.Pending {
+					<li>
+						<span class="muted">{ e.Kind }</span>
+						if e.Href != "" {
+							<a href={ templ.SafeURL(e.Href) }>{ e.Label }</a>
+						} else {
+							{ e.Label }
+						}
+						— { e.What }
+						<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/" + e.ID + "/commit") } title="Valide aussi les modifications précédentes de cet élément">
+							<button type="submit" class="button">Valider</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/" + e.ID + "/discard") }>
+							<button type="submit" class="button-ghost">Annuler</button>
+						</form>
+						@conflictInline(e)
+					</li>
+				}
+			</ul>
+			<a href="/changes">Voir dans Changements</a>
+		</div>
+	}
+}
+
 templ AssistantPage(v AssistantView) {
 	@Layout("Assistant", "assistant") {
 		@assistantStyle()
@@ -348,6 +462,7 @@ templ AssistantPage(v AssistantView) {
 					<button type="submit" class="button-primary">Demander</button>
 				</div>
 			</form>
+			@assistantSettings(v)
 			<section>
 				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
 				if len(v.Conversations) == 0 {
@@ -412,6 +527,7 @@ templ AssistantThreadFragment(t AssistantThread) {
 						@markdown(m.Text)
 					}
 					@assistantSteps(m.Steps)
+					@assistantPending(t.ID, m)
 					<div class="when">
 						{ m.When }
 						if m.Cost != "" {
@@ -483,13 +599,18 @@ templ assistantStep(s AssistantStep) {
 		if s.Failed {
 			⚠ { s.Summary } : { s.Error }
 		} else {
-			if s.Action {
-				✓ 
+			if s.Action && s.Pending {
+				⏳
+			} else if s.Action {
+				✓
 			}
 			if s.Link != "" {
 				<a href={ templ.SafeURL(s.Link) }>{ s.Summary }</a>
 			} else {
 				{ s.Summary }
+			}
+			if s.Action && s.Pending {
+				<span class="muted"> — soumise à ta validation</span>
 			}
 		}
 	</li>

@@ -69,7 +69,8 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	v.Payments, v.PaymentsMore = buildPayments(now, toPay)
 	v.Briefs = s.sidebarBriefs(r)
 	v.Markets = s.sidebarMarkets(r)
-	v.Pending, v.AutoCommit = s.pendingCount(r), s.AutoCommit
+	v.Pending, v.ToValidate = s.pendingCount(r)
+	v.AutoCommit = s.AutoCommit
 	v.Envs, v.CurrentEnv = s.envOptions(r)
 	w.Header().Set("Cache-Control", "no-store")
 	renderPage(w, r, http.StatusOK, templates.Sidebar(v), "sidebar")

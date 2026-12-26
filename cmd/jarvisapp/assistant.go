@@ -11,6 +11,8 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 // Jalon 55 : l'assistant — une conversation où Claude cherche et agit dans
@@ -19,6 +21,12 @@ import (
 func (s *Server) assistantRoutes(r chi.Router) {
 	r.Get("/assistant", s.handleAssistant)
 	r.Post("/assistant", s.handleAssistantStart)
+	// Déclarée avant /assistant/{id}/… : chi préfère de toute façon le
+	// segment statique, mais l'ordre dit l'intention.
+	r.Post("/assistant/settings", s.handleAssistantSettings)
+	r.Post("/assistant/{id}/changes/commit", s.handleAssistantCommitReply)
+	r.Post("/assistant/{id}/changes/{op}/commit", s.handleAssistantCommitOp)
+	r.Post("/assistant/{id}/changes/{op}/discard", s.handleAssistantDiscardOp)
 	r.Get("/assistant/{id}", s.handleAssistantConversation)
 	r.Get("/assistant/{id}/thread", s.handleAssistantThread)
 	r.Post("/assistant/{id}/messages", s.handleAssistantAsk)
@@ -40,7 +48,12 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-	v := templates.AssistantView{Error: errMsg, Draft: draft}
+	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation}
+	mode, err := s.Assistant.Mode(r.Context())
+	if err != nil {
+		return templates.AssistantView{}, err
+	}
+	v.Mode = string(mode)
 	for _, c := range list {
 		v.Conversations = append(v.Conversations, templates.AssistantConvRow{
 			ID: c.ID, Title: c.Title, When: c.UpdatedAt.Local().Format("02/01 15:04"),
@@ -98,13 +111,155 @@ func (s *Server) assistantThread(w http.ResponseWriter, r *http.Request) (templa
 		return templates.AssistantThread{}, false
 	}
 	s.markScheduleSeen(r, conv)
-	return threadView(conv, time.Now(), s.Assistant.BusyLimit()), true
+	return s.threadWithPending(w, r, conv, nil)
+}
+
+// threadWithPending : la conversation, avec sous chaque réponse ses
+// modifications en attente (conflicts : ceux du commit qui vient d'avoir
+// lieu).
+func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv assistant.Conversation, conflicts map[string]changes.Conflict) (templates.AssistantThread, bool) {
+	pending, err := s.assistantPendingOps(r, conv.ID)
+	if err != nil {
+		serverError(w, err)
+		return templates.AssistantThread{}, false
+	}
+	var tree *webapp.FolderTree
+	if len(pending) > 0 {
+		tree = s.folderTree(r)
+	}
+	return threadView(conv, time.Now(), s.Assistant.BusyLimit(), pending, tree, conflicts), true
+}
+
+// assistantPendingOps : mes opérations en attente produites par cette
+// conversation.
+func (s *Server) assistantPendingOps(r *http.Request, convID string) ([]changes.Op, error) {
+	ops, err := s.pendingOps(r)
+	if err != nil {
+		return nil, err
+	}
+	var out []changes.Op
+	for _, op := range ops {
+		if assistantConvOf(op) == convID {
+			out = append(out, op)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) handleAssistantSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.assistantEnabled(w, r) {
+		return
+	}
+	if err := s.Assistant.SetMode(r.Context(), assistant.Mode(r.FormValue("mode"))); err != nil {
+		v, lerr := s.assistantView(r, err.Error(), "")
+		if lerr != nil {
+			serverError(w, lerr)
+			return
+		}
+		renderPage(w, r, http.StatusBadRequest, templates.AssistantPage(v), "assistant")
+		return
+	}
+	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+}
+
+// assistantOps : la conversation de l'URL et mes opérations en attente
+// qu'elle a produites ; ok=false : la réponse (404 ou erreur) est écrite.
+func (s *Server) assistantOps(w http.ResponseWriter, r *http.Request) (assistant.Conversation, []changes.Op, bool) {
+	if !s.assistantEnabled(w, r) || s.changesetOff(w, r) {
+		return assistant.Conversation{}, nil, false
+	}
+	conv, ok, err := s.Assistant.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		serverError(w, err)
+		return assistant.Conversation{}, nil, false
+	}
+	if !ok {
+		http.NotFound(w, r)
+		return assistant.Conversation{}, nil, false
+	}
+	ops, err := s.assistantPendingOps(r, conv.ID)
+	if err != nil {
+		serverError(w, err)
+		return assistant.Conversation{}, nil, false
+	}
+	return conv, ops, true
+}
+
+// commitAndRender valide les opérations ids et réaffiche la conversation,
+// les conflits en place.
+func (s *Server) commitAndRender(w http.ResponseWriter, r *http.Request, conv assistant.Conversation, ids []string) {
+	res, err := s.Committer.CommitOps(r.Context(), scopeOf(r), ids...)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if t, ok := s.threadWithPending(w, r, conv, conflictMap(res)); ok {
+		renderPage(w, r, http.StatusOK, templates.AssistantConversationPage(t), "assistant conversation")
+	}
+}
+
+// handleAssistantCommitReply : « Valider tout » d'une réponse — ses
+// modifications, et seulement elles.
+func (s *Server) handleAssistantCommitReply(w http.ResponseWriter, r *http.Request) {
+	conv, ops, ok := s.assistantOps(w, r)
+	if !ok {
+		return
+	}
+	ref := conv.ID + "/" + r.FormValue("reply")
+	var ids []string
+	for _, op := range ops {
+		if op.Ref == ref {
+			ids = append(ids, op.ID)
+		}
+	}
+	s.commitAndRender(w, r, conv, ids)
+}
+
+// opOf : l'opération de l'URL, si elle vient de cette conversation.
+func opOf(w http.ResponseWriter, r *http.Request, ops []changes.Op) (changes.Op, bool) {
+	id := chi.URLParam(r, "op")
+	for _, op := range ops {
+		if op.ID == id {
+			return op, true
+		}
+	}
+	http.NotFound(w, r)
+	return changes.Op{}, false
+}
+
+func (s *Server) handleAssistantCommitOp(w http.ResponseWriter, r *http.Request) {
+	conv, ops, ok := s.assistantOps(w, r)
+	if !ok {
+		return
+	}
+	op, ok := opOf(w, r, ops)
+	if !ok {
+		return
+	}
+	s.commitAndRender(w, r, conv, []string{op.ID})
+}
+
+func (s *Server) handleAssistantDiscardOp(w http.ResponseWriter, r *http.Request) {
+	conv, ops, ok := s.assistantOps(w, r)
+	if !ok {
+		return
+	}
+	op, ok := opOf(w, r, ops)
+	if !ok {
+		return
+	}
+	scope := scopeOf(r)
+	if _, err := changes.Discard(r.Context(), s.Changeset, scope.Env, scope.User, op.ID); err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/assistant/"+conv.ID, http.StatusSeeOther)
 }
 
 func stepViews(steps []assistant.Step) []templates.AssistantStep {
 	out := make([]templates.AssistantStep, 0, len(steps))
 	for _, st := range steps {
-		v := templates.AssistantStep{Summary: st.Summary, Action: st.Action, Failed: st.Failed, Error: st.Error}
+		v := templates.AssistantStep{Summary: st.Summary, Action: st.Action, Failed: st.Failed, Error: st.Error, Pending: st.Pending}
 		// Un lien vient des outils de Jarvis ; par prudence, seul un chemin
 		// local est rendu cliquable.
 		if localBack(st.Link, "") != "" {
@@ -115,12 +270,22 @@ func stepViews(steps []assistant.Step) []templates.AssistantStep {
 	return out
 }
 
-// threadView : la conversation prête à afficher.
-func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration) templates.AssistantThread {
+// threadView : la conversation prête à afficher. pending : mes opérations
+// en attente produites par cette conversation, rattachées à la réponse qui
+// les a produites.
+func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration, pending []changes.Op, tree *webapp.FolderTree, conflicts map[string]changes.Conflict) templates.AssistantThread {
 	t := templates.AssistantThread{ID: c.ID, Title: c.Title, Running: c.Active(now, busyLimit)}
 	for _, m := range c.Messages {
 		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error,
-			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04")}
+			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04"), ReplyID: m.ReplyID}
+		if m.ReplyID != "" {
+			ref := c.ID + "/" + m.ReplyID
+			for _, op := range pending {
+				if op.Ref == ref {
+					v.Pending = append(v.Pending, pendingEntry(op, tree, conflicts))
+				}
+			}
+		}
 		if m.CostUSD > 0 {
 			v.Cost = strings.Replace(fmt.Sprintf("≈ %.2f $", m.CostUSD), ".", ",", 1)
 		}

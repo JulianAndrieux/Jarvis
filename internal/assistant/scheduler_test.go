@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
@@ -559,5 +560,39 @@ func TestScheduler_RunTicksAtStart(t *testing.T) {
 	<-done
 	if f.calls() != 1 {
 		t.Errorf("%d appels au démarrage", f.calls())
+	}
+}
+
+// Une consigne planifiée suit le réglage de son propriétaire : en mode
+// validation, ce qu'elle fait faire attend sa validation.
+func TestScheduler_ModeValidationRetientLesActions(t *testing.T) {
+	loc := lux(t)
+	f := newSchedFixture(t, at(loc, 2026, 12, 24, 6, 0))
+	staged := changes.NewFakeChangesetStore()
+	base := f.notes.Store
+	committer := &changes.Committer{Staged: staged, Appliers: []changes.Applier{notes.Applier{Base: base}}}
+	f.notes.Staged, f.notes.Stager = staged, &changes.Stager{Store: staged, AutoCommit: committer}
+	f.sch.Service.Settings, f.sch.Service.Validation = NewFakeSettingsStore(), true
+	f.runner.script = func(ctx context.Context, req Request) (Reply, error) {
+		_, err := callTool(ctx, req, "create_task", `{"title":"Payer Acme"}`)
+		return Reply{Text: "En attente de ta validation."}, err
+	}
+	s := f.create(t, "Prépare mes paiements", morning)
+	if err := f.sch.Service.SetMode(aliceCtx(), ModeValidate); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.set(at(loc, 2026, 12, 24, 7, 30))
+	if n := f.sch.Tick(context.Background()); n != 1 {
+		t.Fatalf("Tick = %d", n)
+	}
+	if got := f.get(t, s.ID); got.LastRun == nil || got.LastRun.Status != RunOK {
+		t.Fatalf("dernière exécution = %+v", got.LastRun)
+	}
+	if l, _ := base.For(tenancy.Scope{Env: "envA"}).ListTasks(context.Background(), notes.TaskQuery{}); len(l) != 0 {
+		t.Errorf("base = %+v, veut la tâche retenue", l)
+	}
+	ops, _ := staged.Pending(context.Background(), "envA", "alice")
+	if len(ops) == 0 || !ops[0].Hold || ops[0].By != changes.ByAssistant {
+		t.Errorf("en attente = %+v", ops)
 	}
 }
