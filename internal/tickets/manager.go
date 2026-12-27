@@ -64,6 +64,16 @@ type Manager struct {
 	// ont réussi ; sinon le diff attend sa validation.
 	Autopilot bool
 
+	// AutoRetry : relances automatiques, par la relève, d'un ticket en
+	// échec sans progrès (budget rendu quand il franchit une étape) ;
+	// 0 : désactivées.
+	AutoRetry int
+	// RetryDelay : délai avant la première relance, compté depuis l'échec,
+	// doublé à chaque relance (0 : 10 min).
+	RetryDelay time.Duration
+	// Now : horloge des relances (nil : time.Now).
+	Now func() time.Time
+
 	// deployMu : un seul Deployer.Deploy à la fois, même sans Gate.
 	deployMu sync.Mutex
 }
@@ -187,8 +197,10 @@ func (m *Manager) SetAgent(ctx context.Context, id string, agent AgentKind) erro
 	return nil
 }
 
-// PickUp lance l'analyse du plus ancien brouillon, si aucun ticket n'est
-// en cours (analyse, développement, déploiement) — la relève automatique.
+// PickUp, si aucun ticket n'est en cours (analyse, développement,
+// déploiement) — la relève automatique : relance d'abord le plus ancien
+// ticket en échec dont la relance automatique est due (AutoRetry), sinon
+// lance l'analyse du plus ancien brouillon. Un seul ticket par passage.
 // Retourne l'identifiant du ticket lancé ("" : rien à faire).
 func (m *Manager) PickUp(ctx context.Context) (string, error) {
 	all, err := m.Store.List(ctx, "")
@@ -196,12 +208,21 @@ func (m *Manager) PickUp(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var oldest *Ticket
+	var failed []Ticket
 	for i := range all {
 		if all[i].Status.Active() {
 			return "", nil
 		}
+		if all[i].Status == Failed {
+			failed = append(failed, all[i])
+		}
 		if all[i].Status == Draft && (oldest == nil || all[i].CreatedAt.Before(oldest.CreatedAt)) {
 			oldest = &all[i]
+		}
+	}
+	if m.AutoRetry > 0 && len(failed) > 0 {
+		if id, err := m.retryFailed(ctx, failed); id != "" || err != nil {
+			return id, err
 		}
 	}
 	if oldest == nil {
@@ -220,7 +241,7 @@ func (m *Manager) RunPickUp(ctx context.Context, interval time.Duration) {
 		if id, err := m.PickUp(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "tickets: relève : %v\n", err)
 		} else if id != "" {
-			fmt.Fprintf(os.Stderr, "tickets: relève : ticket %s lancé\n", id)
+			fmt.Fprintf(os.Stderr, "tickets: relève : ticket %s lancé (ou relancé)\n", id)
 		}
 		select {
 		case <-ctx.Done():
@@ -256,11 +277,19 @@ func (m *Manager) StartAnalysis(ctx context.Context, id string) error {
 }
 
 func (m *Manager) startAnalysis(ctx context.Context, id, label string) error {
+	return m.startAnalysisWith(ctx, id, label, func(t Ticket) AnalysisRequest {
+		return AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance}
+	})
+}
+
+// startAnalysisWith : la transition vers l'analyse, puis l'analyse en
+// arrière-plan avec la requête construite à partir du ticket.
+func (m *Manager) startAnalysisWith(ctx context.Context, id, label string, req func(Ticket) AnalysisRequest) error {
 	t, err := m.transition(ctx, id, Analyzing, label)
 	if err != nil {
 		return err
 	}
-	go m.analyze(t, AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance})
+	go m.analyze(t, req(t))
 	return nil
 }
 
@@ -303,6 +332,10 @@ func (m *Manager) canDevelop(t Ticket) bool {
 // StartDevelopment lance (ou relance) le développement d'un ticket au
 // plan validé ; feedback (facultatif) est transmis à l'agent.
 func (m *Manager) StartDevelopment(ctx context.Context, id, feedback string) error {
+	return m.startDevelopment(ctx, id, feedback, "Développement lancé")
+}
+
+func (m *Manager) startDevelopment(ctx context.Context, id, feedback, label string) error {
 	current, ok, err := m.Store.Get(ctx, id)
 	if err != nil {
 		return err
@@ -313,7 +346,7 @@ func (m *Manager) StartDevelopment(ctx context.Context, id, feedback string) err
 	if !m.canDevelop(current) {
 		return fmt.Errorf("tickets: le développement automatique n'est pas configuré")
 	}
-	t, err := m.transition(ctx, id, Developing, "Développement lancé")
+	t, err := m.transition(ctx, id, Developing, label)
 	if err != nil {
 		return err
 	}

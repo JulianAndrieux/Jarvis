@@ -31,6 +31,7 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 		"deploy":             "false",
 		"deploy-marker":      filepath.Join(os.TempDir(), "jarvis-visualcheck.json"),
 		"ticket-pickup":      "0",
+		"ticket-auto-retry":  "0",
 	}))
 }
 
