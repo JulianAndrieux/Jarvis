@@ -26,6 +26,22 @@ func TestVisualArgs_Isolated(t *testing.T) {
 	}
 }
 
+// Ticket « Version iPhone » : une instance de contrôle n'est jamais
+// exposée par l'adresse publique (elle journaliserait une adresse qui ne
+// la sert pas, et l'option exige l'authentification, vidée ici).
+func TestCheckArgs_NeverPublic(t *testing.T) {
+	current := []string{"--addr", "127.0.0.1:8090", "--public-url", "https://jarvis.tail1234.ts.net"}
+	for name, got := range map[string][]string{
+		"visual": visualArgs(current, "127.0.0.1:9999", "jobs", "tickets"),
+		"smoke":  smokeArgs(current, "127.0.0.1:9999", "jobs", "tickets"),
+	} {
+		joined := strings.Join(got, " ")
+		if !strings.Contains(joined, "--public-url=") || strings.Contains(joined, "ts.net") {
+			t.Errorf("%s : l'adresse publique doit être vidée : %s", name, joined)
+		}
+	}
+}
+
 // L'essai à blanc d'un déploiement : même isolement (jamais la boîte mail,
 // ni les modèles, ni les vraies collections). Le tableau de bord (ticket
 // "Revoir ordre des sections") lit désormais notes et tâches : elles sont

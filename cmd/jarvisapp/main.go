@@ -146,6 +146,7 @@ func main() {
 	agentDev := flag.Bool("agent-dev", true, "Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire)")
 	worktreesDir := flag.String("worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
 	deployOn := flag.Bool("deploy", true, "Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev)")
+	publicURL := flag.String("public-url", "", "Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)")
 	authConfig := flag.String("auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")
 	accountsPrefix := flag.String("accounts-prefix", "accounts_", "Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions)")
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
@@ -833,6 +834,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
+	// Adresse publique (ticket « Version iPhone ») : refusée sans
+	// authentification, sinon tout appareil qui atteint le proxy entrerait.
+	srv.Public, err = checkPublicURL(*publicURL, hasAuth)
+	if err != nil {
+		log.Fatalf("jarvisapp: %v", err)
+	}
 	if hasAuth {
 		if loose, err := accounts.InsecurePermissions(*authConfig); err == nil && loose {
 			log.Printf("jarvisapp: ATTENTION — %s est lisible par d'autres utilisateurs : chmod 600 (il contient le secret du client OAuth)", *authConfig)
@@ -856,8 +863,14 @@ func main() {
 		if authCfg.ClientID != "" {
 			srv.OAuth = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, "http://"+loopbackAddr(*addr)+"/auth/callback")
 			log.Printf("jarvisapp: authentification Google active (%s)", authCfg)
+			if srv.Public.Enabled() {
+				srv.OAuthPublic = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, srv.Public.Callback())
+			}
 		} else {
 			log.Printf("jarvisapp: authentification active sans Google (%s) : seul le lien de secours du propriétaire ouvre une session", authCfg)
+		}
+		if srv.Public.Enabled() {
+			log.Printf("jarvisapp: accessible aussi par %s (ajoute %s aux URI de redirection du client OAuth Google)", srv.Public.Origin, srv.Public.Callback())
 		}
 		// Le lien de secours : se connecter par Google demande Internet, et
 		// une panne du fournisseur ne doit pas interdire d'ouvrir une

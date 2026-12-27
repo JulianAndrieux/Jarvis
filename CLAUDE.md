@@ -140,6 +140,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      si la base locale est injoignable au démarrage — les exceptions 2 à 4
      restent donc vraies (les mêmes données sont dans Atlas).
      Installation et restauration : `docs/base-locale.md`.
+  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
+     iPhone ») : les pages transitent de la machine vers les appareils du
+     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
+     L'application écoute toujours sur `127.0.0.1`. Le serveur de
+     coordination de Tailscale ne voit que des métadonnées (appareils,
+     clés). **Rien ne change tant que l'option est vide** ; elle est
+     refusée sans authentification. Mise en place : `docs/iphone.md`.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -388,7 +395,10 @@ environnement et aucun écran de connexion), `--accounts-prefix`
 modifications, onglet Activité), `--changeset-collection` (modifications
 en attente de commit, onglet Changements ; vide = écritures directes),
 `--watch-env` (environnement auquel appartiennent les fichiers déposés
-dans `--watch-dir`). La clé qui chiffre les identifiants de services tiers
+dans `--watch-dir`), `--public-url` (adresse HTTPS d'un proxy TLS local —
+Tailscale Serve — par laquelle l'application est aussi atteinte, depuis
+l'iPhone ; vide = désactivé, exige l'authentification ; `public_url` dans
+`launcher.json`). La clé qui chiffre les identifiants de services tiers
 est `~/.jarvis/secret.key` (créée au premier démarrage, 0600) — la perdre
 rend le mot de passe de la boîte mail illisible, il faudra le ressaisir.
 
@@ -3725,6 +3735,43 @@ décisions : `docs/plan-multi-environnement.md`.
     size has been exceeded », rendu tel quel) ; piste si c'est le cas :
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
+
+- **Ticket « Version iPhone » : fait, testé sans iPhone, en attente de
+  validation utilisateur.** Une application web installable (PWA), pas une
+  app native : même code Go, mêmes pages (une app Swift serait une seconde
+  base de code, sans test Go, impossible à construire sur l'hôte Linux).
+  - **Accès** : Tailscale Serve sur la machine termine le TLS et relaie
+    vers `127.0.0.1:8090` (exception 11). `internal/publicurl` valide
+    `--public-url` (https, sans chemin, requête, fragment ni identifiants).
+    Trois endroits cassaient derrière un proxy TLS, corrigés : contrôle
+    d'origine (`webguard.Allow` accepte des origines en plus,
+    `Guard.ExtraOrigins` ; `Sec-Fetch-Site` décide toujours seul quand il
+    est là), cookies (`Server.secureCookie` : TLS ou hôte public), et
+    connexion Google (`Server.oauthFor` : adresse de retour publique si la
+    connexion a commencé par l'hôte public — Google exige la même au départ
+    et à l'échange). Se fier à `r.Host` n'est sûr que parce que l'écoute
+    reste sur `127.0.0.1`. Refusé sans authentification ; vidé dans les
+    instances de contrôle (test de garde) ; `public_url` dans le lanceur.
+  - **Installation** : balises PWA (`templates.PWAHead`, partagé avec la
+    connexion), manifeste `/manifest.webmanifest` et icônes
+    `/app-icon/{180,192,512}.png` publics (iOS va chercher l'icône sans
+    cookie ; liste blanche des tailles), dessinées par `internal/appicon`
+    (dégradé de la marque et « J » en rectangles, bibliothèque standard).
+    **Aucun service worker** : les pages portent des données privées.
+  - **Écran de téléphone** (tout sous 700 px, le bureau ne change pas) :
+    barre d'onglets en bas (Accueil, Assistant, Tâches, Emails, Documents,
+    « ⋯ Plus » vers la barre des sections), marges de sécurité de l'iPhone,
+    champs à 16 px (sinon iOS zoome) ; sous 1000 px, la barre latérale
+    devient un tiroir ouvert par ☰ (elle disparaissait sans recours).
+  - Testé : `publicurl`, `webguard`, `appicon`, `launcher`,
+    `cmd/jarvisapp` (cookies, adresse de retour au départ et à l'échange,
+    origine publique acceptée et autres refusées, norme inter-site
+    rejouée avec l'adresse publique, routes publiques, manifeste, icônes,
+    balises, barre du bas, tiroir). **Non validé** : un vrai iPhone, un vrai
+    Tailscale Serve, la connexion Google par l'adresse publique (l'URI est à
+    ajouter dans la console Google), et un rendu visuel en largeur de
+    téléphone. Limites (pas de mode hors ligne, pas de notifications) :
+    `docs/iphone.md`.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

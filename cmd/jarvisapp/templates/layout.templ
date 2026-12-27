@@ -5,7 +5,7 @@ templ Layout(title string, active string) {
 	<html lang="fr" class={ themeClass(active) }>
 		<head>
 			<meta charset="UTF-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			@PWAHead()
 			<title>{ title }</title>
 			<script src="/static/htmx.min.js"></script>
 			<style>
@@ -157,7 +157,14 @@ templ Layout(title string, active string) {
 				.side-error .side-item-detail { color: var(--danger); }
 				.side-empty { font-size: .82rem; color: var(--muted); margin: .2rem 0 .4rem; }
 				.side-more { display: block; font-size: .8rem; margin-top: .35rem; }
-				@media (max-width: 1000px) { .sidebar { display: none; } }
+				/* Ticket « Version iPhone » : sous 1000 px, la barre latérale devient
+				   un tiroir ouvert par ☰ (au lieu de disparaître sans recours). */
+				.sidebar-backdrop { display: none; }
+				@media (max-width: 1000px) {
+					.sidebar { display: none; }
+					html.sidebar-open .sidebar { display: block; position: fixed; top: 0; right: 0; height: 100dvh; width: min(88vw, 340px); z-index: 30; padding-top: calc(1.25rem + env(safe-area-inset-top)); padding-bottom: calc(1.25rem + env(safe-area-inset-bottom)); box-shadow: -8px 0 30px rgba(20, 30, 60, .18); }
+					html.sidebar-open .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 25; background: rgba(15, 20, 40, .35); }
+				}
 				/* Notes et tâches (jalon 32) */
 				.note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 1rem; }
 				.note-card { display: block; margin: 0; color: var(--text); }
@@ -711,6 +718,22 @@ templ Layout(title string, active string) {
 				svg.infra .edge-label { font-size: 11px; fill: var(--text-2); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 				.infra-table td.mono { font-size: .8rem; word-break: break-all; }
 				@media (max-width: 800px) { .arch-columns { grid-template-columns: 1fr; } .arch-toc { position: static; } .wip-files { columns: 1; } }
+
+				/* Ticket « Version iPhone » : barre d'onglets en bas d'écran et
+				   marges de sécurité de l'iPhone (encoche, barre d'accueil). Tout
+				   est sous 700 px : le bureau ne change pas. */
+				.mobile-tabbar { display: none; }
+				@media (max-width: 700px) {
+					html.theme-user { --header-h: calc(104px + env(safe-area-inset-top)); }
+					html.theme-user .app-header { padding-top: env(safe-area-inset-top); padding-left: max(1rem, env(safe-area-inset-left)); padding-right: max(1rem, env(safe-area-inset-right)); }
+					.mobile-tabbar { display: flex; position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; justify-content: space-around; padding: .3rem max(.3rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(.3rem, env(safe-area-inset-left)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.4) blur(10px); border-top: 1px solid var(--border); }
+					.mobile-tabbar a { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .3rem 0 .35rem; font-size: .68rem; color: var(--muted); border-radius: 10px; }
+					.mobile-tabbar a:hover { text-decoration: none; }
+					.mobile-tabbar a.active { color: var(--accent); font-weight: 700; }
+					.mobile-tabbar .tab-icon { font-size: 1.25rem; line-height: 1.2; }
+					.main-col { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+					input, select, textarea { font-size: 16px; }
+				}
 			</style>
 			<script>
 				// Onglets de la vue détail (jalon 22). Délégation sur document :
@@ -732,7 +755,13 @@ templ Layout(title string, active string) {
 		<body>
 			<script>
 				// Barre latérale repliée ou non : préférence de ce navigateur.
+				// Sur petit écran (téléphone), ☰ ouvre ou ferme le tiroir, sans
+				// toucher à la préférence du bureau.
 				function jarvisToggleSidebar() {
+					if (window.matchMedia && window.matchMedia("(max-width: 1000px)").matches) {
+						document.documentElement.classList.toggle("sidebar-open");
+						return;
+					}
 					var hidden = document.documentElement.classList.toggle("sidebar-hidden");
 					try { localStorage.setItem("jarvis.sidebarHidden", hidden ? "1" : ""); } catch (e) {}
 				}
@@ -797,7 +826,34 @@ templ Layout(title string, active string) {
 					</div>
 					<aside class="sidebar" id="sidebar" hx-get="/sidebar" hx-trigger="load, every 15s" hx-swap="innerHTML"></aside>
 				</div>
+				<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>
+				<nav class="mobile-tabbar" aria-label="Sections principales">
+					for _, t := range mobileTabs {
+						if t.Active == active {
+							<a href={ templ.URL(t.Href) } class="active" aria-current="page"><span class="tab-icon">{ t.Icon }</span>{ t.Label }</a>
+						} else {
+							<a href={ templ.URL(t.Href) }><span class="tab-icon">{ t.Icon }</span>{ t.Label }</a>
+						}
+					}
+					<a href="#app-nav" class={ templ.KV("active", isMobileMoreActive(active)) }><span class="tab-icon">⋯</span>Plus</a>
+				</nav>
 			}
 		</body>
 	</html>
+}
+
+// PWAHead : de quoi installer Jarvis sur l'écran d'accueil d'un téléphone
+// (ticket « Version iPhone ») — manifeste, icône, plein écran, et la
+// fenêtre étendue sous l'encoche (viewport-fit=cover, compensé par les
+// marges env(safe-area-inset-*)). Partagé par Layout et la connexion :
+// l'application installée s'ouvre d'abord sur la connexion.
+templ PWAHead() {
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+	<link rel="manifest" href="/manifest.webmanifest"/>
+	<link rel="apple-touch-icon" href="/app-icon/180.png"/>
+	<meta name="apple-mobile-web-app-capable" content="yes"/>
+	<meta name="mobile-web-app-capable" content="yes"/>
+	<meta name="apple-mobile-web-app-title" content="Jarvis"/>
+	<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+	<meta name="theme-color" content="#f7f8fb"/>
 }
