@@ -168,6 +168,24 @@ type MailView struct {
 	Attachments []MailAttachmentView
 	Tasks       []TaskGroupView
 	Notes       []NoteCard
+	// CanDraft : « Préparer une réponse » est offert (assistant et dépôt
+	// de brouillons disponibles, expéditeur qui n'est pas automatique).
+	CanDraft bool
+	// Drafts : les brouillons de réponse, du plus récent au plus ancien.
+	Drafts []MailDraftView
+}
+
+// MailDraftView : un brouillon de réponse gardé dans Jarvis.
+type MailDraftView struct {
+	Date        string
+	To          string
+	Subject     string
+	Text        string
+	Instruction string
+	Mailbox     string
+	InMailbox   bool
+	Error       string
+	ByAssistant bool
 }
 
 // MailSettingsView : la configuration de la boîte.

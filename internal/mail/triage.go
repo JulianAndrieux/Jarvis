@@ -92,7 +92,7 @@ func (t Triager) Triage(ctx context.Context, m Mail) (Triage, error) {
 		now = t.Now
 	}
 	question := strings.TrimSpace(out.Question)
-	if !out.Reply || automatedSender(m.From.Email) {
+	if !out.Reply || AutomatedSender(m.From.Email) {
 		out.Reply, question = false, ""
 	}
 	return Triage{
@@ -107,9 +107,9 @@ func (t Triager) Triage(ctx context.Context, m Mail) (Triage, error) {
 // « ne.pas.repondre »…).
 var automatedMarkers = []string{"noreply", "donotreply", "nepasrepondre", "notification", "mailerdaemon"}
 
-// automatedSender : l'adresse est celle d'un envoi automatique — aucune
+// AutomatedSender : l'adresse est celle d'un envoi automatique — aucune
 // réponse attendue, quoi qu'en dise le modèle.
-func automatedSender(email string) bool {
+func AutomatedSender(email string) bool {
 	local, _, _ := strings.Cut(strings.ToLower(email), "@")
 	local = strings.NewReplacer("-", "", "_", "", ".", "").Replace(local)
 	for _, marker := range automatedMarkers {

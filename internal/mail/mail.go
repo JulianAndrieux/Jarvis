@@ -140,6 +140,34 @@ type Mail struct {
 	// Archived : une nouvelle analyse ne le défait pas.
 	Paid   bool      `bson:"paid"`
 	PaidAt time.Time `bson:"paid_at"`
+	// References : l'en-tête References (identifiants séparés par une
+	// espace), pour rester dans le fil d'une réponse ; vide pour un email
+	// relevé avant les brouillons (le Message-ID suffit alors).
+	References string `bson:"references"`
+	// Drafts : les brouillons de réponse préparés depuis Jarvis (écriture
+	// ciblée, Store.AddDraft), du plus ancien au plus récent. omitempty :
+	// un null en base ferait échouer le $push du premier brouillon.
+	Drafts []Draft `bson:"drafts,omitempty"`
+}
+
+// Draft : un brouillon de réponse déposé dans la boîte (jamais envoyé),
+// gardé aussi dans Jarvis — même si le dépôt a échoué, pour que le texte ne
+// soit jamais perdu.
+type Draft struct {
+	ID          string  `bson:"id"`
+	Text        string  `bson:"text"`
+	Instruction string  `bson:"instruction"` // consigne de l'utilisateur
+	To          Address `bson:"to"`
+	Subject     string  `bson:"subject"`
+	MessageID   string  `bson:"message_id"`
+	Mailbox     string  `bson:"mailbox"` // le dossier Brouillons
+	// InMailbox : déposé dans la boîte ; sinon Error dit pourquoi.
+	InMailbox bool   `bson:"in_mailbox"`
+	Error     string `bson:"error"`
+	// By : "assistant" ou "" (humain) ; Ref : la réponse de l'assistant.
+	By        string    `bson:"by"`
+	Ref       string    `bson:"ref"`
+	CreatedAt time.Time `bson:"created_at"`
 }
 
 // PaymentVersion : la version en vigueur de l'analyse des paiements. Un
@@ -250,6 +278,9 @@ type Store interface {
 	// SetPaid : écriture ciblée de la marque « payé » (paid=false remet la
 	// date à zéro) ; email inconnu : erreur.
 	SetPaid(ctx context.Context, id string, paid bool, at time.Time) error
+	// AddDraft : écriture ciblée ($push) d'un brouillon de réponse à la
+	// suite des autres ; email inconnu : erreur.
+	AddDraft(ctx context.Context, id string, d Draft) error
 	SetAttachmentDoc(ctx context.Context, id string, index int, docID string) error
 	Attachment(ctx context.Context, id string, index int) ([]byte, bool, error)
 	// LastUID : le plus grand UID relevé pour ce compte, cette boîte et

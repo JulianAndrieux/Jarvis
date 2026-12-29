@@ -537,10 +537,13 @@ func main() {
 		log.Fatalf("jarvisapp: clé de chiffrement locale : %v", err)
 	}
 	mailService := &mail.Service{
-		Key:     secretKey,
-		Store:   mailStore,
-		Syncer:  &mail.Syncer{Store: mailStore, Connect: mail.ConnectIMAP, Days: *mailDays},
-		Triager: &mail.Triager{LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MailTriage)},
+		Key:    secretKey,
+		Store:  mailStore,
+		Syncer: &mail.Syncer{Store: mailStore, Connect: mail.ConnectIMAP, Days: *mailDays},
+		// Brouillons de réponse : connexion à part de la relève (qui reste
+		// en EXAMINE), APPEND dans le dossier \Drafts ; jamais d'envoi.
+		ConnectDrafts: mail.ConnectDrafts,
+		Triager:       &mail.Triager{LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MailTriage)},
 		// Paiements : après le tri, même LLM et même file ; texte des PDF
 		// joints par pdftotext (couche texte seulement, jamais le VLM).
 		Payments: &mail.PaymentAnalyzer{
