@@ -21,7 +21,10 @@ type ModelOption struct {
 	// (Message.Model, provenance).
 	Label string
 	// Local : rien ne sort de la machine.
-	Local  bool
+	Local bool
+	// Web : le modèle peut lire le web sur autorisation par question
+	// (Claude seulement, --assistant-web).
+	Web    bool
 	Runner Runner
 }
 

@@ -130,3 +130,33 @@ func TestManager_RestoreBase(t *testing.T) {
 		t.Error("restore commit message")
 	}
 }
+
+// MergeBase : un conflit est commité avec ses marqueurs, à résoudre par
+// l'agent ; sans conflit, main est simplement intégré.
+func TestManager_MergeBase(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	m := Manager{Repo: repo, Root: t.TempDir()}
+	dir, _ := m.Prepare(ctx, "t1")
+	commitFile(t, dir, "ticket.txt", "ticket\n", "travail du ticket")
+	commitFile(t, repo, "autre.txt", "main\n", "main avance")
+	if files, err := m.MergeBase(ctx, dir); err != nil || len(files) != 0 {
+		t.Fatalf("MergeBase() = %v, %v, want a clean merge", files, err)
+	}
+	commitFile(t, repo, "ticket.txt", "main\n", "main touche le même fichier")
+	files, err := m.MergeBase(ctx, dir)
+	if err != nil || len(files) != 1 || files[0] != "ticket.txt" {
+		t.Fatalf("MergeBase() = %v, %v, want ticket.txt in conflict", files, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "ticket.txt"))
+	if !strings.Contains(string(b), "<<<<<<<") || !strings.Contains(string(b), "ticket\n") {
+		t.Errorf("ticket.txt = %q, want both sides with markers", b)
+	}
+	if st := gitIn(t, dir, "status", "--porcelain"); st != "" {
+		t.Errorf("worktree not clean: %s", st)
+	}
+	// Le ticket contient main : plus de conflit au déploiement.
+	if err := m.SyncWithBase(ctx, dir); err != nil {
+		t.Errorf("SyncWithBase() after = %v", err)
+	}
+}

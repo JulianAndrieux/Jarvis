@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/filegen"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
@@ -62,7 +63,8 @@ func newValidationFixture(t *testing.T) *valFixture {
 	f.svc = &Service{
 		Store: NewFakeStore(), Runner: runner, Now: now, DefaultScope: tenancy.LocalScope(),
 		Settings: NewFakeSettingsStore(), Validation: true,
-		Tools: &Toolbox{Notes: f.ns, Jobs: jobs, Mail: &mail.Service{Store: f.mails, Now: now}, Now: now},
+		Tools: &Toolbox{Notes: f.ns, Jobs: jobs, Mail: &mail.Service{Store: f.mails, Now: now}, Now: now,
+			Files: &filegen.Maker{Exporter: &fileExporter{}}},
 	}
 	return f
 }
@@ -325,7 +327,7 @@ func TestValidation_OutilAppeleSansPortee(t *testing.T) {
 // Garde : chaque outil d'action est classé — retenu en mode validation, ou
 // immédiat et dit comme tel (les deux outils des emails).
 func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
-	direct := []string{"archive_email", "mark_email_paid"}
+	direct := []string{"archive_email", "mark_email_paid", "draft_email_reply", "create_file"}
 	calls := map[string]string{
 		"tag_document":     `{"id":"doc1","tags":["assurance","2026"]}`,
 		"comment_document": `{"id":"doc1","comment":"à renouveler"}`,
@@ -337,9 +339,15 @@ func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
 		"append_to_note":   `{"id":"n1","text":"suite"}`,
 		"archive_email":    `{"id":"m1"}`,
 		"mark_email_paid":  `{"id":"m1"}`,
+		// Un brouillon déposé dans la boîte ne se retient pas dans le
+		// changeset ; il n'est jamais envoyé (l'utilisateur l'envoie).
+		"draft_email_reply": `{"id":"m1","text":"Réponse"}`,
+		// Créer un fichier est une action (un dépôt dans Documents), pas une
+		// modification de données : immédiat.
+		"create_file": `{"format":"docx","filename":"Note","markdown":"# Titre"}`,
 	}
 	var actions []string
-	for _, d := range (&Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}}).defs() {
+	for _, d := range (&Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Files: &filegen.Maker{}}).defs() {
 		if d.action {
 			actions = append(actions, d.name)
 			if _, ok := calls[d.name]; !ok {
@@ -370,9 +378,10 @@ func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
 	if err := f.base.For(scope).CreateNote(ctx, notes.Note{ID: "n1", Title: "Existante", CreatedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.mails.For(scope).Save(ctx, mail.Mail{ID: "m1", Subject: "Facture", Date: testNow}, nil); err != nil {
+	if _, err := f.mails.For(scope).Save(ctx, mail.Mail{ID: "m1", Subject: "Facture", Date: testNow, From: mail.Address{Email: "paul@example.org"}}, nil); err != nil {
 		t.Fatal(err)
 	}
+	fd := draftReady(t, f.svc.Tools.Mail)
 	setValidate(t, f, alice)
 
 	held := map[string]int{}
@@ -415,6 +424,20 @@ func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
 	m, _, _ := f.mails.For(scope).Get(ctx, "m1")
 	if !m.Archived || !m.Paid {
 		t.Errorf("email = archivé %v, payé %v : les deux outils des emails s'appliquent tout de suite", m.Archived, m.Paid)
+	}
+	if len(m.Drafts) != 1 || len(fd.Appended()) != 1 {
+		t.Errorf("brouillons = %d, déposés %d : le brouillon est déposé tout de suite", len(m.Drafts), len(fd.Appended()))
+	}
+	jobs, err := f.jobs.For(scope).List(ctx, webapp.ListQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := false
+	for _, j := range jobs {
+		created = created || (j.Generated && j.Filename == "Note.docx")
+	}
+	if !created {
+		t.Error("le fichier n'est pas créé tout de suite en mode validation")
 	}
 }
 

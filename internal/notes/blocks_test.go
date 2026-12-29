@@ -83,3 +83,49 @@ func TestIndexOfBlock(t *testing.T) {
 		t.Errorf("indexOfBlock(z) = %d, want -1", got)
 	}
 }
+
+// Le texte modifiable d'une note : ses boîtes non archivées, à la suite.
+func TestActiveText(t *testing.T) {
+	n := Note{Blocks: []Block{{ID: "b1", Text: "un"}, {ID: "b2", Text: "caché", Archived: true}, {ID: "b3", Text: "deux"}}}
+	if got := ActiveText(n); got != "un\n\ndeux" {
+		t.Errorf("ActiveText = %q", got)
+	}
+	if got := ActiveText(Note{Body: "ancienne"}); got != "ancienne" {
+		t.Errorf("ActiveText(note d'avant les boîtes) = %q", got)
+	}
+}
+
+// Enregistrer le texte d'une note réunit ses boîtes actives en une seule :
+// rien de perdu (tags, tâche, liens « ^ »), les boîtes archivées gardées.
+func TestSetNoteText(t *testing.T) {
+	at := time.Date(2026, 9, 23, 10, 0, 0, 0, time.UTC)
+	later := at.Add(time.Hour)
+	blocks := []Block{
+		{ID: "b1", Text: "un", Tags: []string{"a"}, TaskID: "t1", CaretTasks: []CaretTask{{Line: "x", TaskID: "tx"}}, CreatedAt: at},
+		{ID: "b2", Text: "archivé", Archived: true, Tags: []string{"z"}},
+		{ID: "b3", Text: "deux", Tags: []string{"b", "a"}, CaretTasks: []CaretTask{{Line: "y", TaskID: "ty"}}},
+	}
+	got, err := SetNoteText(blocks, "nouveau texte", later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("SetNoteText = %+v, veut une boîte active + l'archivée", got)
+	}
+	b := got[0]
+	if b.ID != "b1" || b.Text != "nouveau texte" || strings.Join(b.Tags, ",") != "a,b" || b.TaskID != "t1" || len(b.CaretTasks) != 2 || !b.UpdatedAt.Equal(later) || !b.CreatedAt.Equal(at) || b.Archived {
+		t.Errorf("boîte active = %+v", b)
+	}
+	if got[1].ID != "b2" || !got[1].Archived || got[1].Text != "archivé" {
+		t.Errorf("boîte archivée = %+v", got[1])
+	}
+	// L'original n'est pas modifié (les tranches viennent d'un store).
+	if blocks[0].Text != "un" {
+		t.Error("SetNoteText a modifié les boîtes reçues")
+	}
+	// Sans boîte (note neuve ou d'avant les boîtes) : une boîte.
+	got, err = SetNoteText(nil, "texte", later)
+	if err != nil || len(got) != 1 || got[0].ID == "" || got[0].Text != "texte" {
+		t.Errorf("SetNoteText(nil) = %+v, %v", got, err)
+	}
+}

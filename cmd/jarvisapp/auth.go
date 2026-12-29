@@ -15,6 +15,8 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
 	"github.com/JulianAndrieux/Jarvis/internal/accounts"
+	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
+	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
 
@@ -37,10 +39,11 @@ const (
 // route ajoutée demain n'est pas publique par accident.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/login", "/logout", "/health":
+	case "/login", "/logout", "/health", "/manifest.webmanifest":
 		return true
 	}
-	return strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/static/")
+	// /app-icon/ : iOS va chercher l'icône de l'écran d'accueil sans cookie.
+	return strings.HasPrefix(p, "/auth/") || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/app-icon/")
 }
 
 // requiresOwner : ce qui n'appartient qu'au propriétaire de l'instance.
@@ -196,7 +199,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Connexion Google non configurée.", http.StatusNotFound)
 		return
 	}
-	a, err := s.OAuth.Start()
+	a, err := s.oauthFor(r).Start()
 	if err != nil {
 		log.Printf("jarvisapp: début de connexion : %v", err)
 		http.Redirect(w, r, "/login?raison=echec", http.StatusSeeOther)
@@ -210,7 +213,7 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		Secure:   s.secureCookie(r),
 		MaxAge:   int(oauthAttemptTTL.Seconds()),
 	})
 	http.Redirect(w, r, a.AuthURL, http.StatusSeeOther)
@@ -222,7 +225,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, verifier, ok := readOAuthCookie(r)
-	clearCookie(w, r, oauthCookie)
+	s.clearCookie(w, r, oauthCookie)
 	if !ok {
 		http.Redirect(w, r, "/login?raison=expire", http.StatusSeeOther)
 		return
@@ -240,7 +243,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile, err := s.OAuth.Exchange(r.Context(), code, verifier)
+	profile, err := s.oauthFor(r).Exchange(r.Context(), code, verifier)
 	if err != nil {
 		log.Printf("jarvisapp: échange du code : %v", err)
 		http.Redirect(w, r, "/login?raison=echec", http.StatusSeeOther)
@@ -301,7 +304,7 @@ func (s *Server) signInAndRedirect(w http.ResponseWriter, r *http.Request, p acc
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		Secure:   s.secureCookie(r),
 		Expires:  sess.ExpiresAt,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -315,7 +318,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	clearCookie(w, r, sessionCookie)
+	s.clearCookie(w, r, sessionCookie)
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Redirect", "/login?raison=deconnecte")
 		w.WriteHeader(http.StatusOK)
@@ -362,11 +365,55 @@ func readOAuthCookie(r *http.Request) (state, verifier string, ok bool) {
 	return state, verifier, true
 }
 
-func clearCookie(w http.ResponseWriter, r *http.Request, name string) {
+func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request, name string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil, MaxAge: -1,
+		SameSite: http.SameSiteLaxMode, Secure: s.secureCookie(r), MaxAge: -1,
 	})
+}
+
+// secureCookie : la requête est arrivée en HTTPS — directement, ou par
+// l'adresse publique (--public-url), dont le proxy TLS local relaie en
+// HTTP vers 127.0.0.1.
+//
+// Se fier à r.Host n'est sûr que parce que l'application n'écoute que sur
+// 127.0.0.1 : seul un processus local (le proxy) peut envoyer cet hôte.
+// Élargir --addr enlèverait cette garantie.
+func (s *Server) secureCookie(r *http.Request) bool {
+	return r.TLS != nil || s.Public.Matches(r.Host)
+}
+
+// oauthFor : le client Google dont l'adresse de retour correspond à
+// l'hôte par lequel la connexion a commencé — Google exige la même
+// redirect_uri au départ et à l'échange, et depuis l'iPhone,
+// 127.0.0.1 désignerait le téléphone.
+func (s *Server) oauthFor(r *http.Request) googleauth.Config {
+	if s.Public.Matches(r.Host) && s.OAuthPublic.ClientID != "" {
+		return s.OAuthPublic
+	}
+	return s.OAuth
+}
+
+// checkPublicURL valide --public-url. Sans authentification, exposer
+// l'application ferait entrer sans connexion tout appareil qui atteint le
+// proxy : refusé.
+func checkPublicURL(raw string, authEnabled bool) (publicurl.URL, error) {
+	u, err := publicurl.Parse(raw)
+	if err != nil {
+		return publicurl.URL{}, err
+	}
+	if u.Enabled() && !authEnabled {
+		return publicurl.URL{}, fmt.Errorf("--public-url exige l'authentification (~/.jarvis/oauth.json) : sinon tout appareil du tailnet entrerait sans connexion")
+	}
+	return u, nil
+}
+
+// publicOrigins : origines acceptées en plus par le contrôle d'origine.
+func (s *Server) publicOrigins() []string {
+	if !s.Public.Enabled() {
+		return nil
+	}
+	return []string{s.Public.Origin}
 }
 
 // localLoginURL : le lien de secours à écrire dans le journal.

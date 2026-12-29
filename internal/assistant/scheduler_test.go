@@ -181,6 +181,22 @@ func TestScheduler_RunsAtTimeWithOwnerScope(t *testing.T) {
 	}
 }
 
+// Une consigne planifiée n'a jamais le web, même si le modèle du
+// propriétaire peut le lire (ticket « recherche et lecture web »).
+func TestScheduler_NeverOffersWeb(t *testing.T) {
+	loc := lux(t)
+	f := newSchedFixture(t, at(loc, 2026, 12, 24, 6, 0))
+	f.sch.Service.Models = []ModelOption{{ID: ModelClaude, Label: "Claude", Runner: f.runner, Web: true}}
+	f.create(t, "Résume", morning)
+	f.clock.set(at(loc, 2026, 12, 24, 7, 30))
+	if n := f.sch.Tick(context.Background()); n != 1 {
+		t.Fatalf("Tick = %d", n)
+	}
+	if req := f.runner.last(); req.Web || strings.Contains(req.System, WebNotice) {
+		t.Error("consigne planifiée exécutée avec le web")
+	}
+}
+
 func TestScheduler_NotBeforeTime(t *testing.T) {
 	loc := lux(t)
 	f := newSchedFixture(t, at(loc, 2026, 12, 24, 6, 0))

@@ -170,24 +170,28 @@ func TestEmails_TaskAndNoteFromMail(t *testing.T) {
 	if len(tasks) != 1 || tasks[0].Title != "Payer la facture Acme" || tasks[0].Due == "" {
 		t.Fatalf("tasks = %+v", tasks)
 	}
-	if page := do(s, http.MethodGet, "/emails/m-facture", nil).Body.String(); !strings.Contains(page, "Payer la facture Acme</a>") {
+	if page := do(s, http.MethodGet, "/emails/m-facture", nil).Body.String(); !strings.Contains(page, "Payer la facture Acme</span>") {
 		t.Error("mail page does not list its task")
 	}
-	if page := do(s, http.MethodGet, "/tasks", nil).Body.String(); !strings.Contains(page, `href="/emails/m-facture"`) || !strings.Contains(page, "📧") {
-		t.Error("tasks page does not link the task to its mail")
+	todo := section(do(s, http.MethodGet, "/notes", nil).Body.String(), `id="a-faire"`, `class="note-list"`)
+	if !strings.Contains(todo, `href="/emails/m-facture"`) || !strings.Contains(todo, "📧") {
+		t.Error("« À faire » does not link the task to its mail")
 	}
 
 	rec = do(s, http.MethodPost, "/emails/m-facture/note", nil)
 	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/notes/") {
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/notes?edit=") {
 		t.Fatalf("note: %d %q", rec.Code, loc)
 	}
 	ns, _ := notesStore.ListNotes(context.Background(), notes.NoteQuery{MailID: "m-facture"})
 	if len(ns) != 1 || ns[0].Title != "Votre facture n° 42" || !strings.Contains(ns[0].Body, "Acme envoie la facture 42") || !strings.Contains(ns[0].Body, "> ci-joint la facture.") {
 		t.Fatalf("notes = %+v", ns)
 	}
-	if page := do(s, http.MethodGet, "/notes/"+ns[0].ID, nil).Body.String(); !strings.Contains(page, `href="/emails/m-facture"`) {
-		t.Error("note page does not link back to its mail")
+	if loc != "/notes?edit="+ns[0].ID+"#note-"+ns[0].ID {
+		t.Errorf("la note créée depuis l'email ne s'ouvre pas dans l'éditeur : %q", loc)
+	}
+	if page := do(s, http.MethodGet, "/notes", nil).Body.String(); !strings.Contains(section(page, `id="note-`+ns[0].ID+`"`, "</article>"), `href="/emails/m-facture"`) {
+		t.Error("note does not link back to its mail")
 	}
 	if page := do(s, http.MethodGet, "/emails/m-facture", nil).Body.String(); !strings.Contains(page, `href="/notes/`+ns[0].ID+`"`) {
 		t.Error("mail page does not list its note")

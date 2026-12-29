@@ -112,6 +112,25 @@ func jobStoreIndexContract(t *testing.T, root Store, stamp string) {
 		t.Fatalf("après Update = %+v", again)
 	}
 	eq("Status indexed après Update", ids(ListQuery{Status: StatusIndexed}), "autre-indexe.pdf", "root.pdf", "sub.pdf")
+
+	// Generated : fixé à la création (fichier créé par l'assistant), relu,
+	// jamais effacé par Update.
+	gen := Job{ID: "gen-" + stamp, Filename: "Budget.xlsx", Content: []byte("PK gen"), Status: StatusDone,
+		Generated: true, CreatedAt: now, SourceHash: "gen-" + stamp}
+	if _, err := s.Create(ctx, gen); err != nil {
+		t.Fatal(err)
+	}
+	g, _, err := s.Get(ctx, gen.ID)
+	if err != nil || !g.Generated {
+		t.Fatalf("Generated relu = %+v (%v)", g, err)
+	}
+	g.Generated = false
+	if err := s.Update(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if g, _, _ = s.Get(ctx, gen.ID); !g.Generated {
+		t.Fatal("Generated effacé par Update")
+	}
 }
 
 func TestFakeStore_IndexContract(t *testing.T) {

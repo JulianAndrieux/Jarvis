@@ -19,6 +19,14 @@ func userScope(env, user string) tenancy.Scope {
 func storeContract(t *testing.T, root Store, stamp string) {
 	t.Helper()
 	ctx := context.Background()
+	hasProject := func(list []Conversation, id, project string) bool {
+		for _, c := range list {
+			if c.ID == id {
+				return c.ProjectID == project
+			}
+		}
+		return false
+	}
 	s := root.For(userScope("env-"+stamp, "moi"))
 	at := func(m int) time.Time { return time.Date(2026, 11, 15, 10, m, 0, 0, time.UTC) }
 	id := "c-" + stamp
@@ -36,12 +44,21 @@ func storeContract(t *testing.T, root Store, stamp string) {
 
 	// Une question : le message est ajouté et la conversation occupée.
 	stale := at(1).Add(-time.Hour)
-	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Qu'ai-je à payer ?", At: at(1)}, stale); err != nil {
+	// Avec des fichiers joints (ticket « déposer un fichier ») : gardés tels
+	// quels, comme la marque de relance automatique.
+	atts := []Attachment{
+		{DocID: "doc-1", Filename: "facture.pdf", Format: "pdf", Status: "running"},
+		{DocID: "doc-2", Filename: "devis.docx", Format: "word", Status: "done", Duplicate: true},
+	}
+	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Qu'ai-je à payer ?", At: at(1), Attachments: atts, Auto: true, Web: true}, stale); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = s.Get(ctx, id)
 	if len(got.Messages) != 1 || got.Messages[0].Text != "Qu'ai-je à payer ?" || !got.Running || !got.RunStartedAt.Equal(at(1)) || !got.UpdatedAt.Equal(at(1)) {
 		t.Fatalf("après Begin = %+v", got)
+	}
+	if m := got.Messages[0]; !m.Auto || !m.Web || len(m.Attachments) != 2 || m.Attachments[0] != atts[0] || m.Attachments[1] != atts[1] {
+		t.Errorf("pièces jointes = %+v, auto = %v", m.Attachments, m.Auto)
 	}
 	// Une seconde question pendant la réponse : refusée, rien n'est ajouté.
 	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Et demain ?", At: at(2)}, at(2).Add(-time.Hour)); !errors.Is(err, ErrBusy) {
@@ -57,12 +74,17 @@ func storeContract(t *testing.T, root Store, stamp string) {
 	if err := s.AddStep(ctx, id, Step{Tool: "create_task", Summary: "Tâche créée", Link: "/tasks", Action: true, At: at(1)}); err != nil {
 		t.Fatal(err)
 	}
+	// Une étape web (ticket « recherche et lecture web ») : la marque est
+	// gardée.
+	if err := s.AddStep(ctx, id, Step{Tool: "WebSearch", Summary: "« taux BCE »", Web: true, At: at(1)}); err != nil {
+		t.Fatal(err)
+	}
 	got, _, _ = s.Get(ctx, id)
-	if len(got.Live) != 2 || got.Live[1].Tool != "create_task" || !got.Live[1].Action || got.Live[1].Link != "/tasks" {
+	if len(got.Live) != 3 || got.Live[1].Tool != "create_task" || !got.Live[1].Action || got.Live[1].Link != "/tasks" || !got.Live[2].Web || got.Live[0].Web {
 		t.Fatalf("étapes en cours = %+v", got.Live)
 	}
 
-	reply := Message{Role: RoleAssistant, Text: "Deux factures.", Steps: got.Live, At: at(3), System: "consignes", CostUSD: 0.02, Turns: 3}
+	reply := Message{Role: RoleAssistant, Text: "Deux factures.", Steps: got.Live, At: at(3), System: "consignes", CostUSD: 0.02, Turns: 3, Web: true}
 	if err := s.Finish(ctx, id, reply); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +93,7 @@ func storeContract(t *testing.T, root Store, stamp string) {
 		t.Fatalf("après Finish = %+v", got)
 	}
 	last := got.Messages[1]
-	if last.Role != RoleAssistant || last.Text != "Deux factures." || len(last.Steps) != 2 || last.System != "consignes" || last.CostUSD != 0.02 || last.Turns != 3 {
+	if last.Role != RoleAssistant || last.Text != "Deux factures." || len(last.Steps) != 3 || !last.Steps[2].Web || !last.Web || last.System != "consignes" || last.CostUSD != 0.02 || last.Turns != 3 {
 		t.Errorf("réponse = %+v", last)
 	}
 
@@ -114,6 +136,19 @@ func storeContract(t *testing.T, root Store, stamp string) {
 		t.Errorf("après Append = %+v", got)
 	}
 	_ = s.Delete(ctx, id3)
+
+	// Une conversation dans un projet garde son projet, jusque dans la liste.
+	id4 := "p-" + stamp
+	if err := s.Create(ctx, Conversation{ID: id4, Title: "Maison", ProjectID: "proj-1", CreatedAt: at(0), UpdatedAt: at(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.Get(ctx, id4); got.ProjectID != "proj-1" {
+		t.Errorf("Get : projet = %q", got.ProjectID)
+	}
+	if all, _ := s.List(ctx); !hasProject(all, id4, "proj-1") {
+		t.Errorf("List : projet perdu (%+v)", all)
+	}
+	_ = s.Delete(ctx, id4)
 
 	for _, call := range []func() error{
 		func() error { return s.Append(ctx, "absent-"+stamp, Message{At: at(5)}) },

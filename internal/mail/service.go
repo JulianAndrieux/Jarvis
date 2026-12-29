@@ -29,6 +29,11 @@ type Service struct {
 	Acquire func(ctx context.Context) (func(), error)
 	// ConfigPath : la configuration de la boîte ("" : jamais configurée).
 	ConfigPath string
+	// ConnectDrafts ouvre la connexion qui dépose un brouillon de réponse
+	// (PrepareReply) — la seule écriture de Jarvis dans la boîte, sur une
+	// connexion à part de la relève ; rien n'est jamais envoyé. nil :
+	// brouillons désactivés.
+	ConnectDrafts func(ctx context.Context, cfg Config) (DraftSession, error)
 	// Interval : entre deux relèves (0 : 5 min).
 	Interval time.Duration
 	// TriageBatch : emails triés d'affilée au plus (0 : 20), avant de

@@ -14,10 +14,14 @@ type SideItem struct {
 type SidebarView struct {
 	// Briefs : consignes planifiées de l'assistant exécutées aujourd'hui,
 	// dont la conversation n'a pas encore été ouverte.
-	Briefs   []SideItem
-	Week     []TaskView // tâches en retard ou à échéance dans les 7 jours
-	WeekMore int        // tâches de la semaine non affichées
-	Mails    []SideItem // emails « à traiter » de la semaine sans tâche
+	Briefs []SideItem
+	// Calendar : événements de l'agenda restants aujourd'hui et demain ;
+	// CalendarOn : un agenda est visible (sinon, pas de bloc).
+	Calendar   []SideItem
+	CalendarOn bool
+	Week       []TaskView // tâches en retard ou à échéance dans les 7 jours
+	WeekMore   int        // tâches de la semaine non affichées
+	Mails      []SideItem // emails « à traiter » de la semaine sans tâche
 	// Payments : emails à payer, en retard, sans échéance ou à échéance
 	// sous 14 jours ; PaymentsMore : ceux non affichés.
 	Payments     []SideItem
@@ -42,6 +46,9 @@ type SidebarView struct {
 	// choix. Le changement passe par la session, jamais par l'URL.
 	Envs       []EnvOption
 	CurrentEnv string
+	// ClaudePause : fin de la limite d'usage de Claude en cours, « 18:40 »
+	// ("" : Claude disponible).
+	ClaudePause string
 }
 
 // EnvOption : un environnement proposé dans le sélecteur.

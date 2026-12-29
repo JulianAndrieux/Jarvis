@@ -105,9 +105,17 @@ func TestToolbox_OffersNoDestructiveTool(t *testing.T) {
 		t.Fatalf("outils = %d", len(f.tools))
 	}
 	for name, tool := range f.tools {
-		for _, banned := range []string{"delete", "ticket", "send", "pay_", "reprocess", "fetch", "web"} {
+		for _, banned := range []string{"delete", "ticket", "send", "smtp", "forward", "pay_", "reprocess", "fetch", "web"} {
 			if strings.Contains(name, banned) {
 				t.Errorf("outil interdit offert : %s", name)
+			}
+		}
+		// Aucun outil ne laisse le modèle choisir un destinataire : une
+		// réponse va toujours à l'expéditeur d'origine, et rien n'est envoyé.
+		props, _ := tool.Schema["properties"].(map[string]any)
+		for _, banned := range []string{"to", "cc", "bcc", "recipient", "recipients", "email_address"} {
+			if _, ok := props[banned]; ok {
+				t.Errorf("%s : propriété %q offerte au modèle", name, banned)
 			}
 		}
 		if tool.Description == "" || tool.Schema["type"] != "object" {

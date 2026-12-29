@@ -71,6 +71,52 @@ func testStoreDeployStarted(t *testing.T, s Store, id string) {
 	}
 }
 
+// testStorePause : contrat commun Fake/Mongo des champs de pause (limite
+// d'usage de Claude) — écrits par Update, relus (Get et List), effaçables.
+func testStorePause(t *testing.T, s Store, id string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Millisecond)
+	tk := Ticket{ID: id, Title: "Pause", Status: Analyzing, Agent: AgentClaude, CreatedAt: now, UpdatedAt: now}
+	if err := s.Create(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(2 * time.Hour)
+	tk.Status, tk.PausedStage, tk.ResumeAt, tk.PausedFeedback = Paused, Developing, at, "reprends"
+	if err := s.Update(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := s.Get(ctx, id)
+	if got.Status != Paused || got.PausedStage != Developing || !got.ResumeAt.Equal(at) || got.PausedFeedback != "reprends" {
+		t.Fatalf("after Update: %s %s %v %q", got.Status, got.PausedStage, got.ResumeAt, got.PausedFeedback)
+	}
+	list, err := s.List(ctx, Paused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range list {
+		if l.ID == id {
+			found = l.ResumeAt.Equal(at) && l.PausedStage == Developing
+		}
+	}
+	if !found {
+		t.Error("List(Paused): ticket absent or without its resume time")
+	}
+	tk.Status, tk.PausedStage, tk.ResumeAt, tk.PausedFeedback = Developing, "", time.Time{}, ""
+	if err := s.Update(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = s.Get(ctx, id)
+	if got.PausedStage != "" || !got.ResumeAt.IsZero() || got.PausedFeedback != "" {
+		t.Fatalf("after clear: %s %v %q", got.PausedStage, got.ResumeAt, got.PausedFeedback)
+	}
+}
+
+func TestFakeStore_PauseContract(t *testing.T) {
+	testStorePause(t, NewFakeStore(), "t-pause")
+}
+
 func TestFakeStore_DeployStartedContract(t *testing.T) {
 	testStoreDeployStarted(t, NewFakeStore(), "t-deploy")
 }

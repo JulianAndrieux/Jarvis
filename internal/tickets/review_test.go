@@ -150,6 +150,7 @@ func TestManager_SwitchesToCodeModels(t *testing.T) {
 		t.Errorf("profiles = %v", profiles)
 	}
 	g.Switch = func(ctx context.Context, p string) error { return errors.New("Devstral jamais prêt") }
+	m.Cancel(context.Background(), tk.ID) // un ticket à la fois : libère la file
 	tk2, _ := m.Create(context.Background(), "t2", "besoin", "")
 	m.StartAnalysis(context.Background(), tk2.ID)
 	failed := waitTicket(t, s, tk2.ID, Failed)

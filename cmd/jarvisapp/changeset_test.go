@@ -66,7 +66,7 @@ func TestChangesPage_CommitDepuisLInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := do(s, http.MethodPost, "/notes/"+n.ID, url.Values{
-		"version": {strconv.Itoa(mine.Version)}, "title": {"Courses du samedi"}, "body": {"du lait"},
+		"version": {strconv.Itoa(mine.Version)}, "title": {"Courses du samedi"}, "text": {"du lait"},
 	})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("enregistrement : %d %s", rec.Code, rec.Body.String())
