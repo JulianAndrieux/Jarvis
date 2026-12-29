@@ -54,6 +54,10 @@ type Manager struct {
 	DeployMaxWait time.Duration
 	// Pusher permet de pousser main vers GitHub depuis un ticket déployé.
 	Pusher Pusher
+	// AutoPush : main est poussé vers GitHub après chaque déploiement
+	// confirmé. Un échec est noté dans le fil ; le déploiement suivant
+	// pousse tout.
+	AutoPush bool
 
 	// Claude : les agents Claude Code (jalon 41), pour les tickets dont
 	// Agent vaut AgentClaude ; nil : Claude n'est pas proposé. Les champs
@@ -63,7 +67,9 @@ type Manager struct {
 	DefaultAgent AgentKind
 	// Autopilot : plan validé et diff déployé sans l'utilisateur — le
 	// déploiement seulement si la vérification de Jarvis et la relecture
-	// ont réussi ; sinon le diff attend sa validation.
+	// ont réussi. Personne ne relit les tickets : tout ce qui attendrait
+	// l'utilisateur (relecture refusée, déploiement impossible) passe en
+	// échec, que la relance automatique reprend avec la raison.
 	Autopilot bool
 
 	// AutoRetry : relances automatiques, par la relève, d'un ticket en
@@ -118,7 +124,7 @@ func (m *Manager) Push(ctx context.Context, id string) error {
 	}
 	commit, err := m.Pusher.Push(ctx)
 	if err != nil {
-		m.event(ctx, id, Event{Kind: EventError, Author: AuthorUser, Text: "Push vers GitHub impossible", Detail: err.Error()})
+		m.event(ctx, id, Event{Kind: EventError, Author: AuthorUser, Text: pushFailedText, Detail: err.Error()})
 		return nil
 	}
 	t.Pushed = commit
@@ -703,7 +709,8 @@ func (m *Manager) deploy(t Ticket) {
 			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Déploiement en attente : " + reason})
 			lastReason = reason
 		}
-		if time.Now().After(deadline) {
+		// En pilote automatique, personne ne relancerait : on attend.
+		if !m.Autopilot && time.Now().After(deadline) {
 			m.backToReview(ctx, t.ID, "Déploiement abandonné : l'application n'a pas été disponible pour redémarrer ("+reason+").", "")
 			return
 		}
@@ -740,6 +747,8 @@ func (m *Manager) busy(ctx context.Context) string {
 
 // backToReview : le déploiement n'a pas eu lieu (ou a été défait) ; le
 // diff reste à la revue — relancer, demander des changements ou abandonner.
+// En pilote automatique, c'est un échec : la relance automatique le
+// reprend.
 func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 	t, ok, err := m.Store.Get(ctx, id)
 	if err != nil || !ok {
@@ -747,6 +756,9 @@ func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 		return
 	}
 	t.Status = Review
+	if m.Autopilot {
+		t.Status = Failed
+	}
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", id, err)
 	}
@@ -759,7 +771,7 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 	if len(commit) > 7 {
 		commit = commit[:7]
 	}
-	t, err := m.transition(ctx, id, Deployed, "Déployé : main à "+commit+", application redémarrée sur la nouvelle version (main n'est pas poussé vers GitHub)")
+	t, err := m.transition(ctx, id, Deployed, "Déployé : main à "+commit+", application redémarrée sur la nouvelle version")
 	if err != nil {
 		return err
 	}
@@ -767,6 +779,14 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 		if err := m.Workspace.Discard(ctx, id); err != nil {
 			m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Copie de travail non supprimée : " + err.Error()})
 		}
+	}
+	if m.AutoPush && m.Pusher != nil {
+		// En arrière-plan : le réseau ne retarde pas le démarrage.
+		go func() {
+			if err := m.Push(context.Background(), id); err != nil {
+				fmt.Fprintf(os.Stderr, "tickets: push après %s : %v\n", id, err)
+			}
+		}()
 	}
 	return nil
 }
@@ -891,7 +911,13 @@ func (m *Manager) resumeDeployments(ts []Ticket) {
 // Traités avant les déploiements, que Busy ne doit plus voir occupés.
 func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 	var list []Ticket
-	for _, st := range []Status{Analyzing, Developing} {
+	interrupted := []Status{Analyzing, Developing}
+	if m.Autopilot {
+		// Étapes de passage en pilote automatique : un ticket qui s'y trouve
+		// au démarrage y a été coupé, et personne ne viendra le valider.
+		interrupted = append(interrupted, PlanReady, PlanApproved, Review)
+	}
+	for _, st := range interrupted {
 		l, err := m.Store.List(ctx, st)
 		if err != nil {
 			return 0, err
@@ -1119,12 +1145,19 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.fail(ctx, t, "Commit impossible : "+err.Error(), report)
 			return
 		}
-		t.Status, t.Diff, t.Report = Review, clip(diff, 200_000), report
+		t.Diff, t.Report = clip(diff, 200_000), report
+		if m.Autopilot {
+			if why, detail := m.cannotDeploy(t); why != "" {
+				m.fail(ctx, t, why, detail)
+				return
+			}
+		}
+		t.Status = Review
 		if err := m.Store.Update(ctx, t); err != nil {
 			fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
 			return
 		}
-		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: "Diff prêt à relire — " + summary})
+		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
 		if m.Autopilot {
 			m.autoDeploy(ctx, t)
 		}
@@ -1146,22 +1179,22 @@ func hasConflictMarkers(diff string) bool {
 	return strings.Contains("\n"+diff, "\n+<<<<<<< ") || strings.Contains("\n"+diff, "\n+>>>>>>> ")
 }
 
-// autoDeploy : pilote automatique, le diff vérifié part en service si la
-// relecture l'a accepté ; sinon il attend l'utilisateur, avec la raison.
-func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
-	var why string
+// cannotDeploy : pourquoi le pilote automatique ne peut pas mettre ce diff
+// en service ("" : il peut), et le détail à redonner au développeur.
+func (m *Manager) cannotDeploy(t Ticket) (why, detail string) {
 	switch {
 	case t.Review == nil:
-		why = "aucune relecture n'a eu lieu"
+		return "Non déployé : aucune relecture n'a eu lieu", ""
 	case !t.Review.Approved:
-		why = "la relecture n'a pas accepté le diff"
+		return "Non déployé : la relecture n'a pas accepté le travail", FormatReview(*t.Review)
 	case m.Deployer == nil:
-		why = "le déploiement n'est pas configuré"
+		return "Non déployé : le déploiement n'est pas configuré", ""
 	}
-	if why != "" {
-		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Pilote automatique : " + why + " — diff laissé à ta validation"})
-		return
-	}
+	return "", ""
+}
+
+// autoDeploy : pilote automatique, le diff vérifié et relu part en service.
+func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
 	if err := m.startDeployment(ctx, t.ID, "Déploiement automatique : vérification et relecture réussies (pilote automatique)"); err != nil {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Pilote automatique : déploiement non lancé — " + err.Error()})
 	}

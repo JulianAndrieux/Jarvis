@@ -142,9 +142,10 @@ func main() {
 	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
-	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
+	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il est en échec, puis relancé)")
+	ticketAutoPush := flag.Bool("ticket-auto-push", true, "Pousser main vers GitHub après chaque ticket déployé (jamais de push forcé)")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
-	ticketAutoRetry := flag.Int("ticket-auto-retry", 2, "Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand le ticket franchit une étape) ; 0 = désactivées")
+	ticketAutoRetry := flag.Int("ticket-auto-retry", 2, "Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand un nouveau plan est proposé) ; 0 = désactivées")
 	ticketRetryDelay := flag.Duration("ticket-retry-delay", 10*time.Minute, "Délai avant la relance automatique d'un ticket en échec, doublé à chaque relance")
 	agentDev := flag.Bool("agent-dev", true, "Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire)")
 	worktreesDir := flag.String("worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
@@ -668,7 +669,7 @@ func main() {
 			Smoke:      smokeTest(*mongoCollection, *ticketsCollection),
 		}
 		ticketManager.Busy = busyReason(jobs, ticketManager)
-		ticketManager.Pusher = git // push vers GitHub, bouton du ticket déployé
+		ticketManager.Pusher, ticketManager.AutoPush = git, *ticketAutoPush
 		log.Printf("jarvisapp: déploiement des tickets activé (binaire %s)", binary)
 	}
 	log.Printf("jarvisapp: agent des tickets -> %s (%s)", *agentURL, *agentModel)

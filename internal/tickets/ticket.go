@@ -7,6 +7,7 @@ package tickets
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -51,7 +52,7 @@ var transitions = map[Status][]Status{
 	Accepted: {Deploying, Cancelled},
 	// Un déploiement se confirme (nouvelle version en service) ou revient
 	// en revue (échec, retour arrière) — jamais annulé en plein vol.
-	Deploying: {Deployed, Review},
+	Deploying: {Deployed, Review, Failed},
 	Failed:    {Analyzing, Developing, Queued, Cancelled},
 	// Un ticket annulé se ressuscite : il repart en brouillon, d'où
 	// l'analyse se relance explicitement.
@@ -230,6 +231,36 @@ type Ticket struct {
 // tickets sait que la liste est tronquée, et qu'un compte tiré de sa
 // longueur est un minimum, pas un total.
 const MaxList = 500
+
+// summaryPrefix ouvre l'événement qui porte le résumé du développeur.
+const summaryPrefix = "Diff prêt à relire — "
+
+// Summary : ce qui a été fait, dans les mots du développeur ("" : rien
+// encore). Le dernier résumé du fil fait foi.
+func (t Ticket) Summary() string {
+	for i := len(t.Events) - 1; i >= 0; i-- {
+		if s, ok := strings.CutPrefix(t.Events[i].Text, summaryPrefix); ok && t.Events[i].Kind == EventPlan {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// PushFailed : le dernier envoi de main vers GitHub depuis ce ticket a
+// échoué.
+func (t Ticket) PushFailed() bool {
+	if t.Pushed != "" {
+		return false
+	}
+	for _, e := range t.Events {
+		if e.Kind == EventError && e.Text == pushFailedText {
+			return true
+		}
+	}
+	return false
+}
+
+const pushFailedText = "Push vers GitHub impossible"
 
 // Store est le port de persistance des tickets.
 type Store interface {

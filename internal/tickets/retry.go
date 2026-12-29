@@ -19,14 +19,14 @@ const autoRetryPrefix = "Relance automatique"
 // defaultRetryDelay : délai avant la première relance si RetryDelay vaut 0.
 const defaultRetryDelay = 10 * time.Minute
 
-// autoRetriesSinceProgress : relances automatiques depuis le dernier
-// EventPlan (plan proposé ou diff prêt) — une étape franchie redonne le
-// budget.
+// autoRetriesSinceProgress : relances automatiques depuis le dernier plan
+// proposé, qui redonne le budget. Un diff prêt ne le redonne pas : un
+// déploiement qui échoue toujours relancerait l'agent sans fin.
 func autoRetriesSinceProgress(events []Event) int {
 	n := 0
 	for _, e := range events {
 		switch {
-		case e.Kind == EventPlan:
+		case e.Kind == EventPlan && !strings.HasPrefix(e.Text, summaryPrefix):
 			n = 0
 		case e.Kind == EventStatus && e.Author == AuthorAgent && strings.HasPrefix(e.Text, autoRetryPrefix):
 			n++

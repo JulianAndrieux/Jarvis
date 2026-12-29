@@ -48,6 +48,8 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 // vers /login, et l'essai à blanc du déploiement échouerait
 // systématiquement — plus aucun ticket ne pourrait être déployé.
 func withCheckIsolation(overrides map[string]string) map[string]string {
+	// Jamais de push vers GitHub depuis une instance de contrôle.
+	overrides["ticket-auto-push"] = "false"
 	overrides["mail-config"] = ""
 	overrides["mail-collection"] = "emails_check"
 	overrides["mail-files-collection"] = "email_files_check"

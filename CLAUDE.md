@@ -2120,7 +2120,8 @@ spécifique à `localhost`.
     déploiement. Sans lanceur (application lancée à la main), pas de
     retour arrière automatique : l'essai à blanc reste le filet principal.
   - **Push vers GitHub : bouton du ticket déployé** (demandé ensuite par
-    l'utilisateur ; jamais automatique — chaque push est un clic). Le volet
+    l'utilisateur ; **automatique depuis le 29/12/2026**, voir « Tickets sans
+    relecture » — le bouton ne sert plus qu'après un échec). Le volet
     liste les commits de main pas encore sur GitHub (selon la dernière
     connaissance locale d'`origin/main`) : **tout main part**, pas seulement
     le ticket, et la confirmation le dit. `workspace.Manager.Push` : depuis
@@ -3894,17 +3895,32 @@ décisions : `docs/plan-multi-environnement.md`.
     `Manager.begin`/`resume` décident sous `workMu`. Ordre de `PickUp` :
     reprise après la limite, tickets en file, échecs à relancer,
     brouillons. Remplace la règle précédente : une pause retient aussi les
-    brouillons du modèle local. Limite assumée : un diff que la relecture
-    refuse bloque la file jusqu'à ta décision (la page Tickets le dit).
+    brouillons du modèle local. (Un diff refusé par la relecture ne bloque
+    plus la file : voir l'entrée suivante.)
   - **Rien ne reste non commité** : un développement interrompu (échec,
     limite) est commité sur la branche du ticket (« WIP ticket … », non
     vérifié) ; après un arrêt brutal, à la reprise. Un ticket terminé est
-    commité et avance main au déploiement, comme avant. Le push vers GitHub
-    reste un clic.
+    commité et avance main au déploiement, comme avant.
   - **main intégré au début de chaque développement**
     (`workspace.MergeBase`) : les conflits sont commités avec leurs
     marqueurs et confiés au développeur ; un marqueur oublié est refusé
     avant la relecture.
+
+- **Tickets sans relecture, page simplifiée, push automatique : fait.**
+  Décision de l'utilisateur (29/12/2026) : il ne relit pas les tickets.
+  - **Page d'un ticket** : ce qui a été demandé, l'état en une phrase, et
+    le résumé du développeur une fois déployé (`Ticket.Summary`, lu dans le
+    fil ; demandé en langage courant). Plan, diff, relecture, rapport, fil,
+    commentaires et choix de l'agent ne sont plus affichés ; ils restent en
+    base (la relance s'en sert).
+  - **Push automatique** (`--ticket-auto-push`, défaut vrai) : remplace la
+    règle « chaque push est un clic ». main part après chaque déploiement
+    confirmé, jamais de push forcé. Un échec est noté, le déploiement
+    suivant envoie tout ; le bouton ne reste que dans ce cas.
+  - **Pilote automatique : rien n'attend l'utilisateur.** Relecture refusée
+    ou déploiement impossible → échec, relancé avec la raison. Un travail
+    refusé n'est jamais mis en service. Le budget de relances ne revient
+    plus à « diff prêt » (sinon un déploiement toujours en échec bouclerait).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

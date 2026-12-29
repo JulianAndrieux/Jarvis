@@ -104,7 +104,7 @@ func TestTickets_PausedTicketPageAndResume(t *testing.T) {
 	now := time.Now()
 	store.Create(ctx, tickets.Ticket{ID: "tp", Title: "Pause", Status: tickets.Paused, PausedStage: tickets.Analyzing, ResumeAt: at, CreatedAt: now, UpdatedAt: now})
 	body := do(s, http.MethodGet, "/tickets/tp", nil).Body.String()
-	for _, want := range []string{"reprise automatique vers " + usagelimit.Clock(at), `hx-post="/tickets/tp/resume"`, "Reprendre maintenant", "Annuler le ticket"} {
+	for _, want := range []string{"reprend seul vers " + usagelimit.Clock(at), `hx-post="/tickets/tp/resume"`, "Reprendre maintenant", "/cancel"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("fiche sans %q", want)
 		}

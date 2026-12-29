@@ -24,23 +24,14 @@ func (s *Server) ticketRoutes(r chi.Router) {
 	r.Post("/tickets/{id}/analyze", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.StartAnalysis(ctx, id)
 	}))
-	r.Post("/tickets/{id}/revise", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.RequestRevision(ctx, id, r.FormValue("feedback"))
-	}))
 	r.Post("/tickets/{id}/approve", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.ApprovePlan(ctx, id)
 	}))
 	r.Post("/tickets/{id}/develop", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.StartDevelopment(ctx, id, "")
 	}))
-	r.Post("/tickets/{id}/changes", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.RequestChanges(ctx, id, r.FormValue("feedback"))
-	}))
 	r.Post("/tickets/{id}/push", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Push(ctx, id)
-	}))
-	r.Post("/tickets/{id}/deploy", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.StartDeployment(ctx, id)
 	}))
 	r.Post("/tickets/{id}/accept", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.AcceptChanges(ctx, id)
@@ -53,12 +44,6 @@ func (s *Server) ticketRoutes(r chi.Router) {
 	}))
 	r.Post("/tickets/{id}/resurrect", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Resurrect(ctx, id)
-	}))
-	r.Post("/tickets/{id}/agent", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.SetAgent(ctx, id, tickets.AgentKind(r.FormValue("agent")))
-	}))
-	r.Post("/tickets/{id}/comment", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.Comment(ctx, id, r.FormValue("text"))
 	}))
 	r.Delete("/tickets/{id}", s.handleTicketDelete)
 }
@@ -81,7 +66,7 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	v := templates.TicketsView{List: list, Agents: s.agentOptions(s.Tickets.DefaultAgent), Autopilot: s.Tickets.Autopilot}
+	v := templates.TicketsView{List: list}
 	if err := templates.TicketsPage(v).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render tickets: %v\n", err)
 	}
@@ -176,39 +161,16 @@ func (s *Server) handleTicketDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// ticketActions : les actions possibles sur t ; pour un ticket déployé,
-// les commits de main pas encore sur GitHub.
-// agentOptions : le choix entre Claude Code et le modèle local, selected
-// présélectionné ; vide si Claude Code n'est pas configuré.
-func (s *Server) agentOptions(selected tickets.AgentKind) []templates.AgentOption {
-	if s.Tickets.Claude == nil {
-		return nil
-	}
-	if selected == "" {
-		selected = tickets.AgentLocal
-	}
-	var out []templates.AgentOption
-	for _, a := range []tickets.AgentKind{tickets.AgentClaude, tickets.AgentLocal} {
-		out = append(out, templates.AgentOption{Value: string(a), Label: a.Label(), Selected: a == selected})
-	}
-	return out
-}
-
+// ticketActions : ce que la page de t affiche en plus du ticket.
 func (s *Server) ticketActions(ctx context.Context, t tickets.Ticket) templates.TicketActions {
-	a := templates.TicketActions{Deploy: s.Tickets.Deployer != nil, Push: s.Tickets.Pusher != nil, Agents: s.agentOptions(t.Agent), Autopilot: s.Tickets.Autopilot}
-	if t.Status == tickets.Deployed && s.Unpushed != nil {
-		a.PushKnown = true
-		pending, err := s.Unpushed(ctx)
-		if err != nil {
-			a.UnpushedErr = err.Error()
-		}
-		a.Unpushed = pending
+	var a templates.TicketActions
+	if at, _, ok := s.Tickets.NextAutoRetry(t); ok {
+		a.NextRetry = at
 	}
-	if t.Status == tickets.Failed && s.Tickets.AutoRetry > 0 {
-		a.AutoRetryMax = s.Tickets.AutoRetry
-		if at, n, ok := s.Tickets.NextAutoRetry(t); ok {
-			a.AutoRetryAt, a.AutoRetryN = at, n
-		}
+	// Un déploiement suivant a pu tout envoyer depuis.
+	if t.Status == tickets.Deployed && t.PushFailed() && s.Unpushed != nil {
+		pending, err := s.Unpushed(ctx)
+		a.PushFailed = err != nil || len(pending) > 0
 	}
 	return a
 }

@@ -2,6 +2,8 @@ package tickets
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,7 +119,9 @@ func TestManager_AutopilotGoesAllTheWayToDeployment(t *testing.T) {
 	}
 }
 
-func TestManager_AutopilotStopsAtHumanReviewWithoutApproval(t *testing.T) {
+// Personne ne relit : un travail refusé par le relecteur n'est pas mis en
+// service et n'attend personne, il passe en échec (donc relancé).
+func TestManager_AutopilotFailsWithoutApproval(t *testing.T) {
 	for name, rev := range map[string]Reviewer{
 		"rejected":    &fakeReviewer{results: []ReviewResult{{Approved: false, Summary: "bug"}}},
 		"no reviewer": nil,
@@ -133,12 +137,12 @@ func TestManager_AutopilotStopsAtHumanReviewWithoutApproval(t *testing.T) {
 			ctx := context.Background()
 			tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
 			m.StartAnalysis(ctx, tk.ID)
-			got := waitTicket(t, s, tk.ID, Review)
+			got := waitTicket(t, s, tk.ID, Failed)
 			time.Sleep(20 * time.Millisecond)
 			if len(dep.Calls()) != 0 {
 				t.Error("deployed without an approved review")
 			}
-			if !hasEvent(got, EventStatus, "à ta validation") {
+			if !hasEvent(got, EventError, "Non déployé") {
 				t.Errorf("thread does not say why it stopped: %+v", got.Events)
 			}
 		})
@@ -191,5 +195,53 @@ func TestManager_PickUpStartsTheOldestDraftWhenIdle(t *testing.T) {
 	empty, _ := newManager(&fakeAnalyst{})
 	if id, err := empty.PickUp(ctx); id != "" || err != nil {
 		t.Errorf("PickUp without drafts = %q, %v", id, err)
+	}
+}
+
+// Un déploiement qui échoue toujours : relancé dans la limite du budget,
+// jamais sans fin, jamais laissé à valider.
+func TestManager_AutopilotDeployFailureIsRetriedWithinBudget(t *testing.T) {
+	m, s, clock := retryManager(&fakeAnalyst{})
+	set, _, dev, _ := claudeSet()
+	dep := &fakeDeployer{err: errors.New("tests en échec après intégration de main")}
+	m.Claude, m.Autopilot, m.Deployer, m.DeployPoll = set, true, dep, time.Millisecond
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: "+++ b/x_test.go\n+x"}, &fakeVerifier{results: []bool{true}}
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	m.StartAnalysis(ctx, tk.ID)
+	for i := 0; i < 5; i++ {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if got, _, _ := s.Get(ctx, tk.ID); got.Status == Failed {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		waitTicket(t, s, tk.ID, Failed)
+		time.Sleep(10 * time.Millisecond) // l'événement d'échec suit le statut
+		clock.Set(time.Now().Add(time.Duration(i+1) * 24 * time.Hour))
+		m.PickUp(ctx)
+	}
+	if n := len(dep.Calls()); n != 1+m.AutoRetry {
+		t.Errorf("deployed %d times, want 1 + %d retries", n, m.AutoRetry)
+	}
+	if r := dev.Requests(); !strings.Contains(r[len(r)-1].Feedback, "tests en échec après intégration") {
+		t.Errorf("retry without the reason: %q", r[len(r)-1].Feedback)
+	}
+}
+
+// Coupé entre deux étapes par un redémarrage : repris, pas laissé à
+// valider.
+func TestManager_AutopilotRecoversTicketsWaitingForNobody(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot = true
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "p", Status: PlanReady})
+	s.Create(ctx, Ticket{ID: "r", Status: Review})
+	if n, err := m.RecoverOrphaned(ctx); n != 2 || err != nil {
+		t.Fatalf("RecoverOrphaned = %d, %v", n, err)
+	}
+	if l, _ := s.List(ctx, Failed); len(l) != 2 {
+		t.Errorf("%d failed tickets, want 2", len(l))
 	}
 }
