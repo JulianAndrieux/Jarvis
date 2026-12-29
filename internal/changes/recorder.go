@@ -69,6 +69,12 @@ func (r *Recorder) Record(ctx context.Context, ops ...Op) {
 		}
 		o.ID = id
 		o.Env, o.User, o.Session = scope.Env, scope.User, scope.Session
+		// L'auteur et la réponse d'origine, oui ; l'attente, non : le journal
+		// n'a pas d'état en attente.
+		if org, ok := OriginFrom(ctx); ok {
+			o.By, o.Ref = org.By, org.Ref
+		}
+		o.Hold = false
 		if o.At.IsZero() {
 			o.At = now
 		}

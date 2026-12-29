@@ -132,6 +132,43 @@ func TestSignIn_RefuseUnCompteDesactive(t *testing.T) {
 
 // Un user invité (appartenance créée avant sa première connexion) entre
 // avec le rôle qu'on lui a donné, dans son environnement.
+// RoleIn : le rôle d'un user dans un environnement, relu à chaque appel —
+// ce que le planificateur des consignes de l'assistant utilise.
+func TestManager_RoleIn(t *testing.T) {
+	m, store, _ := testManager(t)
+	ctx := context.Background()
+	if err := m.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateEnv(ctx, Environment{ID: "cabinet", Name: "Cabinet"}); err != nil {
+		t.Fatal(err)
+	}
+	marie, err := m.Invite(ctx, "cabinet", "marie@example.test", tenancy.RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role, ok, err := m.RoleIn(ctx, marie.ID, "cabinet"); err != nil || !ok || role != tenancy.RoleMember {
+		t.Errorf("membre : %q, %v, %v", role, ok, err)
+	}
+	if _, ok, err := m.RoleIn(ctx, marie.ID, tenancy.Local); err != nil || ok {
+		t.Errorf("non-membre : %v, %v", ok, err)
+	}
+	owner, _, _ := store.UserByEmail(ctx, "julian@example.test")
+	if role, ok, err := m.RoleIn(ctx, owner.ID, tenancy.Local); err != nil || !ok || role != tenancy.RoleOwner {
+		t.Errorf("propriétaire : %q, %v, %v", role, ok, err)
+	}
+	if _, ok, _ := m.RoleIn(ctx, "inconnu", "cabinet"); ok {
+		t.Error("user inconnu accepté")
+	}
+	// Un compte désactivé n'a plus accès, comme pour une session.
+	if err := store.SetUserDisabled(ctx, marie.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := m.RoleIn(ctx, marie.ID, "cabinet"); err != nil || ok {
+		t.Errorf("compte désactivé : %v, %v", ok, err)
+	}
+}
+
 func TestSignIn_UserInvite(t *testing.T) {
 	m, store, _ := testManager(t)
 	ctx := context.Background()

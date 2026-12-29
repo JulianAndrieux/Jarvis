@@ -144,6 +144,9 @@ func (s *Stager) Stage(ctx context.Context, ops ...Op) error {
 		}
 		o.ID = id
 		o.Env, o.User, o.Session = scope.Env, scope.User, scope.Session
+		if org, ok := OriginFrom(ctx); ok {
+			o.By, o.Ref, o.Hold = org.By, org.Ref, org.Hold
+		}
 		if o.At.IsZero() {
 			// Un rang distinct par opération du même appel : l'ordre dans
 			// lequel elles ont été produites doit survivre.
@@ -167,7 +170,11 @@ func (s *Stager) autoCommit(ctx context.Context, scope tenancy.Scope) {
 	}
 	s.commitMu.Lock()
 	defer s.commitMu.Unlock()
-	res, err := s.AutoCommit.Commit(ctx, scope)
+	// Les opérations à valider (actions de l'assistant en mode validation)
+	// restent en attente, et avec elles ce qui les suit sur la même
+	// entité : l'appliquer sans elles produirait un conflit, ou une
+	// écriture sur une entité qui n'existe pas encore.
+	res, err := s.AutoCommit.CommitWhere(ctx, scope, func(o Op) bool { return !o.Hold })
 	if err != nil {
 		s.logf("changes: commit automatique : %v (les modifications restent en attente)", err)
 		return

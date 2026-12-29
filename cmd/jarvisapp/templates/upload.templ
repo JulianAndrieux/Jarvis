@@ -62,6 +62,9 @@ templ Upload(docTypes []string, folderPaths []string, folder string) {
 					<span class="muted" id="dropzone-dir"></span>
 				</p>
 				<div id="dir-paths"></div>
+				<div class="bulk-options">
+					<label class="checkbox"><input type="checkbox" name="mode" value="index"/> Stocker et indexer seulement (sans IA) — pour les imports en masse : le fichier est stocké et son texte natif devient cherchable ; le traitement IA se lance ensuite à la demande.</label>
+				</div>
 				<div class="upload-actions">
 					<button type="submit" class="button-primary">Importer</button>
 				</div>

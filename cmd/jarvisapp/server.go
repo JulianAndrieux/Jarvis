@@ -8,10 +8,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -27,8 +29,10 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/accounts"
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/codemap"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/diagram"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
@@ -36,6 +40,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
+	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
@@ -70,6 +75,9 @@ type Server struct {
 	// ClaudeLimits : la pause en cours de Claude (limite d'usage), partagée
 	// avec les tickets et l'assistant ; nil : jamais en pause.
 	ClaudeLimits *usagelimit.Tracker
+	// Schedules : les consignes planifiées de l'assistant (résumé du
+	// matin…) ; nil masque la section « Planifiées ».
+	Schedules *assistant.Scheduler
 	// Market et Trading : marchés Polymarket en lecture seule et liste de
 	// suivi (jalon 53) ; l'un ou l'autre nil désactive l'onglet Marchés.
 	Market  polymarket.Client
@@ -87,6 +95,12 @@ type Server struct {
 	// OAuth : le client Google. ClientID vide, la connexion Google n'est
 	// pas proposée (le lien de secours du propriétaire reste, lui).
 	OAuth googleauth.Config
+	// Public : l'adresse HTTPS par laquelle l'application est aussi
+	// atteinte, derrière un proxy TLS local (--public-url, accès depuis
+	// l'iPhone) ; vide = désactivée. OAuthPublic : le même client Google,
+	// avec l'adresse de retour publique.
+	Public      publicurl.URL
+	OAuthPublic googleauth.Config
 	// Journal : l'histoire des modifications faites par les humains (jalon
 	// 46) ; nil désactive l'onglet Activité.
 	Journal changes.Journal
@@ -105,6 +119,11 @@ type Server struct {
 	// Infra : composants sondés et dessinés sur la page Architecture
 	// (jalon 29) ; vide, le schéma est vide.
 	Infra projectinfo.Diagram
+	// DBSync : la réplication base locale → Atlas (jalon 57) ; nil =
+	// désactivée.
+	DBSync interface{ Status() dbsync.Status }
+	// Backups : les sauvegardes du soir (jalon 57) ; nil = désactivées.
+	Backups interface{ Status() backup.Status }
 	// Unpushed : commits de main pas encore sur GitHub (tickets déployés).
 	Unpushed func(ctx context.Context) ([]string, error)
 
@@ -176,7 +195,7 @@ func (s *Server) Routes() chi.Router {
 	// d'administration sans modèle de code analysé panique.)
 	r.Use(middleware.Recoverer)
 
-	r.Use(webguard.Guard{Logf: log.Printf}.Middleware)
+	r.Use(webguard.Guard{Logf: log.Printf, ExtraOrigins: s.publicOrigins()}.Middleware)
 
 	// Puis l'identité : chaque requête repart avec la portée de sa session
 	// (ou est renvoyée vers la connexion). C'est le seul endroit où une
@@ -184,6 +203,7 @@ func (s *Server) Routes() chi.Router {
 	r.Use(s.withScope)
 
 	s.authRoutes(r)
+	s.pwaRoutes(r)
 
 	// Tableau de bord : la page d'accueil de l'application (ticket "Revoir
 	// ordre des sections") — l'import vit désormais sur /import. La page
@@ -209,6 +229,9 @@ func (s *Server) Routes() chi.Router {
 	r.Post("/documents/{id}/tags", s.handleDocumentTags)
 	r.Post("/documents/{id}/comment", s.handleDocumentComment)
 	r.Post("/documents/{id}/reprocess", s.handleDocumentReprocess)
+	// Traitement IA à la demande (import en masse) : un document, un dossier.
+	r.Post("/documents/{id}/ai", s.handleDocumentAI)
+	r.Post("/documents/ai", s.handleFolderAI)
 	r.Delete("/documents/{id}", s.handleDocumentDelete)
 	s.folderRoutes(r)
 
@@ -439,6 +462,53 @@ func (s *Server) handleDocumentReprocess(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.handleDocumentPanel(w, r)
+}
+
+// handleDocumentAI lance le traitement IA (priorité basse) d'un document
+// stocké — typiquement indexé par l'import en masse — et rend le volet,
+// qui se sonde lui-même pendant le traitement.
+func (s *Server) handleDocumentAI(w http.ResponseWriter, r *http.Request) {
+	err := s.Jobs.ProcessWithAI(r.Context(), chi.URLParam(r, "id"))
+	switch {
+	case errors.Is(err, webapp.ErrNotFound):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, webapp.ErrBusy):
+		http.Error(w, "document déjà en cours de traitement", http.StatusConflict)
+		return
+	case errors.Is(err, webapp.ErrNotIndexed):
+		http.Error(w, "document déjà traité par l'IA — change son type pour le ré-extraire", http.StatusConflict)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.handleDocumentPanel(w, r)
+}
+
+// handleFolderAI met en file (priorité basse) le traitement IA de tous
+// les documents indexés d'un dossier.
+func (s *Server) handleFolderAI(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulaire invalide : "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	// L'identifiant du dossier (sous-dossiers compris) ; jamais la racine.
+	folder := r.FormValue("folder")
+	if folder == "" {
+		http.Error(w, "dossier manquant : la racine (toute la bibliothèque) n'est pas acceptée", http.StatusBadRequest)
+		return
+	}
+	n, err := s.Jobs.ProcessFolderWithAI(r.Context(), folder)
+	if errors.Is(err, webapp.ErrFolderNotFound) || errors.Is(err, webapp.ErrFoldersDisabled) {
+		http.Error(w, "dossier introuvable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<p class="ok-box">%d documents mis en file (priorité basse).</p>`, n)
+	if err != nil {
+		fmt.Fprintf(w, `<p class="error-box">Certains documents n'ont pas pu être mis en file : %s</p>`, html.EscapeString(err.Error()))
+	}
 }
 
 // handleDocumentPanel rend le volet droit de la vue détail (jalon 22) :

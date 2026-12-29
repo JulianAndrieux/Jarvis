@@ -40,12 +40,20 @@ func LoginPage(v LoginView) templ.Component {
 			templ_7745c5c3_Var1 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"theme-user\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Jarvis — Connexion</title><style>\n\t\t\t\t:root { color-scheme: light; --bg: #f6f7f9; --surface: #fff; --text: #1a1d21; --text-2: #5b6470; --border: #e3e6ea; --accent: #2f6feb; }\n\t\t\t\t* { box-sizing: border-box; }\n\t\t\t\tbody { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;\n\t\t\t\t\tbackground: var(--bg); color: var(--text);\n\t\t\t\t\tfont-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif; }\n\t\t\t\t.card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px;\n\t\t\t\t\tpadding: 2.5rem; width: min(26rem, 92vw); box-shadow: 0 1px 3px rgba(0,0,0,.06); }\n\t\t\t\th1 { margin: 0 0 .25rem; font-size: 1.5rem; }\n\t\t\t\tp.sub { margin: 0 0 1.75rem; color: var(--text-2); font-size: .95rem; }\n\t\t\t\t.reason { background: #fdf0ef; border: 1px solid #f3c9c4; color: #8a2a22;\n\t\t\t\t\tpadding: .7rem .9rem; border-radius: 10px; font-size: .9rem; margin-bottom: 1.25rem; }\n\t\t\t\ta.google { display: block; text-align: center; padding: .8rem 1rem; border-radius: 10px;\n\t\t\t\t\tbackground: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }\n\t\t\t\ta.google:hover { filter: brightness(1.05); }\n\t\t\t\t.note { margin: 1.5rem 0 0; color: var(--text-2); font-size: .82rem; line-height: 1.5; }\n\t\t\t</style></head><body><main class=\"card\"><h1>Jarvis</h1><p class=\"sub\">Documents, emails, notes et tâches.</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"fr\" class=\"theme-user\"><head><meta charset=\"utf-8\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = PWAHead().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<title>Jarvis — Connexion</title><style>\n\t\t\t\t:root { color-scheme: light; --bg: #f6f7f9; --surface: #fff; --text: #1a1d21; --text-2: #5b6470; --border: #e3e6ea; --accent: #2f6feb; }\n\t\t\t\t* { box-sizing: border-box; }\n\t\t\t\tbody { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;\n\t\t\t\t\tbackground: var(--bg); color: var(--text);\n\t\t\t\t\tfont-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif; }\n\t\t\t\t.card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px;\n\t\t\t\t\tpadding: 2.5rem; width: min(26rem, 92vw); box-shadow: 0 1px 3px rgba(0,0,0,.06); }\n\t\t\t\th1 { margin: 0 0 .25rem; font-size: 1.5rem; }\n\t\t\t\tp.sub { margin: 0 0 1.75rem; color: var(--text-2); font-size: .95rem; }\n\t\t\t\t.reason { background: #fdf0ef; border: 1px solid #f3c9c4; color: #8a2a22;\n\t\t\t\t\tpadding: .7rem .9rem; border-radius: 10px; font-size: .9rem; margin-bottom: 1.25rem; }\n\t\t\t\ta.google { display: block; text-align: center; padding: .8rem 1rem; border-radius: 10px;\n\t\t\t\t\tbackground: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }\n\t\t\t\ta.google:hover { filter: brightness(1.05); }\n\t\t\t\t.note { margin: 1.5rem 0 0; color: var(--text-2); font-size: .82rem; line-height: 1.5; }\n\t\t\t</style></head><body><main class=\"card\"><h1>Jarvis</h1><p class=\"sub\">Documents, emails, notes et tâches.</p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if v.Reason != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div class=\"reason\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"reason\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -58,23 +66,23 @@ func LoginPage(v LoginView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
 		if v.GoogleReady {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<a class=\"google\" href=\"/auth/google\">Se connecter avec Google</a><p class=\"note\">Seuls les comptes invités à un environnement peuvent entrer. Si Google est injoignable, le lien de secours du propriétaire est écrit dans le journal de démarrage.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<a class=\"google\" href=\"/auth/google\">Se connecter avec Google</a><p class=\"note\">Seuls les comptes invités à un environnement peuvent entrer. Si Google est injoignable, le lien de secours du propriétaire est écrit dans le journal de démarrage.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<p class=\"note\">Aucun fournisseur d'identité n'est configuré sur cette instance. Renseigne un client OAuth Google dans la configuration pour activer la connexion.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<p class=\"note\">Aucun fournisseur d'identité n'est configuré sur cette instance. Renseigne un client OAuth Google dans la configuration pour activer la connexion.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</main></body></html>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</main></body></html>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

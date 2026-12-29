@@ -72,6 +72,11 @@ func TestDefaults_IncludesAssistant(t *testing.T) {
 		if d.Group != "Assistant" || !strings.Contains(d.Model, "Claude") || len(d.Tools) < 12 {
 			t.Errorf("assistant = %+v", d)
 		}
+		// Au choix de l'utilisateur : Claude ou un modèle local ; seul Claude
+		// envoie ce qu'il lit à Anthropic.
+		if !strings.Contains(d.Model, "local") || !strings.Contains(d.Role, "seulement avec Claude") {
+			t.Errorf("modèle = %q, rôle = %q", d.Model, d.Role)
+		}
 		if len(d.Placeholders) != 1 || d.Placeholders[0].Name != "date" {
 			t.Errorf("repères = %+v", d.Placeholders)
 		}

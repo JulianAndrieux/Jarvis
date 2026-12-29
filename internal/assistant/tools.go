@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
@@ -56,7 +57,11 @@ type toolDef struct {
 	props      map[string]any
 	required   []string
 	action     bool
-	run        func(ctx context.Context, raw json.RawMessage) (any, outcome, error)
+	// direct : l'action s'applique sans passer par le changeset (écriture
+	// ciblée, comme dans l'interface) — donc tout de suite, même en mode
+	// validation.
+	direct bool
+	run    func(ctx context.Context, raw json.RawMessage) (any, outcome, error)
 }
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
@@ -66,18 +71,13 @@ func integer(desc string) map[string]any {
 
 // Tools rend les outils, chacun signalant ce qu'il a fait à record (appelé
 // après chaque appel, échecs compris).
+//
+// En mode validation (origine du contexte à valider, cf. Service.answer),
+// une action qui passe par le changeset est retenue : l'étape est marquée
+// Pending et le résultat le dit au modèle (pending_validation) ; une
+// action directe le dit aussi (applied_now).
 func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
-	var defs []toolDef
-	if t.Jobs != nil {
-		defs = append(defs, t.documentTools()...)
-	}
-	if t.Mail != nil {
-		defs = append(defs, t.mailTools()...)
-	}
-	if t.Notes != nil {
-		defs = append(defs, t.taskTools()...)
-		defs = append(defs, t.noteTools()...)
-	}
+	defs := t.defs()
 	out := make([]mcp.Tool, 0, len(defs))
 	for _, d := range defs {
 		schema := map[string]any{"type": "object", "properties": d.props}
@@ -96,6 +96,16 @@ func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
 				return "", err
 			}
 			step.Summary, step.Link = oc.summary, oc.link
+			if org, _ := changes.OriginFrom(ctx); d.action && org.Hold {
+				if d.direct {
+					res = map[string]any{"applied_now": true, "result": res}
+				} else {
+					step.Pending = true
+					res = map[string]any{"pending_validation": true,
+						"note":   "En attente de la validation de l'utilisateur : rien n'est encore appliqué.",
+						"result": res}
+				}
+			}
 			record(step)
 			text, merr := json.MarshalIndent(res, "", " ")
 			if merr != nil {
@@ -105,6 +115,22 @@ func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
 		}})
 	}
 	return out
+}
+
+// defs : les outils des services présents.
+func (t *Toolbox) defs() []toolDef {
+	var defs []toolDef
+	if t.Jobs != nil {
+		defs = append(defs, t.documentTools()...)
+	}
+	if t.Mail != nil {
+		defs = append(defs, t.mailTools()...)
+	}
+	if t.Notes != nil {
+		defs = append(defs, t.taskTools()...)
+		defs = append(defs, t.noteTools()...)
+	}
+	return defs
 }
 
 // ToolNames : les noms de tous les outils (pour décrire l'assistant dans
@@ -569,7 +595,7 @@ func (t *Toolbox) mailTools() []toolDef {
 			},
 		},
 		{
-			name: "archive_email", action: true,
+			name: "archive_email", action: true, direct: true,
 			desc:     "Range un email dans Jarvis (il quitte les listes ; la boîte de l'utilisateur n'est pas modifiée).",
 			props:    map[string]any{"id": str("Identifiant de l'email.")},
 			required: []string{"id"},
@@ -591,7 +617,7 @@ func (t *Toolbox) mailTools() []toolDef {
 			},
 		},
 		{
-			name: "mark_email_paid", action: true,
+			name: "mark_email_paid", action: true, direct: true,
 			desc:     "Marque comme payé ce que demandait un email. À n'utiliser que si l'utilisateur dit l'avoir payé : Jarvis ne paie jamais rien.",
 			props:    map[string]any{"id": str("Identifiant de l'email.")},
 			required: []string{"id"},

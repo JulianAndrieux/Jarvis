@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
@@ -57,8 +59,132 @@ type Service struct {
 	// Limits, si non-nil, note la pause quand Claude atteint sa limite
 	// d'usage (bandeau de la page Assistant, barre latérale).
 	Limits *usagelimit.Tracker
+	// Settings : les réglages par user et par environnement (nil : toujours
+	// ModeImmediate).
+	Settings SettingsStore
+	// Validation : un changeset est configuré, donc le mode validation est
+	// possible. Sans lui, rien ne peut attendre : ModeImmediate seulement.
+	Validation bool
+	// Models : les modèles proposés à l'utilisateur (vide : Runner seul,
+	// sans choix). DefaultModel : celui d'un user qui n'a rien choisi.
+	Models       []ModelOption
+	DefaultModel string
 
 	wg sync.WaitGroup
+}
+
+// ModelOptions : les modèles proposés (vide : pas de choix).
+func (s *Service) ModelOptions() []ModelOption { return s.Models }
+
+// ModelChoice : le modèle en vigueur pour la portée du contexte.
+func (s *Service) ModelChoice(ctx context.Context) (ModelOption, error) {
+	return s.modelFor(ctx, s.scope(ctx))
+}
+
+// modelFor : le modèle choisi par le user, sinon celui par défaut. Un
+// réglage illisible, ou un modèle qui n'est plus proposé, retombe sur le
+// défaut — jamais bloquant : le modèle utilisé est gardé avec la réponse.
+// Sans Models, l'ancien Runner seul, sans libellé.
+func (s *Service) modelFor(ctx context.Context, scope tenancy.Scope) (ModelOption, error) {
+	if len(s.Models) == 0 {
+		if s.Runner == nil {
+			return ModelOption{}, errors.New("assistant: aucun modèle configuré")
+		}
+		return ModelOption{Runner: s.Runner}, nil
+	}
+	wanted := ""
+	if s.Settings != nil {
+		v, ok, err := s.Settings.For(scope).Get(ctx)
+		if err != nil {
+			s.logf("assistant: réglage illisible (%v) : modèle par défaut", err)
+		} else if ok {
+			wanted = v.Model
+		}
+	}
+	opt, _ := PickModel(s.Models, wanted, s.DefaultModel)
+	if opt.Runner == nil {
+		return ModelOption{}, fmt.Errorf("assistant: modèle %s sans moteur", opt.ID)
+	}
+	return opt, nil
+}
+
+// SetModel enregistre le modèle choisi pour la portée du contexte, sans
+// toucher au mode.
+func (s *Service) SetModel(ctx context.Context, id string) error {
+	known := false
+	for _, o := range s.Models {
+		known = known || o.ID == id
+	}
+	if !known {
+		return fmt.Errorf("%w : %q", ErrUnknownModel, id)
+	}
+	if s.Settings == nil {
+		return errors.New("assistant: réglages indisponibles")
+	}
+	return s.updateSettings(ctx, func(v *Settings) { v.Model = id })
+}
+
+// updateSettings relit le réglage puis le réécrit : Set remplace tout le
+// document, un réglage ne doit pas effacer l'autre.
+func (s *Service) updateSettings(ctx context.Context, change func(*Settings)) error {
+	store := s.Settings.For(s.scope(ctx))
+	v, _, err := store.Get(ctx)
+	if err != nil {
+		return err
+	}
+	change(&v)
+	v.UpdatedAt = s.now()
+	return store.Set(ctx, v)
+}
+
+// Mode : le réglage de l'assistant pour la portée du contexte
+// (ModeImmediate si rien n'est réglé, ou si la validation est
+// indisponible).
+func (s *Service) Mode(ctx context.Context) (Mode, error) {
+	return s.modeFor(ctx, s.scope(ctx))
+}
+
+func (s *Service) modeFor(ctx context.Context, scope tenancy.Scope) (Mode, error) {
+	if !s.Validation || s.Settings == nil {
+		return ModeImmediate, nil
+	}
+	v, ok, err := s.Settings.For(scope).Get(ctx)
+	if err != nil {
+		return ModeImmediate, err
+	}
+	if !ok || !v.Mode.Valid() {
+		return ModeImmediate, nil
+	}
+	return v.Mode, nil
+}
+
+// SetMode enregistre le réglage pour la portée du contexte.
+func (s *Service) SetMode(ctx context.Context, m Mode) error {
+	if !m.Valid() {
+		return fmt.Errorf("assistant: mode inconnu %q", m)
+	}
+	if m == ModeValidate && !s.Validation {
+		return ErrValidationUnavailable
+	}
+	if s.Settings == nil {
+		if m == ModeImmediate {
+			return nil
+		}
+		return ErrValidationUnavailable
+	}
+	return s.updateSettings(ctx, func(v *Settings) { v.Mode = m })
+}
+
+// holds : les actions de cette réponse attendent-elles une validation ? Un
+// réglage illisible retient, par prudence : ne pas appliquer en silence ce
+// que l'utilisateur a peut-être demandé de valider.
+func (s *Service) holds(ctx context.Context, scope tenancy.Scope) bool {
+	m, err := s.modeFor(ctx, scope)
+	if err != nil {
+		s.logf("assistant: réglage illisible (%v) : les actions attendront une validation", err)
+		return s.Validation
+	}
+	return m == ModeValidate
 }
 
 func (s *Service) now() time.Time {
@@ -116,19 +242,32 @@ func cleanQuestion(text string) (string, error) {
 	return text, nil
 }
 
+func newID() (string, error) {
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("assistant: identifiant : %w", err)
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// titleOf : la première ligne d'un texte, raccourcie.
+func titleOf(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return clip(strings.TrimSpace(first), 70)
+}
+
 // Start ouvre une conversation sur une première question.
 func (s *Service) Start(ctx context.Context, text string) (Conversation, error) {
 	text, err := cleanQuestion(text)
 	if err != nil {
 		return Conversation{}, err
 	}
-	raw := make([]byte, 8)
-	if _, err := rand.Read(raw); err != nil {
-		return Conversation{}, fmt.Errorf("assistant: identifiant : %w", err)
+	id, err := newID()
+	if err != nil {
+		return Conversation{}, err
 	}
 	now := s.now()
-	first, _, _ := strings.Cut(text, "\n")
-	c := Conversation{ID: hex.EncodeToString(raw), Title: clip(strings.TrimSpace(first), 70), CreatedAt: now, UpdatedAt: now}
+	c := Conversation{ID: id, Title: titleOf(text), CreatedAt: now, UpdatedAt: now}
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
@@ -145,7 +284,7 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	if s.Runner == nil {
+	if s.Runner == nil && len(s.Models) == 0 {
 		return errors.New("assistant: aucun modèle configuré")
 	}
 	scope := s.scope(ctx)
@@ -161,13 +300,49 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 	return nil
 }
 
+// StartFor ouvre une conversation vide dans la portée donnée, liée à une
+// consigne planifiée (scheduleID).
+func (s *Service) StartFor(ctx context.Context, scope tenancy.Scope, title, scheduleID string) (Conversation, error) {
+	id, err := newID()
+	if err != nil {
+		return Conversation{}, err
+	}
+	now := s.now()
+	c := Conversation{ID: id, Title: titleOf(title), ScheduleID: scheduleID, CreatedAt: now, UpdatedAt: now}
+	if err := s.Store.For(scope).Create(ctx, c); err != nil {
+		return Conversation{}, err
+	}
+	return c, nil
+}
+
+// AskAndWait pose une question dans la portée donnée et attend la réponse
+// (le planificateur des consignes). La réponse est enregistrée dans la
+// conversation comme pour Ask ; l'erreur du modèle est aussi rendue —
+// *DeferredError si l'exécution est à reporter. ErrBusy si une réponse est
+// déjà en préparation.
+func (s *Service) AskAndWait(ctx context.Context, scope tenancy.Scope, id, text string) (Message, error) {
+	text, err := cleanQuestion(text)
+	if err != nil {
+		return Message{}, err
+	}
+	if s.Runner == nil && len(s.Models) == 0 {
+		return Message{}, errors.New("assistant: aucun modèle configuré")
+	}
+	now := s.now()
+	if err := s.Store.For(scope).Begin(ctx, id, Message{Role: RoleUser, Text: text, At: now}, now.Add(-s.BusyLimit())); err != nil {
+		return Message{}, err
+	}
+	return s.answer(scope, id)
+}
+
 // Wait attend la fin des réponses en préparation (tests, arrêt).
 func (s *Service) Wait() { s.wg.Wait() }
 
 // answer prépare la réponse : les outils agissent avec la portée de celui
 // qui a posé la question — sa session comprise, donc ses actions sont
 // journalisées et passent par son changeset comme s'il les avait faites.
-func (s *Service) answer(scope tenancy.Scope, id string) {
+// Elle rend le message enregistré, et l'erreur s'il n'y a pas de réponse.
+func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	base := tenancy.WithScope(context.Background(), scope)
 	store := s.Store.For(scope)
 	system := DefaultInstructions
@@ -175,6 +350,23 @@ func (s *Service) answer(scope tenancy.Scope, id string) {
 		system = s.Instructions()
 	}
 	system = Instructions(system, s.now())
+
+	// L'origine des modifications de cette réponse : l'assistant, cette
+	// réponse, et — en mode validation — à valider explicitement.
+	replyID, idErr := newID()
+	if idErr != nil {
+		s.logf("assistant: %v", idErr)
+	}
+	sctx, scancel := context.WithTimeout(base, 15*time.Second)
+	hold := s.holds(sctx, scope)
+	scancel()
+	if hold {
+		system += "\n\n" + ValidationNotice
+	}
+	origin := changes.Origin{By: changes.ByAssistant, Ref: id + "/" + replyID, Hold: hold}
+	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
+	opt, optErr := s.modelFor(mctx, scope)
+	mcancel()
 
 	var mu sync.Mutex
 	var steps []Step
@@ -189,10 +381,14 @@ func (s *Service) answer(scope tenancy.Scope, id string) {
 		}
 	}
 
-	reply, err := s.run(base, store, id, system, record)
+	var reply Reply
+	err := optErr
+	if err == nil {
+		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, record)
+	}
 
 	mu.Lock()
-	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system}
+	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label}
 	mu.Unlock()
 	le, limited := usagelimit.As(err)
 	switch {
@@ -202,20 +398,22 @@ func (s *Service) answer(scope tenancy.Scope, id string) {
 	case err != nil:
 		msg.Error = err.Error()
 	case strings.TrimSpace(reply.Text) == "":
-		msg.Error = "le modèle n'a rien répondu"
+		err = errors.New("le modèle n'a rien répondu")
+		msg.Error = err.Error()
 	default:
 		msg.Text, msg.CostUSD, msg.Turns = strings.TrimSpace(reply.Text), reply.CostUSD, reply.Turns
 	}
 	ctx, cancel := context.WithTimeout(base, 30*time.Second)
 	defer cancel()
-	if err := store.Finish(ctx, id, msg); err != nil {
-		s.logf("assistant: réponse de %s non enregistrée : %v", id, err)
+	if ferr := store.Finish(ctx, id, msg); ferr != nil {
+		s.logf("assistant: réponse de %s non enregistrée : %v", id, ferr)
 	}
+	return msg, err
 }
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-func (s *Service) run(base context.Context, store Store, id, system string, record func(Step)) (reply Reply, err error) {
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -234,7 +432,18 @@ func (s *Service) run(base context.Context, store Store, id, system string, reco
 	if s.Tools != nil {
 		tools = s.Tools.Tools(record)
 	}
-	reply, err = s.Runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
+	// En production, le serveur MCP appelle les outils avec le contexte de
+	// la requête HTTP du CLI, qui ne porte aucune portée : sans cette
+	// enveloppe, les services retomberaient sur leur portée par défaut, pas
+	// sur celle du demandeur. Elle impose aussi l'origine (l'assistant,
+	// cette réponse, à valider ou non).
+	for i := range tools {
+		call := tools[i].Call
+		tools[i].Call = func(ctx context.Context, raw json.RawMessage) (string, error) {
+			return call(changes.WithOrigin(tenancy.WithScope(ctx, scope), origin), raw)
+		}
+	}
+	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return Reply{}, fmt.Errorf("réponse arrêtée après %s", s.timeout())
 	}

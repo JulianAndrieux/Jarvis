@@ -342,6 +342,11 @@ type Submission struct {
 	Content  []byte
 	Tags     []string
 	Folder   string
+	// IndexOnly : import en masse « stocker et indexer » — stocké, converti,
+	// miniature, texte natif cherchable, sans aucun modèle ni la file des
+	// modèles (statut StatusIndexed ; le traitement IA se lance ensuite à la
+	// demande, JobManager.ProcessWithAI).
+	IndexOnly bool
 }
 
 // SubmitResult : le job créé, ou — Duplicate — le document déjà présent
@@ -356,7 +361,16 @@ type SubmitResult struct {
 // fichier dont le SHA-256 existe déjà dans l'environnement n'est ni
 // réimporté ni retraité : le résultat le signale (« déjà présent dans
 // /X »). Chercher puis créer est fait sous submitMu.
+//
+// Atlas plein (ErrStorageFull) arme une pause de StorageFullPause pendant
+// laquelle les dépôts « stocker et indexer » sont refusés sans rien écrire.
+// En mode IndexOnly, un fichier déjà présent mais resté en échec (Atlas
+// plein...) ou en attente sans être en file dans ce processus est repris
+// (même job) plutôt que signalé comme doublon.
 func (m *JobManager) SubmitFile(ctx context.Context, sub Submission) (SubmitResult, error) {
+	if sub.IndexOnly && m.storageFull() {
+		return SubmitResult{}, ErrStorageFull
+	}
 	hash := sourceHash(sub.Content)
 	m.submitMu.Lock()
 	defer m.submitMu.Unlock()
@@ -367,6 +381,15 @@ func (m *JobManager) SubmitFile(ctx context.Context, sub Submission) (SubmitResu
 		tree, err := m.FolderTree(ctx)
 		if err != nil {
 			return SubmitResult{}, err
+		}
+		if sub.IndexOnly {
+			requeued, ok, err := m.requeueIndex(ctx, existing)
+			if err != nil {
+				return SubmitResult{}, err
+			}
+			if ok {
+				return SubmitResult{Job: requeued, Path: tree.Path(requeued.FolderID)}, nil
+			}
 		}
 		return SubmitResult{Job: existing, Duplicate: true, Path: tree.Path(existing.FolderID)}, nil
 	}
@@ -380,6 +403,7 @@ func (m *JobManager) SubmitFile(ctx context.Context, sub Submission) (SubmitResu
 		return SubmitResult{}, err
 	}
 	job.FolderID = folderID
+	job.IndexOnly = sub.IndexOnly
 	created, err := m.createAndProcess(ctx, job)
 	if err != nil {
 		return SubmitResult{}, err

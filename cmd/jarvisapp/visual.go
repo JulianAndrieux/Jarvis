@@ -63,13 +63,33 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// lancerait Claude et agirait sur des données.
 	overrides["assistant"] = "false"
 	overrides["assistant-collection"] = "assistant_check"
+	// Consignes planifiées : jamais exécutées depuis une instance de
+	// contrôle (elles lanceraient Claude à leur heure), même si un futur
+	// câblage démarrait le planificateur hors de l'assistant.
+	overrides["assistant-schedules"] = "false"
+	overrides["assistant-schedules-collection"] = "assistant_schedules_check"
+	// Réglages de l'assistant (validation des actions) : une instance de
+	// contrôle ne lit ni n'écrit ceux des vrais users.
+	overrides["assistant-settings-collection"] = "assistant_settings_check"
 	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"
 	overrides["auth-config"] = ""
+	// Adresse publique (ticket « Version iPhone ») : une instance de
+	// contrôle n'est jamais exposée — et l'option exige l'authentification,
+	// vidée juste au-dessus : la garder ferait refuser le démarrage.
+	overrides["public-url"] = ""
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"
+	// Base locale (jalon 57) : une instance de contrôle utilise la base
+	// locale si elle répond, mais ne réplique jamais vers Atlas, ne
+	// sauvegarde jamais, n'envoie rien et ne touche pas au vrai marqueur de
+	// repli.
+	overrides["db-sync"] = "false"
+	overrides["backup"] = "false"
+	overrides["backup-upload-cmd"] = ""
+	overrides["db-fallback-marker"] = filepath.Join(os.TempDir(), "jarvis-check-db-fallback.json")
 	return overrides
 }
 

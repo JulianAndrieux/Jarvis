@@ -34,7 +34,14 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      résultats), au nom de la simplicité de l'infrastructure ; l'utilisateur
      prévoit à terme plusieurs providers cloud européens + une copie locale
      à intervalle régulier (infrastructure non détaillée ici, à documenter
-     quand elle sera précisée). La CLI (`jarvis`/`jarvis process`) et
+     quand elle sera précisée). **Précisé le 20/12/2026 (ticket « Import
+     en masse ») : les documents du PC Windows — dossiers Google Drive,
+     Nextcloud, OneDrive personnel, OneDrive professionnel,
+     Téléchargements, iCloud (~17 000 documents, 15-20 Go) — sont copiés
+     dans Atlas (GridFS), décision explicite de l'utilisateur, dossier
+     professionnel compris.** Ils sont importés en mode « stocker et
+     indexer » : aucune inférence à l'import ; le traitement IA (local)
+     se lance à la demande. La CLI (`jarvis`/`jarvis process`) et
      `internal/store` (JSON sur disque) restent, eux, 100% locaux et
      inchangés — cette exception ne concerne que le flux web.
   3. **Notes et tâches (`internal/notes`, jalon 32) : stockées dans
@@ -107,9 +114,39 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      modèle cloud, ou partage par sensibilité — réponse : « Let's start
      only with Claude »), qui élargit l'exception 5 : celle-ci ne donnait à
      Claude que du code. Seul ce que l'assistant va chercher part, pas la
-     base entière ; rien ne part tant qu'aucune question n'est posée.
-     `--assistant=false` le coupe. Claude n'a aucun outil intégré (ni
-     fichier, ni terminal, ni web) : seulement les outils de Jarvis.
+     base entière ; rien ne part tant qu'aucune question n'est posée **ni
+     aucune consigne planifiée active** (jalon 58) — une consigne planifiée
+     envoie, à son heure et sans geste de l'utilisateur, la même chose
+     qu'une question. `--assistant=false` coupe tout,
+     `--assistant-schedules=false` les seules consignes planifiées. Claude
+     n'a aucun outil intégré (ni fichier, ni terminal, ni web) : seulement
+     les outils de Jarvis. Ses actions peuvent être **retenues pour
+     validation** (réglage par user et par environnement, onglet
+     Assistant) : elles attendent alors dans le changeset de l'utilisateur
+     jusqu'à ce qu'il les valide. **Sauf si l'utilisateur choisit un modèle
+     local pour l'assistant** (réglage par user et par environnement,
+     ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
+     l'inférence prend la file des modèles locaux.
+  10. **Sauvegardes de la base (`internal/backup`, jalon 57) : une archive
+     compressée de toute la base (documents, emails, notes, comptes…) peut
+     partir chaque soir vers le service cloud choisi par l'utilisateur**,
+     par la commande `--backup-upload-cmd` (rclone…), lancée sans shell.
+     Décision explicite de l'utilisateur (ticket « MongoDB »). **Rien ne
+     part tant que l'option est vide.** Jarvis ne chiffre pas l'archive :
+     un remote rclone `crypt` (phrase de passe gardée hors du serveur) est
+     recommandé. Depuis ce jalon, **la base de référence est la base
+     MongoDB locale du serveur** (`MONGO_LOCAL_URI`) ; Atlas en est une
+     réplique tenue à jour par Jarvis (`internal/dbsync`), et sert en repli
+     si la base locale est injoignable au démarrage — les exceptions 2 à 4
+     restent donc vraies (les mêmes données sont dans Atlas).
+     Installation et restauration : `docs/base-locale.md`.
+  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
+     iPhone ») : les pages transitent de la machine vers les appareils du
+     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
+     L'application écoute toujours sur `127.0.0.1`. Le serveur de
+     coordination de Tailscale ne voit que des métadonnées (appareils,
+     clés). **Rien ne change tant que l'option est vide** ; elle est
+     refusée sans authentification. Mise en place : `docs/iphone.md`.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -358,7 +395,10 @@ environnement et aucun écran de connexion), `--accounts-prefix`
 modifications, onglet Activité), `--changeset-collection` (modifications
 en attente de commit, onglet Changements ; vide = écritures directes),
 `--watch-env` (environnement auquel appartiennent les fichiers déposés
-dans `--watch-dir`). La clé qui chiffre les identifiants de services tiers
+dans `--watch-dir`), `--public-url` (adresse HTTPS d'un proxy TLS local —
+Tailscale Serve — par laquelle l'application est aussi atteinte, depuis
+l'iPhone ; vide = désactivé, exige l'authentification ; `public_url` dans
+`launcher.json`). La clé qui chiffre les identifiants de services tiers
 est `~/.jarvis/secret.key` (créée au premier démarrage, 0600) — la perdre
 rend le mot de passe de la boîte mail illisible, il faudra le ressaisir.
 
@@ -375,7 +415,9 @@ dans un dossier, jalon 16 ; vide = désactivée ; récursive depuis le
 jalon 56, `--watch-max-backlog` borne les documents en attente),
 `--folders-collection` (dossiers de la bibliothèque, jalon 56), `--concurrency` (pages
 traitées en parallèle par document, VLM et extraction — défaut 4, aligné
-sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21).
+sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21),
+`--index-concurrency` (imports « stocker et indexer » simultanés, sans
+modèle, 1 ou 2 — ticket « Import en masse »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -3261,6 +3303,99 @@ décisions : `docs/plan-multi-environnement.md`.
     non ralenti, User-Agent ; collecteur (une seule ligne de journal et une
     seule erreur sur trois passages, état exposé) ; page Marchés.
 
+- **Ticket « Import en masse : stocker et indexer sans les modèles,
+  traitement IA à la demande » : fait, contrat Mongo validé sur Atlas.**
+  Préparation de l'import des ~17 000 documents du PC (cf. exception 2) :
+  le traitement complet prendrait des semaines de calcul et bloquerait le
+  tri des emails. Développé avant le jalon 56 puis fusionné sur son modèle
+  de dossiers (le modèle provisoire du ticket — chemin texte
+  `Job.Folder`, `NormalizeFolder`, `ListQuery.Folder`/`SourceHash` — a été
+  retiré).
+  - **Mode « stocker et indexer »** (`webapp.Submission.IndexOnly`, via
+    `JobManager.SubmitFile` ; champ multipart `mode=index` accepté par
+    `POST /jobs` — case dans Importer — et par `POST /api/documents/import`,
+    la route de l'import du PC, avec le dossier du jalon 56 : `folder` +
+    `path`) : stockage GridFS, conversion en PDF, miniature, puis
+    `pipeline.Pipeline.Index` (**triage seul** : texte natif cherchable,
+    `Result.Pages`/`SearchText`). Ni VLM, ni LLM, ni file des modèles.
+    **File d'indexation séparée et bornée** (`--index-concurrency`, 1 par
+    défaut, 2 au plus) et **sa propre instance LibreOffice** (profil
+    `jarvis-libreoffice-bulk` : le convertisseur sérialise ses conversions,
+    un document importé à la main n'attend donc pas derrière l'import en
+    masse). Un job en attente ne garde pas ses octets en mémoire.
+  - **Statut `indexed`** (« Indexé ») et `Job.OCRPages` (pages sans texte
+    natif, `pipeline.PagesNeedingOCR`) : fiche « N page(s) à lire par OCR
+    — lance le traitement IA », puce « Indexés (sans IA) » dans Documents
+    (`?status=indexed`, liste blanche).
+  - **Traitement IA à la demande** : « Traiter avec l'IA » sur la fiche
+    (`POST /documents/{id}/ai`) et sur un dossier (`POST /documents/ai`,
+    `folder` = identifiant du dossier, sous-dossiers compris, racine
+    refusée ; confirmation avec le nombre) — `RunAuto` dans la
+    file des modèles en **priorité basse** : `gate.AcquireFairPriority`,
+    deux files (normale, basse) sous le même verrou et le même compteur,
+    tourniquet entre environnements dans chacune. Import normal, tri et
+    paiements des emails, mots-clés de la collecte, tickets : priorité
+    normale ; l'assistant n'utilise pas la file. **Pas de préemption**
+    (un traitement bas commencé garde la porte jusqu'à sa fin). La
+    version PDF n'est pas reconvertie.
+  - **Doublons** : le contrôle du jalon 56 (`FindByHash`, sous `submitMu`)
+    — **sauf** en mode indexation, pour un fichier resté en échec, ou en attente sans être en file dans
+    ce processus : relancer l'import le reprend (même job, pas de copie).
+  - **Atlas plein** : `MongoStore` reconnaît l'erreur d'Atlas (code 8000
+    + « space quota », repli sur le texte) et la rend sous
+    `webapp.ErrStorageFull`. L'import s'arrête **une fois**, avec
+    `StorageFullMessage` et les compteurs (507 hors HTMX ; l'API répond
+    507 en JSON, fichiers restants en `not_imported`) ; les dépôts en
+    masse suivants sont refusés pendant 15 min (pause en mémoire) ; les
+    indexations en file attendent en « pending », sans erreur à leur nom,
+    puis **reprennent d'elles-mêmes à la fin de la pause** (une erreur par
+    pause si Atlas est toujours plein, jamais une par fichier).
+  - **Redémarrage** : `RecoverOrphaned` relance les indexations en attente
+    (sans modèle) au lieu de les marquer en échec, sans la limite de 200,
+    avec autant de goroutines que de places dans la file (pas une par job) ;
+    les traitements normaux interrompus restent marqués en échec. Limite :
+    seulement l'environnement par défaut — ailleurs, relancer l'import
+    reprend les fichiers restés en attente.
+  - **Déploiements non bloqués** : l'attente du calme (`busyReason`) ne
+    compte plus les indexations (`ListQuery.ExcludeIndexOnly`, et un
+    `Count` au lieu d'une liste bornée à 200) — relancées au redémarrage,
+    elles bloqueraient sinon le pilote automatique pendant tout l'import.
+    Le plafond du dossier surveillé (`--watch-max-backlog`) ne les compte
+    pas non plus.
+  - **À grande échelle** : `Overlay` (correctif identique à celui du
+    jalon 56, c'est sa version qui est gardée) ne confie plus à la base une
+    requête bornée aux 200 documents les plus récents. Au redémarrage, les
+    indexations déjà « pending » ne sont pas réécrites (une écriture Atlas
+    par job retarderait le démarrage). Index Mongo créés au démarrage
+    (`env_id` + `status` / `created_at`, en plus de ceux du jalon 56).
+  - « Traiter avec l'IA » refuse un document déjà traité (409,
+    `ErrNotIndexed` : la ré-extraction passe par le changement de type) ;
+    un document indexé ou en échec est accepté.
+  - Testé : `gate` (priorité, équité, annulation, pas de préemption,
+    `Waiting`), `pipeline` (`Index` sans aucun appel de modèle),
+    `webapp` (contrat Fake/Mongo `jobStoreIndexContract`, quota,
+    indexation : file non prise, porte tenue pendant tout le test, file
+    séparée, doublons, Atlas plein, reprise de 250 jobs ; IA à la demande :
+    pipeline complet, priorité basse, dossier), `cmd/jarvisapp` (import,
+    doublon, quota une seule fois, filtres, fiche, boutons).
+  - Contrat `MongoStore` (`TestMongoStore_IndexContract`) passé contre
+    Atlas (`-tags=integration`), comme le reste de la suite d'intégration
+    de `internal/webapp`, **sauf `TestMongoStore_IsolationContract`, en
+    échec avant ce ticket** : `_id` est l'identifiant du job, unique dans
+    toute la collection, alors que le contrat crée le même identifiant
+    dans deux environnements (E11000) — à trancher à part (identifiant
+    composé ou contrat revu) —, et de `ReadFile_LegacyInlineContent` et
+    `MigrateComments_AddsEmptyCommentOnlyWhereMissing`, qui insèrent des
+    documents bruts sans `env_id` (invisibles depuis le cloisonnement des
+    jalons 43-44). **Non validé** : la vraie erreur de quota
+    d'Atlas (impossible sans remplir une base), ni un vrai import en
+    masse. **Hors périmètre** : l'outil d'envoi côté PC — la requête
+    multipart est mise en mémoire, il devra envoyer par petits lots ;
+    pendant un import, « En cours » de la barre latérale se remplit
+    d'indexations (cosmétique, borné). Après la fusion sur le jalon 56, le
+    contrat Mongo de l'import en masse (désormais sur `folder_id`), celui
+    des dossiers et le test des index repassés sur Atlas : verts.
+
 - **Jalon 56 — dossiers dans Documents, import qui garde l'arborescence
   (ticket « Documents : dossiers (arborescence) et import qui garde les
   sous-dossiers ») : fait, testé (contrats Mongo des dossiers passés sur
@@ -3348,6 +3483,295 @@ décisions : `docs/plan-multi-environnement.md`.
     n'est pas préfixé par l'environnement, contrairement aux dossiers) et
     `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
     inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
+
+- **Jalon 57 — base locale prioritaire, Atlas en réplique, sauvegarde
+  chaque soir (ticket « MongoDB ») : fait, testé sans base réelle, en
+  attente de validation utilisateur sur le serveur.**
+  - **Choix de la base au démarrage** (`dbsync.Decide`, fonction pure ;
+    `cmd/jarvisapp/database.go`) : base locale (`--mongo-local-uri` /
+    `MONGO_LOCAL_URI`, replica set à un nœud) si elle répond, et tous les
+    stores reçoivent son URI ; injoignable : **repli sur Atlas**, noté dans
+    `~/.jarvis/db-fallback.json` ; au retour, sauvegarde de la base locale
+    puis copie Atlas → local (Atlas a fait foi), marqueur retiré. Le repli
+    ne se décide qu'au démarrage (basculer à chaud deux bases sans
+    coordination les ferait diverger). Sans URI locale : comportement
+    d'avant, testé.
+  - **Réplication** (`dbsync.Replicator`) : change stream de toute la base
+    (`fullDocument: updateLookup`, collections non répliquées filtrées par
+    le serveur), chaque événement appliqué sur Atlas de façon idempotente
+    (upsert du document complet, delete, drop, rename) puis son jeton
+    enregistré dans `_jarvis_sync` (base locale, jamais répliquée) — un
+    arrêt net (déploiement) reprend au jeton. Erreur : dite (Admin, barre
+    latérale au-delà de 15 min) et retentée, jamais fatale. Historique
+    perdu (oplog dépassé), 10 échecs d'affilée sur un événement, ou état
+    sans jeton : **convergence complète** local → Atlas (`dbsync.Mirror` :
+    upsert de tout, suppression de ce qui manque à la source, index
+    recopiés, jamais de collection supprimée en entier), le jeton étant pris
+    **avant** pour rejouer ce qui s'écrit pendant.
+  - **Sauvegarde** (`internal/backup`) : `mongodump --archive --gzip` de la
+    base en service à `--backup-time` (22:00, heure locale), rattrapée au
+    démarrage si le créneau a été manqué ; 14 archives gardées
+    (`~/.jarvis/backups`) ; URI par un fichier `--config` 0600, jamais en
+    argument ; envoi par `--backup-upload-cmd` (exception n° 10), dont
+    l'échec garde la copie locale et se voit dans l'Admin.
+  - Collections des instances de contrôle (`*_deploycheck`,
+    `*_visualcheck`, `*_check…`) jamais répliquées ni sauvegardées (motif
+    verrouillé par `TestReplicated`) ; l'essai à blanc et la relecture
+    visuelle tournent avec `--db-sync=false --backup=false` et un autre
+    marqueur de repli (test de garde).
+  - Admin › Architecture : « MongoDB local » (ou « Atlas (repli) »), nœuds
+    « Atlas (réplique) » et « Sauvegardes 22:00 ».
+  - **Non validé ici** (variables d'environnement refusées dans
+    l'environnement de développement) : les tests d'intégration
+    (`-tags=integration`, `MONGO_LOCAL_URI` + `MONGO_URI` : état, `Mirror`,
+    réplication bout en bout, `mongodump`/`mongorestore` aller-retour) et
+    l'installation de mongod en replica set (`docs/base-locale.md`).
+
+- **Jalon 58 — consignes planifiées de l'assistant (ticket « Assistant :
+  consignes planifiées (résumé du matin, rapports récurrents) ») : fait,
+  testé (contrat Mongo passé sur Atlas), en attente de validation
+  utilisateur.** Une consigne récurrente (« chaque matin à 7 h 30, résume
+  ce que je dois payer, les emails auxquels je dois répondre et mes tâches
+  de la semaine ») que Jarvis fait exécuter par l'assistant en arrière-plan.
+  - **`assistant.Schedule`** (texte, titre, `Frequency`, active, prochaine
+    exécution, créneau à rattraper, dernière exécution, conversation, lu à)
+    et **`ScheduleStore`** : `FakeScheduleStore` et `MongoScheduleStore`
+    (`--assistant-schedules-collection`, défaut `assistant_schedules`) sous
+    le même contrat, le contrat d'isolation et la norme « aucune méthode
+    sans portée » — privée à son auteur (environnement **et** user), 20 au
+    plus par user. `Directory().Due` traverse les portées par nature (le
+    planificateur doit voir toutes les consignes échues) : un type à part,
+    exclu nommément de la norme, qui ne rend que des références ;
+    l'exécution relit la consigne par `For(portée du propriétaire)`.
+    **Hors changeset et hors journal**, comme la liste de suivi des
+    marchés : une consigne n'est visible que de son auteur. Les actions de
+    l'assistant pendant une exécution, elles, passent par le journal et le
+    changeset du propriétaire.
+  - **Fréquences** (`Frequency.Next`, fonction pure) : chaque jour, jours
+    de la semaine choisis, chaque semaine (un jour), le N de chaque mois (le
+    dernier jour si le mois est plus court : le 31 → 30 avril, 28 février).
+    **Fuseau du serveur** (pas de fuseau par consigne : l'application est
+    locale). **Changement d'heure** : une heure qui n'existe pas (02:30 au
+    passage à l'heure d'été) est normalisée par `time.Date` (03:30 ce
+    jour-là) ; une heure ambiguë (passage à l'heure d'hiver) n'est exécutée
+    qu'une fois ; un résumé à 07:30 garde 07:30 locale.
+  - **`assistant.Scheduler`** : un passage par minute (et un tout de suite
+    au démarrage) ; **une consigne à la fois** (jamais plusieurs sessions
+    Claude simultanées). Chaque consigne échue est d'abord réservée
+    (`Claim`, conditionnel sur la prochaine exécution lue : deux passages,
+    ou deux processus, ne l'exécutent pas deux fois), puis exécutée par
+    `Service.AskAndWait` dans **sa conversation** (créée au premier passage,
+    titrée par la consigne, recréée si l'utilisateur l'a supprimée ; chaque
+    exécution y ajoute un échange « Consigne planifiée (jeudi 24/12
+    07:30) : … »). **Portée du propriétaire** : son rôle relu à chaque
+    exécution (`accounts.Manager.RoleIn`, compte actif et encore membre ;
+    sans authentification, seule l'identité locale), session
+    `schedule:<id>` — jamais vide, sinon journal et changeset seraient
+    ignorés. Propriétaire sans accès : exécution sautée, raison notée.
+  - **Rattrapage** : seul le dernier créneau manqué compte (trois jours
+    d'arrêt ne font pas trois résumés) ; fait au redémarrage s'il date de
+    moins de 12 h (`CatchUpWindow`), sinon sauté — dit dans la conversation
+    (« Exécution du 23/12 23:00 sautée : Jarvis était arrêté »). Réactiver
+    une consigne repart de maintenant (la période inactive n'est pas
+    rattrapée). Limite assumée : un redémarrage **pendant** une exécution
+    laisse la conversation « interrompue » (mécanisme du jalon 55) et le
+    créneau, déjà réservé, n'est pas rejoué.
+  - **Limite d'usage de Claude** : aucun ticket de reprise n'avait livré
+    d'erreur typée, d'où `assistant.DeferredError` (`ErrDeferred`) :
+    `claudecode.Assistant` y enveloppe une erreur reconnue par
+    `usageLimit` — **heuristique assumée** sur le texte du CLI (« usage
+    limit reached|<instant unix> », « limit reached », « hit your limit » ;
+    sans heure lisible et future : une heure plus tard ; le vrai message
+    n'a pas été observé ici). L'exécution est **reportée** à cette heure (15
+    min au moins) pour le même créneau, au-delà de 12 h après l'heure
+    prévue elle est sautée. Une erreur non reconnue reste une erreur,
+    visible dans « dernière exécution », jamais répétée en boucle ;
+    conversation occupée : report de 5 min.
+  - **Interface** : section **Planifiées** de l'onglet Assistant (libellé
+    de la fréquence, prochaine et dernière exécution — issue, heure,
+    première ligne de l'erreur —, lien vers la conversation ; lancer
+    maintenant — sans toucher à la prochaine exécution —, activer/
+    désactiver, modifier, supprimer — la conversation est gardée) ;
+    barre latérale **« ☀ Résumés du jour »** : les consignes réussies
+    aujourd'hui dont la conversation n'a pas été ouverte (l'ouvrir les
+    marque lues). Une consigne d'un autre répond 404.
+  - Flags : `--assistant-schedules` (défaut vrai, sans effet sans
+    assistant), `--assistant-schedules-collection`. L'essai à blanc du
+    déploiement et la relecture visuelle n'exécutent jamais de consigne
+    (`--assistant-schedules=false`, collection
+    `assistant_schedules_check`, test de garde).
+  - Testé : fréquences (chaque genre, fin de mois, années bissextiles,
+    fuseau, les deux changements d'heure), contrats Fake/Mongo et
+    isolation (Atlas : passés), `Store.Append`/`ScheduleID` (contrat des
+    conversations étendu), `AskAndWait` (portée, report, occupée),
+    planificateur à horloge injectée (portée du propriétaire, une
+    conversation par consigne, recréée, rattrapage < 12 h, sauté au-delà,
+    plusieurs créneaux manqués → une exécution, report et reprise du même
+    créneau, report minimal, erreur, inactive, accès retiré, double passage
+    concurrent, lancer maintenant, réactivation, non lus du jour),
+    `usageLimit`, `RoleIn`, pages, actions, 404 d'une consigne d'un autre,
+    échappement, barre latérale. **Non validé** : le vrai message de
+    limite d'usage du CLI, et une vraie exécution planifiée avec Claude.
+
+- **Ticket « Assistant : valider ses actions avant qu'elles s'appliquent »
+  : fait, testé (contrats Mongo passés), en attente de validation
+  utilisateur.**
+  Inspiré des « approvals » d'Atelier : avec `--changeset-auto-commit`
+  (défaut), les actions de l'assistant s'appliquaient aussitôt.
+  - **Réglage par user et par environnement** (onglet Assistant :
+    « les appliquer tout de suite » — défaut, comportement d'avant — ou
+    « me les faire valider ») : `assistant.Settings`/`SettingsStore`,
+    `FakeSettingsStore` et `MongoSettingsStore` (collection
+    `--assistant-settings-collection`, défaut `assistant_settings`, `_id` =
+    environnement/user) sous le même contrat, le contrat d'isolation et la
+    norme « aucune méthode sans portée ». Préférence privée : hors changeset
+    et hors journal. Sans changeset (`--changeset-collection ""`), le mode
+    validation est indisponible (choix grisé, `SetMode` refuse :
+    `ErrValidationUnavailable`). Un réglage illisible (Atlas en panne)
+    retient les actions, par prudence (journalisé).
+  - **Origine d'une opération** : `changes.Op` gagne `By` (`""` humain,
+    `"assistant"`), `Ref` (`<conversation>/<réponse>`) et `Hold` (à valider),
+    tous `omitempty` — un champ absent vaut humain, aucune migration. Posés
+    par le contexte (`changes.WithOrigin`) et recopiés par le `Stager` comme
+    la portée ; le journal garde `By`/`Ref`, jamais `Hold`.
+  - **Commit automatique** : `Committer.CommitWhere(…, !Hold)` — une
+    opération à valider reste en attente, **et avec elle ce qui la suit sur
+    la même entité** (l'appliquer sans elle produirait un conflit, ou une
+    écriture sur une tâche qui n'existe pas encore) : une modification
+    humaine faite sur un élément qui attend une validation attend avec lui.
+    Une opération sans `Hold` suit le même chemin qu'avant : le commit
+    automatique des modifications humaines ne change pas. Le commit manuel
+    (« Commiter tout ») valide tout, `Hold` compris.
+  - **Valider** : `Committer.CommitOps(ids…)` applique, pour chaque entité,
+    le préfixe jusqu'à la dernière opération choisie (valider une
+    modification valide les précédentes du même élément, dont elle dépend —
+    l'interface le dit). **Annuler** : `changes.Discard` — annuler une
+    création emporte ses modifications suivantes (aussi utilisé par
+    « Abandonner » de l'onglet Changements).
+  - **L'assistant est prévenu** : en mode validation, le résultat d'un outil
+    porte `"pending_validation": true` (et `Step.Pending`), le code ajoute
+    `ValidationNotice` aux consignes (pas dans `DefaultInstructions`, que
+    l'utilisateur modifie), et l'historique rappelle « (en attente de
+    validation : …) » au lieu de « (action faite : …) ».
+  - **Trou corrigé** : le serveur MCP appelle les outils avec le contexte de
+    la requête HTTP du CLI, **sans portée** — les services retombaient sur
+    leur portée par défaut (`LocalScope`), donc la promesse du jalon 55
+    (« la portée de celui qui pose la question ») ne tenait que dans les
+    tests. `Service.run` enveloppe désormais chaque outil pour lui imposer
+    la portée du demandeur et l'origine. Sans authentification, rien ne
+    change ; avec plusieurs environnements, c'est la correction d'un bug.
+  - **Limite dite** : `archive_email` et `mark_email_paid` sont des
+    écritures ciblées hors changeset (comme dans l'interface) — **toujours
+    immédiats**, résultat `"applied_now": true`, dit dans la notice et dans
+    la phrase du réglage. Un test de garde classe chaque outil d'action
+    (retenu ou direct) : un nouvel outil le fait échouer tant qu'il n'est
+    pas classé. Les consignes planifiées (jalon 58) suivent le réglage de
+    leur propriétaire. Le journal note une action dès sa mise en attente
+    (comme en commit manuel) : une action annulée y reste.
+  - **Interface** : sous chaque réponse (`Message.ReplyID`), ses
+    modifications en attente — Valider / Annuler par modification, « Valider
+    tout » (cette réponse seulement), lien vers Changements, conflits en
+    place comme dans l'onglet Changements (`POST
+    /assistant/{id}/changes/commit`, `…/{op}/commit`, `…/{op}/discard` ; une
+    opération d'une autre conversation : 404). Onglet Changements : pastille
+    « 🤖 à valider », lien vers la conversation, bouton Valider par
+    opération (`POST /changes/{id}/commit`). Barre latérale : compteur à
+    part « N actions de l'assistant à valider ». L'essai à blanc et la
+    relecture visuelle écrivent dans `assistant_settings_check` (test de
+    garde).
+  - Testé : `changes` (origine, commit automatique qui garde les actions et
+    leur suite, `Commit`/`CommitOps`/`Discard`, cloisonnement ; Mongo :
+    aller-retour de `By`/`Ref`/`Hold`, `-tags=integration`), `assistant`
+    (contrats du réglage, mode validation : non appliqué mais visible de son
+    auteur seul, Valider, Annuler, humain inchangé ; mode immédiat inchangé ;
+    par user et par environnement ; outil appelé sans portée ; garde des
+    outils d'action ; planificateur), `cmd/jarvisapp` (réglage, bloc sous la
+    réponse, Valider / Valider tout / Annuler, conflit, 404, Changements,
+    barre latérale). Contrats Mongo (`MongoSettingsStore`, aller-retour de
+    l'origine dans `MongoChangesetStore`) passés contre la vraie base
+    (`-tags=integration`). **Non validé** : le vrai CLI de Claude face à
+    `pending_validation`.
+
+- **Ticket « Assistant avec d'autres modèles » : fait, testé sans modèle,
+  en attente de validation utilisateur sur la machine.** L'assistant peut
+  répondre avec un modèle local, au choix de l'utilisateur.
+  - **Choix** : réglage « Modèle de l'assistant » de l'onglet Assistant,
+    par user et par environnement (`assistant.Settings.Model`, à côté du
+    mode ; `SetMode` et `SetModel` relisent avant d'écrire, l'un n'efface
+    pas l'autre). Options (`assistant.ModelOption`, construites par
+    `assistantModelOptions`) : Claude si Claude Code est trouvé, le LLM des
+    documents (`local-documents`, `--llm-url`), le modèle de l'agent des
+    tickets (`local-code`) s'il est servi ailleurs que le LLM. Rien de
+    réglé, ou un modèle qui n'est plus proposé : `--assistant-default-model`
+    (défaut `claude`), sinon la première option. Le choix n'est affiché
+    qu'à partir de deux options.
+  - **`internal/assistantlocal`** (nouveau) : `Runner` implémente
+    `assistant.Runner` avec un `agent.Model` (llama.cpp) — boucle d'appels
+    d'outils en Go, outils de Jarvis appelés **en mémoire** (ni Hub MCP, ni
+    CLI de Claude : rien ne sort), avec le contexte posé par
+    `assistant.Service` (portée, origine, mode validation inchangés).
+    Arguments JSON invalides non exécutés et remplacés par `{}` dans
+    l'historique, outil inconnu dit au modèle, sorties bornées et
+    anciennes sorties compactées, `<think>` retiré, limite d'étapes puis
+    dernier tour sans outils. **Tient la file des modèles pendant toute la
+    réponse** (`AcquireFair`, profil documents ou code) ; au-delà de
+    `--assistant-local-wait` (5 min) : `*assistant.DeferredError` — une
+    consigne planifiée est reportée, une question affiche l'erreur.
+  - **Provenance** : `Message.Model`, le libellé du modèle qui a répondu,
+    affiché sous chaque réponse.
+  - Flags : `--assistant-default-model`, `--assistant-local` (défaut vrai ;
+    false = Claude seul), `--assistant-local-wait`. L'assistant est activé
+    si au moins un modèle est proposé ; le Hub MCP n'est ouvert que si
+    Claude l'est. `--assistant=false` (essai à blanc, relecture visuelle)
+    coupe toujours tout.
+  - Testé : `PickModel`, contrat des réglages avec `Model`, choix par
+    user/environnement, repli, refus d'un modèle inconnu, consigne
+    planifiée au modèle du propriétaire, mode validation avec le modèle
+    local, runner local (outils, erreurs, arguments invalides, compaction,
+    limite d'étapes, file tenue et rendue, report), options construites
+    depuis les flags, pages (choix, 400, modèle affiché échappé).
+  - **Non validé** : Qwen3-8B et Devstral en réel avec ces ~18 outils —
+    les schémas plus les consignes peuvent saturer 8k jetons (« Context
+    size has been exceeded », rendu tel quel) ; piste si c'est le cas :
+    offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
+    `model` à repasser sur Atlas (`-tags=integration`).
+
+- **Ticket « Version iPhone » : fait, testé sans iPhone, en attente de
+  validation utilisateur.** Une application web installable (PWA), pas une
+  app native : même code Go, mêmes pages (une app Swift serait une seconde
+  base de code, sans test Go, impossible à construire sur l'hôte Linux).
+  - **Accès** : Tailscale Serve sur la machine termine le TLS et relaie
+    vers `127.0.0.1:8090` (exception 11). `internal/publicurl` valide
+    `--public-url` (https, sans chemin, requête, fragment ni identifiants).
+    Trois endroits cassaient derrière un proxy TLS, corrigés : contrôle
+    d'origine (`webguard.Allow` accepte des origines en plus,
+    `Guard.ExtraOrigins` ; `Sec-Fetch-Site` décide toujours seul quand il
+    est là), cookies (`Server.secureCookie` : TLS ou hôte public), et
+    connexion Google (`Server.oauthFor` : adresse de retour publique si la
+    connexion a commencé par l'hôte public — Google exige la même au départ
+    et à l'échange). Se fier à `r.Host` n'est sûr que parce que l'écoute
+    reste sur `127.0.0.1`. Refusé sans authentification ; vidé dans les
+    instances de contrôle (test de garde) ; `public_url` dans le lanceur.
+  - **Installation** : balises PWA (`templates.PWAHead`, partagé avec la
+    connexion), manifeste `/manifest.webmanifest` et icônes
+    `/app-icon/{180,192,512}.png` publics (iOS va chercher l'icône sans
+    cookie ; liste blanche des tailles), dessinées par `internal/appicon`
+    (dégradé de la marque et « J » en rectangles, bibliothèque standard).
+    **Aucun service worker** : les pages portent des données privées.
+  - **Écran de téléphone** (tout sous 700 px, le bureau ne change pas) :
+    barre d'onglets en bas (Accueil, Assistant, Tâches, Emails, Documents,
+    « ⋯ Plus » vers la barre des sections), marges de sécurité de l'iPhone,
+    champs à 16 px (sinon iOS zoome) ; sous 1000 px, la barre latérale
+    devient un tiroir ouvert par ☰ (elle disparaissait sans recours).
+  - Testé : `publicurl`, `webguard`, `appicon`, `launcher`,
+    `cmd/jarvisapp` (cookies, adresse de retour au départ et à l'échange,
+    origine publique acceptée et autres refusées, norme inter-site
+    rejouée avec l'adresse publique, routes publiques, manifeste, icônes,
+    balises, barre du bas, tiroir). **Non validé** : un vrai iPhone, un vrai
+    Tailscale Serve, la connexion Google par l'adresse publique (l'URI est à
+    ajouter dans la console Google), et un rendu visuel en largeur de
+    téléphone. Limites (pas de mode hors ligne, pas de notifications) :
+    `docs/iphone.md`.
 
 - **Ticket « Tickets et assistant : reprise automatique après la limite
   d'usage de Claude » : fait.** Vu le 20/12/2026 : une analyse a échoué sur
@@ -3535,5 +3959,8 @@ résolus — voir jalon 11.
   `-tags=integration`, `MONGO_URI` requis). Un bug réel de persistance
   (`doc_type` jamais mis à jour) a été trouvé et corrigé dans la foulée.
 - Infrastructure MongoDB multi-provider + copie locale périodique
-  (mentionnée par l'utilisateur au jalon 12) — pas détaillée, hors
-  scope du code applicatif pour l'instant.
+  (mentionnée par l'utilisateur au jalon 12) — **en partie résolue au
+  jalon 57** : base locale de référence, Atlas en réplique, sauvegarde
+  quotidienne locale et envoi vers un service cloud par une commande
+  configurée. Reste : le choix du ou des services cloud (à configurer par
+  l'utilisateur, `--backup-upload-cmd`).

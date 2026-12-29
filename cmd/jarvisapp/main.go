@@ -34,10 +34,12 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/agent"
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
+	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/bbox"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/classify"
 	"github.com/JulianAndrieux/Jarvis/internal/claudecode"
+	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/deploy"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
@@ -86,6 +88,7 @@ func main() {
 	watchDir := flag.String("watch-dir", "", "Dossier surveillé pour l'ingestion automatique de PDF ; vide = désactivée")
 	watchInterval := flag.Duration("watch-interval", watch.DefaultInterval, "Intervalle de sondage de --watch-dir")
 	watchEnv := flag.String("watch-env", string(tenancy.Local), "Environnement auquel appartiennent les fichiers déposés dans --watch-dir : un document ingéré doit avoir un propriétaire")
+	indexConcurrency := flag.Int("index-concurrency", 1, "Imports « stocker et indexer » traités simultanément (conversion + texte natif, CPU seulement, sans modèle ; 1 ou 2)")
 	watchMaxBacklog := flag.Int("watch-max-backlog", 50, "Documents en attente de traitement au-delà desquels --watch-dir ne prend plus de nouveaux fichiers (ils restent dans le dossier jusqu'au passage suivant) ; 0 = sans limite")
 	foldersCollection := flag.String("folders-collection", "folders", "Collection MongoDB des dossiers de la bibliothèque (onglet Documents)")
 	vlmConcurrency := flag.Int("vlm-concurrency", 1, "Nombre de pages traitées en parallèle pour le VLM, par document ; 1 (défaut) = séquentiel. Le VLM (appels multimodaux) sature vite en parallèle, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible")
@@ -129,18 +132,34 @@ func main() {
 	claudeBin := flag.String("claude-bin", "", "Claude Code (CLI claude) pour les tickets confiés à Claude (jalon 41) ; vide = cherché sur le PATH ; introuvable = tickets au modèle local seulement")
 	claudeModel := flag.String("claude-model", "", "Modèle de Claude Code pour les tickets ; vide = celui par défaut du CLI")
 	claudeTimeout := flag.Duration("claude-timeout", time.Hour, "Durée maximale d'une session de Claude Code (analyse, développement ou relecture)")
-	assistantOn := flag.Bool("assistant", true, "Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic) ; false = désactivé ; sans effet si Claude Code est introuvable")
+	assistantOn := flag.Bool("assistant", true, "Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic), ou un modèle local au choix de l'utilisateur ; false = désactivé ; sans effet si aucun modèle n'est disponible")
 	assistantCollection := flag.String("assistant-collection", "assistant_conversations", "Collection MongoDB des conversations avec l'assistant")
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
+	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
+	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
+	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
+	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
+	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
+	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
 	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
 	agentDev := flag.Bool("agent-dev", true, "Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire)")
 	worktreesDir := flag.String("worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
 	deployOn := flag.Bool("deploy", true, "Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev)")
+	publicURL := flag.String("public-url", "", "Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)")
 	authConfig := flag.String("auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")
 	accountsPrefix := flag.String("accounts-prefix", "accounts_", "Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions)")
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
+	mongoLocalFlag := flag.String("mongo-local-uri", "", "URI de la base MongoDB locale du serveur (replica set, cf. docs/base-locale.md), utilisée en priorité, Atlas devenant sa réplique (jalon 57) ; vide = variable MONGO_LOCAL_URI ; vide aussi = Atlas seul")
+	dbSync := flag.Bool("db-sync", true, "Réplication base locale → Atlas (change streams) et resynchronisation après un repli ; sans effet sans base locale")
+	dbFallbackMarker := flag.String("db-fallback-marker", "", "Marqueur d'un repli sur Atlas (base locale injoignable au démarrage) ; vide = ~/.jarvis/db-fallback.json")
+	backupOn := flag.Bool("backup", true, "Sauvegarde quotidienne de la base en service (mongodump, archive compressée)")
+	backupDir := flag.String("backup-dir", "", "Dossier des sauvegardes ; vide = ~/.jarvis/backups")
+	backupTime := flag.String("backup-time", "22:00", "Heure de la sauvegarde quotidienne (HH:MM, heure locale du serveur) ; un créneau manqué est rattrapé au démarrage")
+	backupKeep := flag.Int("backup-keep", backup.DefaultKeep, "Sauvegardes gardées sur le serveur")
+	backupUpload := flag.String("backup-upload-cmd", "", "Commande d'envoi de chaque sauvegarde vers un service cloud, lancée sans shell ({file} : chemin de l'archive, {name} : son nom), ex. rclone copyto {file} remote:jarvis/{name} — exception n° 10 ; vide = rien ne part")
+	mongodumpBin := flag.String("mongodump-bin", "", "mongodump (paquet mongodb-database-tools) ; vide = cherché sur le PATH")
 	flag.Parse()
 
 	if *vlmURL == "" || *vlmModel == "" {
@@ -152,6 +171,79 @@ func main() {
 	mongoConn := mongoURI(*mongoURIFlag, os.Getenv)
 	if mongoConn == "" {
 		log.Fatal("jarvisapp: MONGO_URI (ou --mongo-uri) est requis (les jobs sont persistés dans MongoDB)")
+	}
+	// Base locale prioritaire, Atlas en réplique, sauvegarde du soir
+	// (jalon 57). Choisie avant tout store : chacun reçoit l'URI retenue.
+	atlasConn := mongoConn
+	localConn := mongoLocalURI(*mongoLocalFlag, os.Getenv)
+	home, _ := os.UserHomeDir()
+	if *dbFallbackMarker == "" {
+		*dbFallbackMarker = filepath.Join(home, ".jarvis", "db-fallback.json")
+	}
+	marker := dbsync.FallbackMarker{Path: *dbFallbackMarker}
+	dbCtx, cancelDB := context.WithTimeout(context.Background(), 30*time.Second)
+	choice, err := resolveDatabase(dbCtx, dbConfig{AtlasURI: atlasConn, LocalURI: localConn, Sync: *dbSync, Marker: marker},
+		pingMongo, loadSyncState(localConn, *mongoDB))
+	cancelDB()
+	if err != nil {
+		log.Fatalf("jarvisapp: base de données : %v", err)
+	}
+	mongoConn = choice.URI
+	switch {
+	case choice.Local && choice.Plan.StartReplication:
+		log.Printf("jarvisapp: base : locale, Atlas en réplique")
+	case choice.Local:
+		log.Printf("jarvisapp: base : locale (réplication vers Atlas inactive)")
+	case choice.Fallback:
+		log.Printf("jarvisapp: ATTENTION — base locale injoignable (%v) : Atlas utilisé, réplication coupée ; la base locale sera resynchronisée depuis Atlas au prochain démarrage où elle répondra", choice.LocalErr)
+	default:
+		log.Printf("jarvisapp: base : Atlas (pas de base locale configurée)")
+	}
+	var backups *backup.Service
+	if *backupOn {
+		hour, minute, err := backup.ParseClock(*backupTime)
+		if err != nil {
+			log.Fatalf("jarvisapp: --backup-time : %v", err)
+		}
+		dir := *backupDir
+		if dir == "" {
+			dir = filepath.Join(home, ".jarvis", "backups")
+		}
+		// La base en service est celle qu'on sauvegarde (Atlas pendant un repli).
+		backups, err = newBackupService(mongoConn, *mongoDB, dir, *backupKeep, hour, minute, *mongodumpBin, *backupUpload, log.Printf)
+		if err != nil {
+			log.Printf("jarvisapp: ATTENTION — sauvegardes désactivées : %v", err)
+			backups = nil
+		}
+	}
+	if choice.Plan.SeedFromAtlas {
+		var backupNow func(context.Context) (backup.Result, error)
+		if backups != nil {
+			backupNow = backups.RunOnce
+		}
+		if err := seedLocal(context.Background(), atlasConn, localConn, *mongoDB, choice.Plan, backupNow, log.Printf); err != nil {
+			log.Fatalf("jarvisapp: initialisation de la base locale depuis Atlas : %v (rien n'est supprimé d'Atlas ; relancer reprend la copie)", err)
+		}
+	}
+	if choice.Plan.RemoveFallbackMarker {
+		if err := marker.Remove(); err != nil {
+			log.Printf("jarvisapp: marqueur de repli %s : %v", marker.Path, err)
+		}
+	}
+	var replicator *dbsync.Replicator
+	if choice.Plan.StartReplication {
+		replicator, err = startReplication(context.Background(), localConn, atlasConn, *mongoDB, log.Printf)
+		if err != nil {
+			log.Printf("jarvisapp: ATTENTION — réplication vers Atlas : %v", err)
+		}
+	}
+	if backups != nil {
+		go backups.Run(context.Background())
+		upload := "envoi non configuré"
+		if backups.Uploader != nil {
+			upload = "envoi configuré"
+		}
+		log.Printf("jarvisapp: sauvegarde quotidienne à %s dans %s (%d gardées, %s)", *backupTime, backups.Dir, backups.Keep, upload)
 	}
 
 	if *agentURL == "" {
@@ -331,12 +423,21 @@ func main() {
 	if *outDir != "" {
 		jobs.OnFinish = persistJobLocally(*outDir)
 	}
+	// Import en masse « stocker et indexer » : triage seul (texte natif),
+	// jamais de modèle ; sa propre file et sa propre instance LibreOffice
+	// (le convertisseur sérialise ses conversions — un document importé à la
+	// main n'attend pas derrière des milliers de fichiers).
+	jobs.Indexer = runner
+	jobs.IndexConverter = &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-bulk")}
+	jobs.IndexConcurrency = *indexConcurrency
 
 	// Tout job encore "pending"/"running" ici appartenait forcément à un
 	// process précédent (ce process vient de démarrer) — il ne peut par
 	// construction jamais aboutir, cf. CLAUDE.md jalon 20 (incident réel
 	// : un job restait bloqué "running" pour toujours après un
-	// redémarrage pendant son traitement).
+	// redémarrage pendant son traitement). Les indexations de l'import en
+	// masse, elles, sont relancées (sans modèle : la Gate, posée plus loin,
+	// ne les concerne pas).
 	if n, err := jobs.RecoverOrphaned(context.Background()); err != nil {
 		log.Printf("jarvisapp: récupération des jobs orphelins : %v", err)
 	} else if n > 0 {
@@ -364,7 +465,9 @@ func main() {
 			},
 			Backlog: func(ctx context.Context) (int, error) {
 				ctx = tenancy.WithScope(ctx, tenancy.System(tenancy.EnvID(*watchEnv)))
-				return jobs.Count(ctx, webapp.ListQuery{Status: webapp.StatusPending})
+				// Les indexations d'un import en masse (file séparée, sans
+				// modèle) n'arrêtent pas le dossier surveillé.
+				return jobs.Count(ctx, webapp.ListQuery{Status: webapp.StatusPending, ExcludeIndexOnly: true})
 			},
 			MaxBacklog: *watchMaxBacklog,
 			Logf:       log.Printf,
@@ -397,11 +500,13 @@ func main() {
 	// des documents : les modèles locaux ne sont jamais sollicités par
 	// les deux en même temps (cf. jalon 21 bis).
 	modelGate := gate.New(1)
+	var modelProfiles map[string][]models.Server
 	if *modelsFile != "" {
 		mc, err := models.LoadConfig(*modelsFile)
 		if err != nil {
 			log.Fatalf("jarvisapp: %v", err)
 		}
+		modelProfiles = mc.Profiles
 		switcher := &models.Switcher{Config: mc, Runner: models.ProcessRunner{Binary: mc.Binary, LogDir: mc.LogDir}, Log: log.Printf}
 		modelGate.Switch = switcher.Use
 		// Au démarrage, les modèles de documents (l'usage courant), à son
@@ -542,7 +647,6 @@ func main() {
 	}
 	// Déploiement (jalon 30) : au diff accepté, fusion vérifiée dans main,
 	// essai à blanc, puis remplacement du processus par la nouvelle version.
-	home, _ := os.UserHomeDir()
 	if *deployMarker == "" {
 		*deployMarker = filepath.Join(home, ".jarvis", "deploy.json")
 	}
@@ -641,34 +745,74 @@ func main() {
 	}
 	// Assistant (jalon 55) : Claude, sans aucun outil intégré, avec les
 	// seuls outils de Jarvis — servis sur une adresse locale à part, derrière
-	// un jeton valable le temps d'une réponse.
-	if !*assistantOn {
+	// un jeton valable le temps d'une réponse. Ou, au choix de l'utilisateur,
+	// un modèle local (ticket « Assistant avec d'autres modèles ») : les
+	// outils sont appelés en mémoire, rien ne sort de la machine.
+	var asstModels []assistant.ModelOption
+	var claudeAsst string
+	if *assistantOn {
+		var claudeRunner assistant.Runner
+		if bin, err := findClaude(*claudeBin); err != nil {
+			log.Printf("jarvisapp: assistant : Claude Code introuvable (%v)", err)
+		} else {
+			// Le Hub MCP n'est ouvert que pour Claude.
+			hub := mcp.NewHub()
+			toolsURL, err := hub.Listen(context.Background())
+			if err != nil {
+				log.Fatalf("jarvisapp: assistant : %v", err)
+			}
+			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits}, Hub: hub, URL: toolsURL}
+			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
+		}
+		asstModels = assistantModelOptions(assistantModelConfig{
+			Claude: claudeRunner, Local: *assistantLocal,
+			LLMURL: *llmURL, LLMModel: *llmModel, AgentURL: *agentURL, AgentModel: *agentModel,
+			AgentContextChars: *agentContext, AgentToolOutputChars: *agentToolOutput, AgentMaxTokens: *agentMaxTokens,
+			AgentThinking: *agentThinking, Gate: modelGate, Profiles: modelProfiles,
+			GateWait: *assistantLocalWait, HTTPTimeout: *assistantTimeout,
+		})
+	}
+	switch {
+	case !*assistantOn:
 		log.Printf("jarvisapp: assistant désactivé (--assistant=false)")
-	} else if bin, err := findClaude(*claudeBin); err != nil {
-		log.Printf("jarvisapp: assistant désactivé : Claude Code introuvable (%v)", err)
-	} else {
+	case len(asstModels) == 0:
+		log.Printf("jarvisapp: assistant désactivé : aucun modèle (Claude Code introuvable, modèles locaux coupés)")
+	default:
 		asstCtx, cancelAsst := context.WithTimeout(context.Background(), 10*time.Second)
 		convStore, err := assistant.NewMongoStore(asstCtx, mongoConn, *mongoDB, *assistantCollection)
 		cancelAsst()
 		if err != nil {
 			log.Fatalf("jarvisapp: assistant : %v", err)
 		}
-		hub := mcp.NewHub()
-		toolsURL, err := hub.Listen(context.Background())
+		setCtx, cancelSet := context.WithTimeout(context.Background(), 10*time.Second)
+		settingsStore, err := assistant.NewMongoSettingsStore(setCtx, mongoConn, *mongoDB, *assistantSettingsCollection)
+		cancelSet()
 		if err != nil {
-			log.Fatalf("jarvisapp: assistant : %v", err)
+			log.Fatalf("jarvisapp: assistant : réglages : %v", err)
 		}
 		srv.Assistant = &assistant.Service{
 			Store:        convStore,
-			Runner:       claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits}, Hub: hub, URL: toolsURL},
 			Limits:       claudeLimits,
+			Models:       asstModels,
+			DefaultModel: *assistantDefaultModel,
 			Tools:        &assistant.Toolbox{Notes: srv.Notes, Mail: mailService, Jobs: jobs},
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,
 			Log:          log.Printf,
 			DefaultScope: tenancy.LocalScope(),
+			// Réglage « me faire valider ses actions » : possible seulement si
+			// les actions peuvent attendre dans un changeset.
+			Settings:   settingsStore,
+			Validation: changeset != nil,
 		}
-		log.Printf("jarvisapp: assistant activé (Claude Code %s, outils sur %s)", bin, toolsURL)
+		labels := make([]string, 0, len(asstModels))
+		for _, o := range asstModels {
+			labels = append(labels, o.Label)
+		}
+		log.Printf("jarvisapp: assistant activé (modèles proposés : %s ; par défaut %s)", strings.Join(labels, ", "), *assistantDefaultModel)
+		if claudeAsst != "" {
+			log.Printf("jarvisapp: assistant : %s", claudeAsst)
+		}
 	}
 	if changeset != nil {
 		// Un seul commit pour tous les genres d'entités : chaque paquet
@@ -696,6 +840,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
+	// Adresse publique (ticket « Version iPhone ») : refusée sans
+	// authentification, sinon tout appareil qui atteint le proxy entrerait.
+	srv.Public, err = checkPublicURL(*publicURL, hasAuth)
+	if err != nil {
+		log.Fatalf("jarvisapp: %v", err)
+	}
 	if hasAuth {
 		if loose, err := accounts.InsecurePermissions(*authConfig); err == nil && loose {
 			log.Printf("jarvisapp: ATTENTION — %s est lisible par d'autres utilisateurs : chmod 600 (il contient le secret du client OAuth)", *authConfig)
@@ -719,8 +869,14 @@ func main() {
 		if authCfg.ClientID != "" {
 			srv.OAuth = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, "http://"+loopbackAddr(*addr)+"/auth/callback")
 			log.Printf("jarvisapp: authentification Google active (%s)", authCfg)
+			if srv.Public.Enabled() {
+				srv.OAuthPublic = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, srv.Public.Callback())
+			}
 		} else {
 			log.Printf("jarvisapp: authentification active sans Google (%s) : seul le lien de secours du propriétaire ouvre une session", authCfg)
+		}
+		if srv.Public.Enabled() {
+			log.Printf("jarvisapp: accessible aussi par %s (ajoute %s aux URI de redirection du client OAuth Google)", srv.Public.Origin, srv.Public.Callback())
 		}
 		// Le lien de secours : se connecter par Google demande Internet, et
 		// une panne du fournisseur ne doit pas interdire d'ouvrir une
@@ -735,8 +891,38 @@ func main() {
 	} else {
 		log.Printf("jarvisapp: authentification désactivée (%s absent) : un seul environnement, aucun écran de connexion", *authConfig)
 	}
+	// Consignes planifiées de l'assistant : construites après les comptes
+	// (la portée d'un propriétaire en dépend), démarrées après le règlement
+	// d'un déploiement en attente (plus bas).
+	var scheduler *assistant.Scheduler
+	switch {
+	case srv.Assistant == nil:
+		// assistant désactivé : rien à planifier (déjà dit plus haut)
+	case !*assistantSchedules:
+		log.Printf("jarvisapp: consignes planifiées désactivées (--assistant-schedules=false)")
+	default:
+		schedCtx, cancelSched := context.WithTimeout(context.Background(), 10*time.Second)
+		schedStore, err := assistant.NewMongoScheduleStore(schedCtx, mongoConn, *mongoDB, *assistantSchedulesCollection)
+		cancelSched()
+		if err != nil {
+			log.Fatalf("jarvisapp: consignes planifiées : %v", err)
+		}
+		scheduler = &assistant.Scheduler{
+			Service: srv.Assistant, Store: schedStore, Directory: schedStore.Directory(),
+			Location: time.Local, ScopeFor: scheduleScopeFor(srv.Accounts),
+			Log: log.Printf, DefaultScope: tenancy.LocalScope(),
+		}
+		srv.Schedules = scheduler
+	}
 	if *agentDev {
 		srv.Unpushed = git.Unpushed
+	}
+	// Jamais un pointeur nil dans l'interface : l'Admin le croirait actif.
+	if replicator != nil {
+		srv.DBSync = replicator
+	}
+	if backups != nil {
+		srv.Backups = backups
 	}
 	srv.Infra = srv.buildInfra(InfraConfig{
 		Addr:   *addr,
@@ -746,6 +932,7 @@ func main() {
 		MongoDB: *mongoDB, JobsCollection: *mongoCollection, TicketsCol: *ticketsCollection,
 		WatchDir: *watchDir, OutDir: *outDir, WorktreesDir: wtRoot,
 		AgentDev: *agentDev,
+		DBLocal:  choice.Local, DBFallback: choice.Fallback,
 	})
 	log.Printf("jarvisapp: analyse de %s...", dir)
 	if err := srv.Refresh(); err != nil {
@@ -781,6 +968,12 @@ func main() {
 		log.Printf("jarvisapp: tickets orphelins : %v", err)
 	} else if n > 0 {
 		log.Printf("jarvisapp: %d ticket(s) en cours au redémarrage (échec, revue ou déploiement repris : voir leur fil)", n)
+	}
+	if scheduler != nil {
+		// Le premier passage rattrape ce qui a été manqué pendant l'arrêt
+		// (moins de 12 h), puis une fois par minute.
+		go scheduler.Run(context.Background())
+		log.Printf("jarvisapp: consignes planifiées actives (fuseau %s)", time.Local)
 	}
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)

@@ -269,6 +269,21 @@ func (m *Manager) Resolve(ctx context.Context, token string) (tenancy.Scope, boo
 	return tenancy.Scope{Env: sess.Env, User: sess.User, Session: sess.ID, Role: role}, true, nil
 }
 
+// RoleIn : le rôle du user dans l'environnement, hors de toute session (le
+// travail fait au nom d'un user, comme une consigne planifiée de
+// l'assistant). ok=false : compte inconnu ou désactivé, ou plus membre —
+// les mêmes règles que Resolve.
+func (m *Manager) RoleIn(ctx context.Context, u tenancy.UserID, env tenancy.EnvID) (tenancy.Role, bool, error) {
+	user, ok, err := m.Store.UserByID(ctx, u)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok || user.Disabled {
+		return "", false, nil
+	}
+	return m.roleIn(ctx, u, env)
+}
+
 func (m *Manager) roleIn(ctx context.Context, u tenancy.UserID, env tenancy.EnvID) (tenancy.Role, bool, error) {
 	ms, err := m.Store.MembershipsOfUser(ctx, u)
 	if err != nil {

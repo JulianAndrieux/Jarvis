@@ -12,6 +12,9 @@ type SideItem struct {
 
 // SidebarView : la barre latérale de l'application (jalon 34).
 type SidebarView struct {
+	// Briefs : consignes planifiées de l'assistant exécutées aujourd'hui,
+	// dont la conversation n'a pas encore été ouverte.
+	Briefs   []SideItem
 	Week     []TaskView // tâches en retard ou à échéance dans les 7 jours
 	WeekMore int        // tâches de la semaine non affichées
 	Mails    []SideItem // emails « à traiter » de la semaine sans tâche
@@ -28,6 +31,9 @@ type SidebarView struct {
 	// compteur permanent, parce qu'un changeset oublié est invisible de
 	// tous — y compris de son auteur.
 	Pending int
+	// ToValidate : actions de l'assistant en attente de ma validation
+	// (comptées à part : elles ne sont ni en conflit ni oubliées).
+	ToValidate int
 	// AutoCommit : commit automatique actif — ce qui reste en attente est
 	// en conflit, pas privé.
 	AutoCommit bool

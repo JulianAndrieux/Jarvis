@@ -40,6 +40,20 @@ templ Sidebar(v SidebarView) {
 			<p class="side-empty">Limite d'usage atteinte : tickets et assistant reprennent ensuite.</p>
 		</section>
 	}
+		if v.ToValidate > 0 {
+			<section class="side-block side-pending">
+				<a href="/changes">
+					<strong>{ plural(v.ToValidate, "action de l'assistant", "actions de l'assistant") } à valider</strong>
+					<span class="muted">visible(s) de toi seul jusqu'à ta validation</span>
+				</a>
+			</section>
+		}
+	if len(v.Briefs) > 0 {
+		<section class="side-block">
+			<div class="side-title">☀ Résumés du jour <span class="count">{ fmt.Sprint(len(v.Briefs)) }</span></div>
+			@sideItems(v.Briefs, false)
+		</section>
+	}
 	<section class="side-block">
 		<div class="side-title">🗓 Cette semaine <span class="count">{ fmt.Sprint(len(v.Week) + v.WeekMore) }</span></div>
 		if len(v.Week) == 0 {

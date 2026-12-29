@@ -105,7 +105,7 @@ func Upload(docTypes []string, folderPaths []string, folder string) templ.Compon
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</datalist><div class=\"dropzone\"><input type=\"file\" name=\"file\" id=\"file\" multiple onchange=\"document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')\"><div class=\"dropzone-icon\">📂</div><div class=\"dropzone-title\">Glisse tes fichiers ici, ou clique pour les choisir</div><div class=\"muted\">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div><div class=\"muted\" id=\"dropzone-file\">Aucun fichier choisi</div></div><p><label for=\"dirfile\">Ou un dossier entier (ses sous-dossiers sont recréés) :</label> <input type=\"file\" name=\"dirfile\" id=\"dirfile\" webkitdirectory multiple> <span class=\"muted\" id=\"dropzone-dir\"></span></p><div id=\"dir-paths\"></div><div class=\"upload-actions\"><button type=\"submit\" class=\"button-primary\">Importer</button></div></form><p class=\"muted\">Le type de document est déterminé automatiquement (classification). ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</datalist><div class=\"dropzone\"><input type=\"file\" name=\"file\" id=\"file\" multiple onchange=\"document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')\"><div class=\"dropzone-icon\">📂</div><div class=\"dropzone-title\">Glisse tes fichiers ici, ou clique pour les choisir</div><div class=\"muted\">PDF, Word, Excel, PowerPoint, OpenDocument, CSV, texte, images (dont HEIC), e-mails (.eml)… et tout autre fichier, stocké tel quel.</div><div class=\"muted\" id=\"dropzone-file\">Aucun fichier choisi</div></div><p><label for=\"dirfile\">Ou un dossier entier (ses sous-dossiers sont recréés) :</label> <input type=\"file\" name=\"dirfile\" id=\"dirfile\" webkitdirectory multiple> <span class=\"muted\" id=\"dropzone-dir\"></span></p><div id=\"dir-paths\"></div><div class=\"bulk-options\"><label class=\"checkbox\"><input type=\"checkbox\" name=\"mode\" value=\"index\"> Stocker et indexer seulement (sans IA) — pour les imports en masse : le fichier est stocké et son texte natif devient cherchable ; le traitement IA se lance ensuite à la demande.</label></div><div class=\"upload-actions\"><button type=\"submit\" class=\"button-primary\">Importer</button></div></form><p class=\"muted\">Le type de document est déterminé automatiquement (classification). ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -117,7 +117,7 @@ func Upload(docTypes []string, folderPaths []string, folder string) templ.Compon
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(strings.Join(docTypes, ", "))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 72, Col: 64}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/upload.templ`, Line: 75, Col: 64}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {

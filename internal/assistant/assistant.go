@@ -5,7 +5,8 @@
 //
 // Exception explicite à « aucune donnée ne sort de la machine », décidée
 // par l'utilisateur (cf. CLAUDE.md, exception 9) : ce que l'assistant lit
-// pour répondre part à l'API d'Anthropic.
+// pour répondre part à l'API d'Anthropic — sauf si l'utilisateur choisit un
+// modèle local (ModelOption, internal/assistantlocal) : alors rien ne sort.
 //
 // Le paquet ne connaît ni HTTP ni le CLI de Claude : il reçoit un Runner
 // (le modèle) et lui offre des outils (internal/mcp) qui agissent avec la
@@ -38,6 +39,9 @@ type Step struct {
 	Failed  bool      `bson:"failed"`
 	Error   string    `bson:"error"`
 	At      time.Time `bson:"at"`
+	// Pending : l'action attend la validation de l'utilisateur (mode
+	// validation) — elle n'est pas encore appliquée.
+	Pending bool `bson:"pending"`
 }
 
 // Message : un tour de la conversation.
@@ -57,16 +61,27 @@ type Message struct {
 	System  string  `bson:"system"`
 	CostUSD float64 `bson:"cost_usd"`
 	Turns   int     `bson:"turns"`
+	// ReplyID : l'identifiant d'une réponse de l'assistant. Les
+	// modifications qu'elle a produites le portent
+	// (changes.Op.Ref = "<conversation>/<ReplyID>") ; vide pour une
+	// question, ou une réponse d'avant ce réglage.
+	ReplyID string `bson:"reply_id"`
+	// Model : le libellé du modèle qui a répondu (vide : une question, ou
+	// une réponse d'avant le choix du modèle — Claude).
+	Model string `bson:"model"`
 }
 
 // Conversation : un fil avec l'assistant, privé à son auteur.
 type Conversation struct {
 	ID string `bson:"_id"`
 	// Env et User : renseignés par le Store, jamais par l'appelant.
-	Env      tenancy.EnvID  `bson:"env_id"`
-	User     tenancy.UserID `bson:"user_id"`
-	Title    string         `bson:"title"`
-	Messages []Message      `bson:"messages"`
+	Env   tenancy.EnvID  `bson:"env_id"`
+	User  tenancy.UserID `bson:"user_id"`
+	Title string         `bson:"title"`
+	// ScheduleID : la consigne planifiée dont c'est la conversation (vide :
+	// une conversation ordinaire).
+	ScheduleID string    `bson:"schedule_id"`
+	Messages   []Message `bson:"messages"`
 	// Running : une réponse est en préparation depuis RunStartedAt ; Live :
 	// ses étapes au fil de l'eau (vidées quand la réponse est enregistrée).
 	Running      bool      `bson:"running"`
@@ -109,6 +124,9 @@ type Store interface {
 	// occupée, d'un seul geste : refusé (ErrBusy) si une réponse est en
 	// préparation depuis staleBefore ou après.
 	Begin(ctx context.Context, id string, user Message, staleBefore time.Time) error
+	// Append ajoute un message sans toucher à l'état occupé (un créneau
+	// planifié sauté, par exemple).
+	Append(ctx context.Context, id string, msg Message) error
 	// AddStep ajoute une étape à la réponse en préparation.
 	AddStep(ctx context.Context, id string, step Step) error
 	// Finish enregistre la réponse et libère la conversation.

@@ -18,6 +18,21 @@ import (
 // déploiement).
 func TestMutatingRoutes_RejectCrossSiteRequests(t *testing.T) {
 	s, _ := newTestServer(t, &blockingRunner{})
+	assertMutatingRoutesRejectCrossSite(t, s, "127.0.0.1:8090")
+}
+
+// Avec une adresse publique (--public-url, accès depuis l'iPhone), une
+// origine de plus est acceptée — mais le refus inter-site tient toujours,
+// par l'adresse locale comme par l'adresse publique.
+func TestMutatingRoutes_RejectCrossSiteRequests_WithPublicURL(t *testing.T) {
+	s, _ := newTestServer(t, &blockingRunner{})
+	s.Public = mustPublic(t)
+	assertMutatingRoutesRejectCrossSite(t, s, "127.0.0.1:8090")
+	assertMutatingRoutesRejectCrossSite(t, s, "jarvis.tail1234.ts.net")
+}
+
+func assertMutatingRoutesRejectCrossSite(t *testing.T, s *Server, host string) {
+	t.Helper()
 	routes := s.Routes()
 
 	param := regexp.MustCompile(`\{[^}]*\}`)
@@ -35,12 +50,20 @@ func TestMutatingRoutes_RejectCrossSiteRequests(t *testing.T) {
 			path = path[:len(path)-1] + "x"
 		}
 
-		req := httptest.NewRequest(method, "http://127.0.0.1:8090"+path, nil)
+		req := httptest.NewRequest(method, "http://"+host+path, nil)
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		rec := httptest.NewRecorder()
 		routes.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
-			t.Errorf("%s %s : code %d, veut 403 — cette route accepte une requête d'un autre site", method, route, rec.Code)
+			t.Errorf("%s %s (%s) : code %d, veut 403 — cette route accepte une requête d'un autre site", method, route, host, rec.Code)
+		}
+		// Navigateur sans Sec-Fetch-Site : Origin fait foi.
+		req = httptest.NewRequest(method, "http://"+host+path, nil)
+		req.Header.Set("Origin", "https://evil.example")
+		rec = httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s (%s) : origine étrangère, code %d, veut 403", method, route, host, rec.Code)
 		}
 		checked++
 		return nil

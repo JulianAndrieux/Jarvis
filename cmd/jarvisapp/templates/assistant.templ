@@ -14,6 +14,8 @@ type AssistantStep struct {
 	Action bool
 	Failed bool
 	Error  string
+	// Pending : l'action a été soumise à ma validation (mode validation).
+	Pending bool
 }
 
 // AssistantMessage : un tour de la conversation.
@@ -27,6 +29,13 @@ type AssistantMessage struct {
 	When  string
 	// Cost : coût rapporté par Claude Code pour cette réponse ("" : inconnu).
 	Cost string
+	// ReplyID : l'identifiant de la réponse ; Pending : ses modifications
+	// encore en attente de ma validation (conflits compris).
+	ReplyID string
+	Pending []PendingEntry
+	// Model : le modèle qui a répondu ("" : inconnu, réponse d'avant le
+	// choix du modèle).
+	Model string
 }
 
 // AssistantThread : une conversation, prête à afficher.
@@ -60,6 +69,24 @@ type AssistantView struct {
 	Error         string
 	Draft         string
 	ClaudePause   string
+	// SchedulesOn : les consignes planifiées sont disponibles ; Schedules :
+	// les miennes ; ScheduleForm : le formulaire de création (saisie rendue
+	// après un refus).
+	SchedulesOn  bool
+	Schedules    []AssistantScheduleRow
+	ScheduleForm AssistantScheduleForm
+	// Mode : le réglage des actions ("immediate" ou "validate") ;
+	// ValidationAvailable : un changeset est configuré (sans lui, rien ne
+	// peut attendre une validation).
+	Mode                string
+	ValidationAvailable bool
+	// Models : les modèles proposés (le choix n'est montré qu'à partir de
+	// deux) ; Model : celui en vigueur, ModelLabel son libellé, ModelLocal :
+	// rien ne sort de la machine. Model vide : Claude, sans choix.
+	Models     []AssistantModelOption
+	Model      string
+	ModelLabel string
+	ModelLocal bool
 }
 
 // claudePauseBanner : tant que la limite d'usage de Claude court.
@@ -67,6 +94,58 @@ templ claudePauseBanner(until string) {
 	if until != "" {
 		<p class="warn-box assistant-limit">⏸ Limite d'usage de Claude atteinte, de nouveau disponible vers { until }.</p>
 	}
+}
+
+// AssistantModelOption : un modèle que l'utilisateur peut choisir.
+type AssistantModelOption struct {
+	ID    string
+	Label string
+	Local bool
+}
+
+// AssistantScheduleRow : une consigne planifiée dans la liste.
+type AssistantScheduleRow struct {
+	ID     string
+	Title  string
+	Label  string
+	Active bool
+	// Next : prochaine exécution ("" : aucune) ; Last : issue de la
+	// dernière ; LastWhen, LastError : quand, et pourquoi (première ligne ;
+	// LastErrorFull au survol).
+	Next          string
+	Last          string
+	LastWhen      string
+	LastError     string
+	LastErrorFull string
+	LastOK        bool
+	ConvID        string
+}
+
+// AssistantScheduleForm : création ou modification d'une consigne.
+type AssistantScheduleForm struct {
+	// Action : où poster ; ID : vide pour une création.
+	Action string
+	ID     string
+	Text   string
+	Kind   string
+	Time   string
+	// Days : jours cochés, indexés de 0 (dimanche) à 6.
+	Days  [7]bool
+	Day   string
+	Error string
+}
+
+// scheduleDays : les cases des jours, du lundi au dimanche.
+var scheduleDays = []struct {
+	N    int
+	Name string
+}{{1, "Lun"}, {2, "Mar"}, {3, "Mer"}, {4, "Jeu"}, {5, "Ven"}, {6, "Sam"}, {0, "Dim"}}
+
+var scheduleKinds = []struct{ Value, Name string }{
+	{"daily", "Chaque jour"},
+	{"weekdays", "Les jours choisis"},
+	{"weekly", "Chaque semaine (un jour)"},
+	{"monthly", "Chaque mois, le…"},
 }
 
 templ assistantStyle() {
@@ -152,7 +231,266 @@ templ assistantStyle() {
 			cursor: pointer;
 			color: var(--muted);
 		}
+		.assistant-settings {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.5rem 1.2rem;
+			margin: 1rem 0;
+		}
+		.assistant-settings p {
+			flex-basis: 100%;
+			margin: 0;
+			font-size: 0.85rem;
+		}
+		.assistant-pending {
+			margin-top: 0.8rem;
+			padding: 0.6rem 0.8rem;
+			border-radius: var(--radius);
+			background: var(--accent-soft);
+			font-size: 0.9rem;
+		}
+		.assistant-pending .row {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 1rem;
+		}
+		.assistant-pending ul {
+			list-style: none;
+			padding: 0;
+			margin: 0.5rem 0;
+		}
+		.assistant-pending li {
+			padding: 0.25rem 0;
+		}
+		.assistant-pending li form {
+			display: inline-block;
+			margin-left: 0.4rem;
+		}
+		.schedule-form textarea {
+			min-height: 4rem;
+		}
+		.schedule-form .freq {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 0.6rem 1rem;
+			margin-top: 0.6rem;
+		}
+		.schedule-form .days label {
+			margin-right: 0.4rem;
+			white-space: nowrap;
+		}
+		.schedule-form input[type="number"] {
+			width: 4.5rem;
+		}
+		.schedule-list .meta {
+			font-size: 0.85rem;
+		}
+		.schedule-list li.inactive .title {
+			color: var(--muted);
+		}
 	</style>
+}
+
+// scheduleFormFields : texte et fréquence d'une consigne.
+templ scheduleFormFields(f AssistantScheduleForm) {
+	if f.Error != "" {
+		<p class="error">{ f.Error }</p>
+	}
+	<textarea name="text" placeholder="Résume ce que je dois payer, les emails auxquels je dois répondre et mes tâches de la semaine." required>{ f.Text }</textarea>
+	<div class="freq">
+		<select name="kind" aria-label="Fréquence">
+			for _, k := range scheduleKinds {
+				<option value={ k.Value } selected?={ f.Kind == k.Value }>{ k.Name }</option>
+			}
+		</select>
+		<label>à <input type="time" name="time" value={ f.Time } required/></label>
+		<span class="days" title="Jours choisis, ou le jour de la semaine">
+			for _, d := range scheduleDays {
+				<label><input type="checkbox" name="weekday" value={ fmt.Sprint(d.N) } checked?={ f.Days[d.N] }/> { d.Name }</label>
+			}
+		</span>
+		<label title="Le dernier jour du mois s'il est plus court">jour du mois <input type="number" name="day" min="1" max="31" value={ f.Day }/></label>
+	</div>
+}
+
+// assistantSchedules : la section « Planifiées » de la page d'accueil.
+templ assistantSchedules(v AssistantView) {
+	<section>
+		<h3>Planifiées <span class="count">{ fmt.Sprint(len(v.Schedules)) }</span></h3>
+		<p class="muted">
+			Des consignes que Jarvis fait exécuter par l'assistant à heure fixe, avec tes droits, dans une conversation
+			dédiée. Comme une question, chaque exécution envoie ce que l'assistant lit à l'API d'Anthropic.
+			Une exécution manquée (Jarvis arrêté) est faite au redémarrage si elle date de moins de 12 h.
+		</p>
+		if len(v.Schedules) == 0 {
+			<p class="muted">Aucune consigne planifiée.</p>
+		} else {
+			<ul class="assistant-list schedule-list card">
+				for _, sc := range v.Schedules {
+					<li class={ templ.KV("inactive", !sc.Active) }>
+						<div class="title">
+							<a href={ templ.SafeURL("/assistant/schedules/" + sc.ID) }>{ sc.Title }</a>
+							<div class="meta muted">
+								{ sc.Label }
+								if sc.Active && sc.Next != "" {
+									· prochaine : { sc.Next }
+								}
+								if !sc.Active {
+									· désactivée
+								}
+							</div>
+							<div class="meta">
+								if sc.Last == "" {
+									<span class="muted">Jamais exécutée</span>
+								} else {
+									<span class={ templ.KV("muted", sc.LastOK), templ.KV("error", !sc.LastOK) }>{ sc.Last } { sc.LastWhen }</span>
+									if sc.LastError != "" {
+										<span class="muted" title={ sc.LastErrorFull }>— { sc.LastError }</span>
+									}
+								}
+								if sc.ConvID != "" {
+									· <a href={ templ.SafeURL("/assistant/" + sc.ConvID) }>Voir la conversation</a>
+								}
+							</div>
+						</div>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/run") }>
+							<button type="submit" class="button-ghost">Lancer maintenant</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/toggle") }>
+							<button type="submit" class="button-ghost">
+								if sc.Active {
+									Désactiver
+								} else {
+									Activer
+								}
+							</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/delete") } onsubmit="return confirm('Supprimer cette consigne ? Sa conversation est gardée.')">
+							<button type="submit" class="button-ghost" title="Supprimer la consigne">✕</button>
+						</form>
+					</li>
+				}
+			</ul>
+		}
+		<form class="card assistant-ask schedule-form" method="post" action="/assistant/schedules">
+			@scheduleFormFields(v.ScheduleForm)
+			<div class="row">
+				<span class="muted">À l'heure du serveur de Jarvis.</span>
+				<button type="submit" class="button-primary">Planifier</button>
+			</div>
+		</form>
+	</section>
+}
+
+// AssistantSchedulePage : modifier une consigne planifiée.
+templ AssistantSchedulePage(f AssistantScheduleForm) {
+	@Layout("Consigne planifiée", "assistant") {
+		@assistantStyle()
+		<div class="page-wide">
+			<div class="page-title">
+				<h2>Consigne planifiée</h2>
+				<a href="/assistant">← Assistant</a>
+			</div>
+			<form class="card assistant-ask schedule-form" method="post" action={ templ.SafeURL(f.Action) }>
+				@scheduleFormFields(f)
+				<div class="row">
+					<span class="muted">La prochaine exécution est recalculée depuis maintenant.</span>
+					<button type="submit" class="button-primary">Enregistrer</button>
+				</div>
+			</form>
+		</div>
+	}
+}
+
+// assistantSettings : appliquer les actions de l'assistant tout de suite,
+// ou me les faire valider.
+templ assistantSettings(v AssistantView) {
+	<form class="card assistant-settings" method="post" action="/assistant/settings">
+		<strong>Actions de l'assistant</strong>
+		<label>
+			<input type="radio" name="mode" value="immediate" checked?={ v.Mode != "validate" }/>
+			les appliquer tout de suite
+		</label>
+		<label>
+			if v.ValidationAvailable {
+				<input type="radio" name="mode" value="validate" checked?={ v.Mode == "validate" }/>
+			} else {
+				<input type="radio" name="mode" value="validate" disabled/>
+			}
+			me les faire valider
+		</label>
+		<button type="submit" class="button">Enregistrer</button>
+		<p class="muted">
+			Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents)
+			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements.
+			Archiver un email et le marquer payé s'appliquent toujours tout de suite.
+			if !v.ValidationAvailable {
+				<br/>Validation indisponible : aucun changeset n'est configuré (--changeset-collection).
+			}
+		</p>
+	</form>
+}
+
+// assistantModelSettings : le modèle qui répond, au choix de l'utilisateur
+// (à partir de deux modèles proposés).
+templ assistantModelSettings(v AssistantView) {
+	if len(v.Models) > 1 {
+		<form class="card assistant-settings" method="post" action="/assistant/settings/model">
+			<strong>Modèle de l'assistant</strong>
+			for _, o := range v.Models {
+				<label>
+					<input type="radio" name="model" value={ o.ID } checked?={ o.ID == v.Model }/>
+					{ o.Label }
+				</label>
+			}
+			<button type="submit" class="button">Enregistrer</button>
+			<p class="muted">
+				Pour toi, dans cet environnement. Avec un modèle local, rien ne sort de la machine, mais la réponse
+				attend que les modèles locaux soient libres (documents, emails) et un petit modèle appelle moins bien
+				les outils. Avec Claude, ce que l'assistant lit pour répondre part à l'API d'Anthropic.
+			</p>
+		</form>
+	}
+}
+
+// assistantPending : sous une réponse, ses modifications qui attendent ma
+// validation.
+templ assistantPending(convID string, m AssistantMessage) {
+	if len(m.Pending) > 0 {
+		<div class="assistant-pending">
+			<div class="row">
+				<strong>⏳ { plural(len(m.Pending), "modification", "modifications") } en attente de ta validation</strong>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/commit") }>
+					<input type="hidden" name="reply" value={ m.ReplyID }/>
+					<button type="submit" class="button-primary">Valider tout</button>
+				</form>
+			</div>
+			<ul>
+				for _, e := range m.Pending {
+					<li>
+						<span class="muted">{ e.Kind }</span>
+						if e.Href != "" {
+							<a href={ templ.SafeURL(e.Href) }>{ e.Label }</a>
+						} else {
+							{ e.Label }
+						}
+						— { e.What }
+						<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/" + e.ID + "/commit") } title="Valide aussi les modifications précédentes de cet élément">
+							<button type="submit" class="button">Valider</button>
+						</form>
+						<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/changes/" + e.ID + "/discard") }>
+							<button type="submit" class="button-ghost">Annuler</button>
+						</form>
+						@conflictInline(e)
+					</li>
+				}
+			</ul>
+			<a href="/changes">Voir dans Changements</a>
+		</div>
+	}
 }
 
 templ AssistantPage(v AssistantView) {
@@ -163,8 +501,13 @@ templ AssistantPage(v AssistantView) {
 			@claudePauseBanner(v.ClaudePause)
 			<p class="muted">
 				Pose une question sur tes documents, tes emails, tes notes et tes tâches, ou demande une action :
-				créer une tâche ou une note, taguer un document, archiver un email. L'assistant est Claude :
-				ce qu'il lit pour répondre part à l'API d'Anthropic. Il ne peut ni supprimer, ni envoyer un email, ni payer.
+				créer une tâche ou une note, taguer un document, archiver un email.
+				if v.ModelLocal {
+					L'assistant répond avec { v.ModelLabel }, un modèle local : rien ne sort de la machine.
+				} else {
+					L'assistant est Claude : ce qu'il lit pour répondre part à l'API d'Anthropic.
+				}
+				Il ne peut ni supprimer, ni envoyer un email, ni payer.
 			</p>
 			<form class="card assistant-ask" method="post" action="/assistant">
 				if v.Error != "" {
@@ -176,6 +519,8 @@ templ AssistantPage(v AssistantView) {
 					<button type="submit" class="button-primary">Demander</button>
 				</div>
 			</form>
+			@assistantModelSettings(v)
+			@assistantSettings(v)
 			<section>
 				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
 				if len(v.Conversations) == 0 {
@@ -197,6 +542,9 @@ templ AssistantPage(v AssistantView) {
 					</ul>
 				}
 			</section>
+			if v.SchedulesOn {
+				@assistantSchedules(v)
+			}
 		</div>
 	}
 }
@@ -240,8 +588,12 @@ templ AssistantThreadFragment(t AssistantThread) {
 						@markdown(m.Text)
 					}
 					@assistantSteps(m.Steps)
+					@assistantPending(t.ID, m)
 					<div class="when">
 						{ m.When }
+						if m.Model != "" {
+							· { m.Model }
+						}
 						if m.Cost != "" {
 							· { m.Cost }
 						}
@@ -311,13 +663,18 @@ templ assistantStep(s AssistantStep) {
 		if s.Failed {
 			⚠ { s.Summary } : { s.Error }
 		} else {
-			if s.Action {
-				✓ 
+			if s.Action && s.Pending {
+				⏳
+			} else if s.Action {
+				✓
 			}
 			if s.Link != "" {
 				<a href={ templ.SafeURL(s.Link) }>{ s.Summary }</a>
 			} else {
 				{ s.Summary }
+			}
+			if s.Action && s.Pending {
+				<span class="muted"> — soumise à ta validation</span>
 			}
 		}
 	</li>

@@ -139,3 +139,45 @@ func TestStager_AutoCommit_EchecDeMiseEnAttente(t *testing.T) {
 		t.Error("rien à commiter quand la mise en attente a échoué")
 	}
 }
+
+func TestStager_AutoCommit_GardeLesActionsAValider(t *testing.T) {
+	store := NewFakeChangesetStore()
+	app := &multiApplier{}
+	s := &Stager{Store: store, AutoCommit: &Committer{Staged: store, Appliers: []Applier{app}}}
+	stageRaw(t, s, opOn(KindTask, "A", Create, true))
+	human := titleOp()
+	human.Target = "B"
+	stageRaw(t, s, human)
+	if len(app.got) != 1 || app.got[0].Target != "B" {
+		t.Fatalf("appliquées = %+v, veut seulement l'opération humaine sur B", app.got)
+	}
+	left := pendingOf(t, store)
+	if len(left) != 1 || left[0].Target != "A" || !left[0].Hold {
+		t.Errorf("restent = %+v, veut l'action à valider", left)
+	}
+}
+
+func TestStager_AutoCommit_HumainApresActionAValiderSurLaMemeEntiteAttend(t *testing.T) {
+	store := NewFakeChangesetStore()
+	app := &multiApplier{}
+	s := &Stager{Store: store, AutoCommit: &Committer{Staged: store, Appliers: []Applier{app}}}
+	stageRaw(t, s, opOn(KindNote, "n1", Set, true))
+	stageRaw(t, s, titleOp())
+	if len(app.got) != 0 {
+		t.Fatalf("appliquées = %+v, veut aucune (l'ordre par entité est gardé)", app.got)
+	}
+	left := pendingOf(t, store)
+	if len(left) != 2 || !left[0].Hold || left[1].Hold {
+		t.Errorf("restent = %+v", left)
+	}
+}
+
+func TestStager_AutoCommit_AssistantSansValidationAppliqueAussitot(t *testing.T) {
+	store := NewFakeChangesetStore()
+	app := &multiApplier{}
+	s := &Stager{Store: store, AutoCommit: &Committer{Staged: store, Appliers: []Applier{app}}}
+	stageRaw(t, s, opOn(KindNote, "n1", Set, false))
+	if len(app.got) != 1 || len(pendingOf(t, store)) != 0 {
+		t.Errorf("appliquées = %+v : sans validation, l'assistant applique aussitôt", app.got)
+	}
+}

@@ -13,6 +13,11 @@ type PendingEntry struct {
 	Conflict string
 	// Current : la valeur en base aujourd'hui, en cas de conflit.
 	Current string
+	// Assistant : produite par l'assistant ; Held : elle attend ma
+	// validation ; ConvHref : la conversation d'où elle vient.
+	Assistant bool
+	Held      bool
+	ConvHref  string
 }
 
 // ChangesView : l'écran des modifications en attente.
@@ -25,6 +30,24 @@ type ChangesView struct {
 	// AutoCommit : chaque modification est appliquée dès son
 	// enregistrement ; ne restent ici que les conflits.
 	AutoCommit bool
+}
+
+// conflictInline : un conflit, avec la valeur en base aujourd'hui.
+templ conflictInline(e PendingEntry) {
+	if e.Conflict != "" {
+		<div class="conflict-inline">
+			<strong>{ e.Conflict }</strong>
+			<div>en base aujourd'hui : <code>{ e.Current }</code></div>
+		</div>
+	}
+}
+
+// conflictStyle : le style d'un conflit affiché en place.
+templ conflictStyle() {
+	<style>
+		.conflict-inline { margin-top: .4rem; padding: .5rem .7rem; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: .85rem; }
+		.conflict-inline code { color: inherit; }
+	</style>
 }
 
 templ ChangesPage(v ChangesView) {
@@ -46,6 +69,11 @@ templ ChangesPage(v ChangesView) {
 				valeurs.
 			</p>
 		}
+		<p class="muted">
+			Les actions de l'assistant marquées « 🤖 à valider » attendent ta décision, même avec le commit
+			automatique. Valider une modification valide aussi les précédentes du même élément, dont elle dépend ;
+			une modification que tu fais sur un élément qui attend une validation attend avec lui.
+		</p>
 		if v.Committed >= 0 {
 			<div class="card commit-result">
 				if v.Committed > 0 {
@@ -79,15 +107,21 @@ templ ChangesPage(v ChangesView) {
 								}
 							</td>
 							<td>
-								{ e.What }
-								if e.Conflict != "" {
-									<div class="conflict-inline">
-										<strong>{ e.Conflict }</strong>
-										<div>en base aujourd'hui : <code>{ e.Current }</code></div>
-									</div>
+								if e.Held {
+									<span class="chip">🤖 à valider</span>
+								} else if e.Assistant {
+									<span class="chip">🤖</span>
 								}
+								{ e.What }
+								if e.ConvHref != "" {
+									<div class="muted"><a href={ templ.SafeURL(e.ConvHref) }>Voir la conversation</a></div>
+								}
+								@conflictInline(e)
 							</td>
 							<td class="nowrap">
+								<form method="post" action={ templ.SafeURL("/changes/" + e.ID + "/commit") } title="Valide aussi les modifications précédentes de cet élément">
+									<button type="submit" class="button">Valider</button>
+								</form>
 								<form method="post" action={ templ.SafeURL("/changes/" + e.ID + "/discard") }>
 									<button type="submit" class="button button-ghost">Abandonner</button>
 								</form>
@@ -104,9 +138,9 @@ templ ChangesPage(v ChangesView) {
 			table.activity { width: 100%; border-collapse: collapse; margin: 1rem 0; }
 			table.activity td { padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; font-size: .92rem; }
 			table.activity .nowrap { white-space: nowrap; }
-			.conflict-inline { margin-top: .4rem; padding: .5rem .7rem; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: .85rem; }
-			.conflict-inline code { color: inherit; }
 			.commit-result { margin-bottom: 1rem; }
+			table.activity td form { display: inline-block; }
 		</style>
+		@conflictStyle()
 	}
 }
