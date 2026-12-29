@@ -77,8 +77,12 @@ type Conversation struct {
 	Title string         `bson:"title"`
 	// ScheduleID : la consigne planifiée dont c'est la conversation (vide :
 	// une conversation ordinaire).
-	ScheduleID string    `bson:"schedule_id"`
-	Messages   []Message `bson:"messages"`
+	ScheduleID string `bson:"schedule_id"`
+	// ProjectID : le projet de la conversation (vide : aucun). Ses
+	// consignes s'ajoutent à celles de l'assistant, et ses outils de
+	// recherche sont limités au projet par défaut.
+	ProjectID string    `bson:"project_id"`
+	Messages  []Message `bson:"messages"`
 	// Running : une réponse est en préparation depuis RunStartedAt ; Live :
 	// ses étapes au fil de l'eau (vidées quand la réponse est enregistrée).
 	Running      bool      `bson:"running"`

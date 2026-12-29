@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -114,51 +113,13 @@ func (s *FakeStore) Count(ctx context.Context, q Query) (int, error) {
 
 // matching : les emails correspondant à q, dans le désordre (verrou pris).
 func (s *FakeStore) matching(q Query) []Mail {
-	search := strings.ToLower(q.Search)
 	var out []Mail
 	for k, m := range s.shared.mails {
-		if s.mine(k) && matches(m, q, search) {
+		if s.mine(k) && q.Matches(m) {
 			out = append(out, clone(m))
 		}
 	}
 	return out
-}
-
-// matches : m correspond à q (search : q.Search en minuscules).
-func matches(m Mail, q Query, search string) bool {
-	switch q.Archive {
-	case ArchiveHide:
-		if m.Archived {
-			return false
-		}
-	case ArchiveOnly:
-		if !m.Archived {
-			return false
-		}
-	}
-	if q.Category != "" && m.Triage.Category != q.Category {
-		return false
-	}
-	if q.Reply && !m.Triage.Reply {
-		return false
-	}
-	pending := (m.Triage.Category == "" && m.Triage.Error == "") || m.Triage.Version < TriageVersion
-	if q.Untriaged && !pending {
-		return false
-	}
-	if q.NoReply && !(m.Triage.Version >= TriageVersion && m.Triage.Category != "" && m.Triage.Error == "" && !m.Triage.Reply) {
-		return false
-	}
-	if q.PaymentPending && !(PaymentCandidate(m) && m.Payment.Version < PaymentVersion) {
-		return false
-	}
-	if q.ToPay && !(m.Payment.ToPay && !m.Paid) {
-		return false
-	}
-	if search != "" && !strings.Contains(strings.ToLower(strings.Join([]string{m.Subject, m.From.Name, m.From.Email, m.Text, m.Triage.Summary}, "\x00")), search) {
-		return false
-	}
-	return true
 }
 
 func (s *FakeStore) SetArchived(ctx context.Context, id string, archived bool, at time.Time) error {
@@ -186,10 +147,9 @@ func (s *FakeStore) ArchiveMatching(ctx context.Context, q Query, at time.Time) 
 	s.shared.mu.Lock()
 	defer s.shared.mu.Unlock()
 	q.Archive = ArchiveHide
-	search := strings.ToLower(q.Search)
 	n := 0
 	for k, m := range s.shared.mails {
-		if s.mine(k) && matches(m, q, search) {
+		if s.mine(k) && q.Matches(m) {
 			m.Archived, m.ArchivedAt = true, at
 			s.shared.mails[k] = m
 			n++

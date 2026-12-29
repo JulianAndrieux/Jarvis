@@ -38,6 +38,10 @@ const (
 	KindEmail    Kind = "email"
 	// KindFolder : un dossier de la bibliothèque de documents.
 	KindFolder Kind = "dossier"
+	// KindProject : un projet (nom, description, consignes) ;
+	// KindProjectLink : le rattachement d'un élément à un projet.
+	KindProject     Kind = "projet"
+	KindProjectLink Kind = "rattachement"
 )
 
 // Action : ce que l'opération fait au champ.

@@ -8,6 +8,7 @@ package mail
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
@@ -219,6 +220,46 @@ type Query struct {
 	ToPay   bool
 	Archive ArchiveFilter
 	Limit   int // 0 : DefaultLimit
+}
+
+// Matches dit si m correspond à q — hors limite et hors tri. Exporté pour
+// filtrer en mémoire (recherche de l'assistant dans un projet) ; le contrat
+// commun Fake/Mongo garantit qu'il reste d'accord avec le filtre de Mongo.
+func (q Query) Matches(m Mail) bool {
+	switch q.Archive {
+	case ArchiveHide:
+		if m.Archived {
+			return false
+		}
+	case ArchiveOnly:
+		if !m.Archived {
+			return false
+		}
+	}
+	if q.Category != "" && m.Triage.Category != q.Category {
+		return false
+	}
+	if q.Reply && !m.Triage.Reply {
+		return false
+	}
+	pending := (m.Triage.Category == "" && m.Triage.Error == "") || m.Triage.Version < TriageVersion
+	if q.Untriaged && !pending {
+		return false
+	}
+	if q.NoReply && !(m.Triage.Version >= TriageVersion && m.Triage.Category != "" && m.Triage.Error == "" && !m.Triage.Reply) {
+		return false
+	}
+	if q.PaymentPending && !(PaymentCandidate(m) && m.Payment.Version < PaymentVersion) {
+		return false
+	}
+	if q.ToPay && !(m.Payment.ToPay && !m.Paid) {
+		return false
+	}
+	search := strings.ToLower(q.Search)
+	if search != "" && !strings.Contains(strings.ToLower(strings.Join([]string{m.Subject, m.From.Name, m.From.Email, m.Text, m.Triage.Summary}, "\x00")), search) {
+		return false
+	}
+	return true
 }
 
 // DefaultLimit : taille d'une liste.

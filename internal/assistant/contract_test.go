@@ -19,6 +19,14 @@ func userScope(env, user string) tenancy.Scope {
 func storeContract(t *testing.T, root Store, stamp string) {
 	t.Helper()
 	ctx := context.Background()
+	hasProject := func(list []Conversation, id, project string) bool {
+		for _, c := range list {
+			if c.ID == id {
+				return c.ProjectID == project
+			}
+		}
+		return false
+	}
 	s := root.For(userScope("env-"+stamp, "moi"))
 	at := func(m int) time.Time { return time.Date(2026, 11, 15, 10, m, 0, 0, time.UTC) }
 	id := "c-" + stamp
@@ -114,6 +122,19 @@ func storeContract(t *testing.T, root Store, stamp string) {
 		t.Errorf("après Append = %+v", got)
 	}
 	_ = s.Delete(ctx, id3)
+
+	// Une conversation dans un projet garde son projet, jusque dans la liste.
+	id4 := "p-" + stamp
+	if err := s.Create(ctx, Conversation{ID: id4, Title: "Maison", ProjectID: "proj-1", CreatedAt: at(0), UpdatedAt: at(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.Get(ctx, id4); got.ProjectID != "proj-1" {
+		t.Errorf("Get : projet = %q", got.ProjectID)
+	}
+	if all, _ := s.List(ctx); !hasProject(all, id4, "proj-1") {
+		t.Errorf("List : projet perdu (%+v)", all)
+	}
+	_ = s.Delete(ctx, id4)
 
 	for _, call := range []func() error{
 		func() error { return s.Append(ctx, "absent-"+stamp, Message{At: at(5)}) },

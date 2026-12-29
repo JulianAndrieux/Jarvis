@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -155,6 +157,29 @@ func args(raw json.RawMessage, into any) error {
 	return nil
 }
 
+// everywhereProp : l'argument qui élargit une recherche au-delà du projet
+// de la conversation.
+func everywhereProp() map[string]any {
+	return map[string]any{"type": "boolean", "description": "Chercher dans toute la base et pas seulement dans le projet de la conversation."}
+}
+
+// restricted : le projet auquel limiter une recherche (ok=false : aucune
+// limite — pas de projet, ou everywhere demandé).
+func restricted(ctx context.Context, everywhere bool) (ProjectScope, bool) {
+	if everywhere {
+		return ProjectScope{}, false
+	}
+	return projectFrom(ctx)
+}
+
+// inProject : le suffixe d'un résumé d'étape limité à un projet.
+func inProject(ps ProjectScope, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return " (projet " + ps.Name + ")"
+}
+
 func limitOf(n int) int {
 	if n <= 0 || n > maxResults {
 		return maxResults
@@ -241,15 +266,17 @@ func (t *Toolbox) documentTools() []toolDef {
 			name: "search_documents",
 			desc: "Cherche dans la bibliothèque de documents (factures, devis, contrats, pièces…) : nom de fichier, type, tags, commentaire et texte du document. Requête vide : les plus récents.",
 			props: map[string]any{
-				"query":  str("Mots à trouver (sous-chaîne, sans casse). Un ou deux mots : la recherche est littérale."),
-				"limit":  integer("Nombre de résultats (20 au plus)."),
-				"folder": str("Chemin d'un dossier (ex. /Assurances) : ne chercher que dans ce dossier et ses sous-dossiers. Absent ou « / » : partout."),
+				"query":      str("Mots à trouver (sous-chaîne, sans casse). Un ou deux mots : la recherche est littérale."),
+				"limit":      integer("Nombre de résultats (20 au plus)."),
+				"folder":     str("Chemin d'un dossier (ex. /Assurances) : ne chercher que dans ce dossier et ses sous-dossiers. Absent ou « / » : partout (dans un projet : tout le projet)."),
+				"everywhere": everywhereProp(),
 			},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
 				var in struct {
-					Query  string `json:"query"`
-					Limit  int    `json:"limit"`
-					Folder string `json:"folder"`
+					Query      string `json:"query"`
+					Limit      int    `json:"limit"`
+					Folder     string `json:"folder"`
+					Everywhere bool   `json:"everywhere"`
 				}
 				if err := args(raw, &in); err != nil {
 					return nil, outcome{}, err
@@ -258,8 +285,24 @@ func (t *Toolbox) documentTools() []toolDef {
 				if err != nil {
 					return nil, outcome{}, err
 				}
+				ps, limited := restricted(ctx, in.Everywhere)
 				q := webapp.ListQuery{Search: strings.TrimSpace(in.Query), Limit: limitOf(in.Limit), SummaryOnly: true}
 				link := "/documents"
+				var allowed []string // dossiers du projet, sous-dossiers compris
+				if limited {
+					seen := map[string]bool{}
+					for _, f := range ps.FolderIDs {
+						if _, ok := tree.Get(f); !ok {
+							continue // dossier supprimé depuis
+						}
+						for _, d := range tree.Descendants(f) {
+							if !seen[d] {
+								seen[d] = true
+								allowed = append(allowed, d)
+							}
+						}
+					}
+				}
 				if strings.Trim(strings.TrimSpace(in.Folder), "/") != "" {
 					id, err := resolveFolder(tree, in.Folder)
 					if err != nil {
@@ -267,6 +310,25 @@ func (t *Toolbox) documentTools() []toolDef {
 					}
 					q.FolderFilter, q.Folders = true, tree.Descendants(id)
 					link = "/documents?folder=" + id
+					if limited {
+						var both []string
+						for _, d := range q.Folders {
+							if slices.Contains(allowed, d) {
+								both = append(both, d)
+							}
+						}
+						if len(both) == 0 {
+							return nil, outcome{}, fmt.Errorf("le dossier %s ne fait pas partie du projet « %s » : passe everywhere=true pour chercher en dehors du projet", tree.Path(id), ps.Name)
+						}
+						q.Folders = both
+					}
+				} else if limited {
+					if len(allowed) == 0 {
+						return map[string]any{"documents": []docSummary{}, "project": ps.Name,
+								"note": "Aucun dossier de documents n'est rattaché à ce projet : passe everywhere=true pour chercher dans toute la bibliothèque."},
+							outcome{summary: fmt.Sprintf("Documents « %s » : 0%s", in.Query, inProject(ps, limited)), link: link}, nil
+					}
+					q.FolderFilter, q.Folders = true, allowed
 				}
 				jobs, err := t.Jobs.List(ctx, q)
 				if err != nil {
@@ -276,7 +338,11 @@ func (t *Toolbox) documentTools() []toolDef {
 				for _, j := range jobs {
 					out = append(out, docOf(j, tree))
 				}
-				return map[string]any{"documents": out}, outcome{summary: fmt.Sprintf("Documents « %s » : %d", in.Query, len(out)), link: link}, nil
+				res := map[string]any{"documents": out}
+				if limited {
+					res["project"] = ps.Name
+				}
+				return res, outcome{summary: fmt.Sprintf("Documents « %s » : %d%s", in.Query, len(out), inProject(ps, limited)), link: link}, nil
 			},
 		},
 		{
@@ -513,15 +579,17 @@ func (t *Toolbox) mailTools() []toolDef {
 			name: "search_emails",
 			desc: "Cherche dans les emails relevés (objet, expéditeur, texte, résumé), du plus récent au plus ancien. filter : all (défaut), to_reply (une réponse est attendue), to_pay (quelque chose à payer, pas encore payé), archived.",
 			props: map[string]any{
-				"query":  str("Mots à trouver (sous-chaîne, sans casse) ; vide : tous."),
-				"filter": map[string]any{"type": "string", "enum": []string{"all", "to_reply", "to_pay", "archived"}},
-				"limit":  integer("Nombre de résultats (20 au plus)."),
+				"query":      str("Mots à trouver (sous-chaîne, sans casse) ; vide : tous."),
+				"filter":     map[string]any{"type": "string", "enum": []string{"all", "to_reply", "to_pay", "archived"}},
+				"limit":      integer("Nombre de résultats (20 au plus)."),
+				"everywhere": everywhereProp(),
 			},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
 				var in struct {
-					Query  string `json:"query"`
-					Filter string `json:"filter"`
-					Limit  int    `json:"limit"`
+					Query      string `json:"query"`
+					Filter     string `json:"filter"`
+					Limit      int    `json:"limit"`
+					Everywhere bool   `json:"everywhere"`
 				}
 				if err := args(raw, &in); err != nil {
 					return nil, outcome{}, err
@@ -538,9 +606,30 @@ func (t *Toolbox) mailTools() []toolDef {
 				default:
 					return nil, outcome{}, fmt.Errorf("filter inconnu %q (all, to_reply, to_pay, archived)", in.Filter)
 				}
-				mails, err := t.Mail.DB(ctx).List(ctx, q)
-				if err != nil {
-					return nil, outcome{}, err
+				ps, limited := restricted(ctx, in.Everywhere)
+				var mails []mail.Mail
+				if limited {
+					// Les emails du projet, relus un par un et filtrés en Go
+					// (même prédicat que la base, cf. mail.Query.Matches).
+					db := t.Mail.DB(ctx)
+					for _, id := range ps.MailIDs {
+						m, ok, err := db.Get(ctx, id)
+						if err != nil {
+							return nil, outcome{}, err
+						}
+						if ok && q.Matches(m) {
+							mails = append(mails, m)
+						}
+					}
+					sort.SliceStable(mails, func(i, j int) bool { return mails[i].Date.After(mails[j].Date) })
+					if len(mails) > q.Limit {
+						mails = mails[:q.Limit]
+					}
+				} else {
+					var err error
+					if mails, err = t.Mail.DB(ctx).List(ctx, q); err != nil {
+						return nil, outcome{}, err
+					}
 				}
 				out := make([]mailSummary, 0, len(mails))
 				for _, m := range mails {
@@ -550,7 +639,11 @@ func (t *Toolbox) mailTools() []toolDef {
 				if in.Filter != "" && in.Filter != "all" {
 					label = strings.TrimSpace(in.Filter + " " + label)
 				}
-				return map[string]any{"emails": out}, outcome{summary: fmt.Sprintf("Emails « %s » : %d", label, len(out)), link: "/emails"}, nil
+				res := map[string]any{"emails": out}
+				if limited {
+					res["project"] = ps.Name
+				}
+				return res, outcome{summary: fmt.Sprintf("Emails « %s » : %d%s", label, len(out), inProject(ps, limited)), link: "/emails"}, nil
 			},
 		},
 		{
@@ -678,17 +771,28 @@ func (t *Toolbox) taskTools() []toolDef {
 			desc: "Liste les tâches de la todo, les non faites d'abord (en retard, puis par échéance). include_done ajoute les tâches terminées.",
 			props: map[string]any{
 				"include_done": map[string]any{"type": "boolean"},
+				"everywhere":   everywhereProp(),
 			},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
 				var in struct {
 					IncludeDone bool `json:"include_done"`
+					Everywhere  bool `json:"everywhere"`
 				}
 				if err := args(raw, &in); err != nil {
 					return nil, outcome{}, err
 				}
-				all, err := t.Notes.DB(ctx).ListTasks(ctx, notes.TaskQuery{})
-				if err != nil {
-					return nil, outcome{}, err
+				ps, limited := restricted(ctx, in.Everywhere)
+				var all []notes.Task
+				if limited {
+					var err error
+					if all, err = t.projectTasks(ctx, ps); err != nil {
+						return nil, outcome{}, err
+					}
+				} else {
+					var err error
+					if all, err = t.Notes.DB(ctx).ListTasks(ctx, notes.TaskQuery{}); err != nil {
+						return nil, outcome{}, err
+					}
 				}
 				out := []taskSummary{}
 				for _, g := range notes.GroupTasks(all, t.now()) {
@@ -703,7 +807,11 @@ func (t *Toolbox) taskTools() []toolDef {
 				if truncated {
 					out = out[:200]
 				}
-				return map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}, outcome{summary: fmt.Sprintf("Tâches : %d", len(out)), link: "/tasks"}, nil
+				res := map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}
+				if limited {
+					res["project"] = ps.Name
+				}
+				return res, outcome{summary: fmt.Sprintf("Tâches : %d%s", len(out), inProject(ps, limited)), link: "/tasks"}, nil
 			},
 		},
 		{
@@ -812,6 +920,46 @@ func (t *Toolbox) taskTools() []toolDef {
 	}
 }
 
+// maxProjectNotes : notes rattachées dont les tâches sont reprises par
+// list_tasks dans un projet.
+const maxProjectNotes = 50
+
+// projectTasks : les tâches d'un projet — celles qui y sont rattachées, et
+// celles des notes rattachées. Un élément supprimé depuis est ignoré.
+func (t *Toolbox) projectTasks(ctx context.Context, ps ProjectScope) ([]notes.Task, error) {
+	db := t.Notes.DB(ctx)
+	seen := map[string]bool{}
+	var out []notes.Task
+	add := func(task notes.Task) {
+		if !seen[task.ID] {
+			seen[task.ID] = true
+			out = append(out, task)
+		}
+	}
+	for _, id := range ps.TaskIDs {
+		task, ok, err := db.GetTask(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			add(task)
+		}
+	}
+	for i, n := range ps.NoteIDs {
+		if i == maxProjectNotes {
+			break
+		}
+		list, err := db.ListTasks(ctx, notes.TaskQuery{NoteID: n})
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range list {
+			add(task)
+		}
+	}
+	return out, nil
+}
+
 // checkLinks : un lien vers un email, un document ou une note qui n'existe
 // pas est refusé — le modèle a pu inventer ou tronquer un identifiant.
 func (t *Toolbox) checkLinks(ctx context.Context, mailID, docID, noteID string) error {
@@ -866,20 +1014,39 @@ func (t *Toolbox) noteTools() []toolDef {
 			name: "search_notes",
 			desc: "Cherche dans les notes (titre, texte, tags). Requête vide : les plus récentes.",
 			props: map[string]any{
-				"query": str("Mots à trouver (sous-chaîne, sans casse)."),
-				"limit": integer("Nombre de résultats (20 au plus)."),
+				"query":      str("Mots à trouver (sous-chaîne, sans casse)."),
+				"limit":      integer("Nombre de résultats (20 au plus)."),
+				"everywhere": everywhereProp(),
 			},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
 				var in struct {
-					Query string `json:"query"`
-					Limit int    `json:"limit"`
+					Query      string `json:"query"`
+					Limit      int    `json:"limit"`
+					Everywhere bool   `json:"everywhere"`
 				}
 				if err := args(raw, &in); err != nil {
 					return nil, outcome{}, err
 				}
-				list, err := t.Notes.DB(ctx).ListNotes(ctx, notes.NoteQuery{Search: strings.TrimSpace(in.Query)})
-				if err != nil {
-					return nil, outcome{}, err
+				q := notes.NoteQuery{Search: strings.TrimSpace(in.Query)}
+				ps, limited := restricted(ctx, in.Everywhere)
+				var list []notes.Note
+				if limited {
+					db := t.Notes.DB(ctx)
+					for _, id := range ps.NoteIDs {
+						n, ok, err := db.GetNote(ctx, id)
+						if err != nil {
+							return nil, outcome{}, err
+						}
+						if ok && q.Matches(n) {
+							list = append(list, n)
+						}
+					}
+					notes.SortNotes(list)
+				} else {
+					var err error
+					if list, err = t.Notes.DB(ctx).ListNotes(ctx, q); err != nil {
+						return nil, outcome{}, err
+					}
 				}
 				if max := limitOf(in.Limit); len(list) > max {
 					list = list[:max]
@@ -888,7 +1055,11 @@ func (t *Toolbox) noteTools() []toolDef {
 				for _, n := range list {
 					out = append(out, noteSummary{ID: n.ID, Title: n.Title, Tags: n.Tags, Updated: day(n.UpdatedAt), Excerpt: clip(strings.TrimSpace(n.Body), 200)})
 				}
-				return map[string]any{"notes": out}, outcome{summary: fmt.Sprintf("Notes « %s » : %d", in.Query, len(out)), link: "/notes"}, nil
+				res := map[string]any{"notes": out}
+				if limited {
+					res["project"] = ps.Name
+				}
+				return res, outcome{summary: fmt.Sprintf("Notes « %s » : %d%s", in.Query, len(out), inProject(ps, limited)), link: "/notes"}, nil
 			},
 		},
 		{

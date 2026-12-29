@@ -13,6 +13,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
+	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
 
@@ -65,6 +66,9 @@ type Service struct {
 	// sans choix). DefaultModel : celui d'un user qui n'a rien choisi.
 	Models       []ModelOption
 	DefaultModel string
+	// Projects, s'il est donné, permet d'ouvrir une conversation dans un
+	// projet (consignes du projet, recherches limitées au projet).
+	Projects *projects.Service
 
 	wg sync.WaitGroup
 }
@@ -254,16 +258,34 @@ func titleOf(text string) string {
 
 // Start ouvre une conversation sur une première question.
 func (s *Service) Start(ctx context.Context, text string) (Conversation, error) {
+	return s.StartInProject(ctx, "", text)
+}
+
+// StartInProject ouvre une conversation dans le projet projectID ("" :
+// aucun). Un projet introuvable dans la portée du contexte est refusé
+// (projects.ErrNotFound), sans conversation créée.
+func (s *Service) StartInProject(ctx context.Context, projectID, text string) (Conversation, error) {
 	text, err := cleanQuestion(text)
 	if err != nil {
 		return Conversation{}, err
+	}
+	if projectID != "" {
+		if s.Projects == nil {
+			return Conversation{}, errors.New("assistant: les projets ne sont pas disponibles")
+		}
+		pctx := tenancy.WithScope(ctx, s.scope(ctx))
+		if _, ok, err := s.Projects.DB(pctx).GetProject(pctx, projectID); err != nil {
+			return Conversation{}, err
+		} else if !ok {
+			return Conversation{}, fmt.Errorf("%w : projet %s", projects.ErrNotFound, projectID)
+		}
 	}
 	id, err := newID()
 	if err != nil {
 		return Conversation{}, err
 	}
 	now := s.now()
-	c := Conversation{ID: id, Title: titleOf(text), CreatedAt: now, UpdatedAt: now}
+	c := Conversation{ID: id, Title: titleOf(text), ProjectID: projectID, CreatedAt: now, UpdatedAt: now}
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
@@ -356,13 +378,22 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	sctx, scancel := context.WithTimeout(base, 15*time.Second)
 	hold := s.holds(sctx, scope)
 	scancel()
-	if hold {
-		system += "\n\n" + ValidationNotice
-	}
 	origin := changes.Origin{By: changes.ByAssistant, Ref: id + "/" + replyID, Hold: hold}
 	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
 	opt, optErr := s.modelFor(mctx, scope)
 	mcancel()
+
+	// Le projet de la conversation : ses consignes, et la limite des
+	// recherches.
+	pctx, pcancel := context.WithTimeout(base, 15*time.Second)
+	notice, ps := s.projectContext(pctx, store, id, opt.Local)
+	pcancel()
+	if notice != "" {
+		system += "\n\n" + notice
+	}
+	if hold {
+		system += "\n\n" + ValidationNotice
+	}
 
 	var mu sync.Mutex
 	var steps []Step
@@ -380,7 +411,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	var reply Reply
 	err := optErr
 	if err == nil {
-		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, record)
+		reply, err = s.run(base, scope, origin, ps, store, opt.Runner, id, system, record)
 	}
 
 	mu.Lock()
@@ -403,9 +434,36 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	return msg, err
 }
 
+// projectContext : la section « Projet » des consignes et ce que le projet
+// regroupe (nil : pas de limite). Un projet supprimé depuis lève la
+// limite, et le modèle en est prévenu ; une erreur de lecture aussi — elle
+// ne doit pas empêcher de répondre.
+func (s *Service) projectContext(ctx context.Context, store Store, id string, local bool) (string, *ProjectScope) {
+	if s.Projects == nil {
+		return "", nil
+	}
+	conv, ok, err := store.Get(ctx, id)
+	if err != nil || !ok || conv.ProjectID == "" {
+		return "", nil
+	}
+	p, ps, paths, ok, err := s.loadProject(ctx, conv.ProjectID)
+	if err != nil {
+		s.logf("assistant: projet %s illisible (%v) : recherches sur toute la base", conv.ProjectID, err)
+		return "Le projet de cette conversation est illisible pour l'instant : tes recherches portent sur toute la base.", nil
+	}
+	if !ok {
+		return ProjectGone, nil
+	}
+	max := 0
+	if local {
+		max = localProjectInstructions
+	}
+	return ProjectNotice(p, ps, paths, max), &ps
+}
+
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, ps *ProjectScope, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -432,7 +490,11 @@ func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.
 	for i := range tools {
 		call := tools[i].Call
 		tools[i].Call = func(ctx context.Context, raw json.RawMessage) (string, error) {
-			return call(changes.WithOrigin(tenancy.WithScope(ctx, scope), origin), raw)
+			ctx = changes.WithOrigin(tenancy.WithScope(ctx, scope), origin)
+			if ps != nil {
+				ctx = WithProject(ctx, *ps)
+			}
+			return call(ctx, raw)
 		}
 	}
 	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
