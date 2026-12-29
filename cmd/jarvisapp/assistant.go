@@ -49,7 +49,7 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation}
+	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, Bookmarklet: s.bookmarklet(r)}
 	mode, err := s.Assistant.Mode(r.Context())
 	if err != nil {
 		return templates.AssistantView{}, err
@@ -81,11 +81,15 @@ func (s *Server) handleAssistant(w http.ResponseWriter, r *http.Request) {
 	if !s.assistantEnabled(w, r) {
 		return
 	}
-	v, err := s.assistantView(r, "", "")
+	// Favori « Envoyer à Jarvis » ou lien de Ctrl+K : le brouillon est
+	// pré-rempli, rien n'est envoyé (aucune conversation créée).
+	draft, shared, truncated := sharedDraft(r.URL.Query())
+	v, err := s.assistantView(r, "", draft)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	v.Shared, v.SharedTruncated = shared, truncated
 	renderPage(w, r, http.StatusOK, templates.AssistantPage(v), "assistant")
 }
 
@@ -94,6 +98,10 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := r.FormValue("text")
+	if strings.TrimSpace(text) == "" {
+		// La fenêtre Ctrl+K pose sa saisie sous le nom q.
+		text = r.FormValue("q")
+	}
 	conv, err := s.Assistant.Start(r.Context(), text)
 	if err != nil {
 		// Refusée (vide, trop longue) : la saisie est rendue avec la raison.

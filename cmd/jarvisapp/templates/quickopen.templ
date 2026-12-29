@@ -1,0 +1,77 @@
+package templates
+
+// QuickOpen : la fenêtre Ctrl+K / ⌘K (espace application seulement). La
+// saisie cherche dans documents, emails, notes et tâches ; Entrée la pose
+// comme question à l'assistant (POST de la même origine).
+templ QuickOpen() {
+	<dialog id="quick-open" class="quick-open">
+		<form method="post" action="/assistant" class="quick-open-form">
+			<input
+				type="search"
+				name="q"
+				id="quick-open-input"
+				autocomplete="off"
+				maxlength="2000"
+				placeholder="Rechercher, ou poser une question à l'assistant…"
+				hx-get="/search"
+				hx-trigger="input changed delay:250ms, search"
+				hx-target="#quick-results"
+				hx-sync="this:replace"
+			/>
+			<button type="submit" class="button-primary">💬 Demander à l'assistant</button>
+		</form>
+		<div id="quick-results"></div>
+		<p class="muted quick-open-help">Entrée : demander · Échap : fermer · <a href="/shortcuts">Raccourcis</a></p>
+	</dialog>
+	<script>
+		function jarvisQuickOpen() {
+			var d = document.getElementById("quick-open");
+			if (!d || d.open) return;
+			d.showModal();
+			var i = document.getElementById("quick-open-input");
+			i.focus();
+			i.select();
+		}
+		// !e.altKey : AltGr+K (clavier AZERTY sous Linux) se signale comme Ctrl+Alt.
+		document.addEventListener("keydown", function (e) {
+			if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				jarvisQuickOpen();
+			}
+		});
+		document.getElementById("quick-open").addEventListener("click", function (e) {
+			if (e.target === this) this.close();
+		});
+	</script>
+}
+
+// QuickResults : le fragment de résultats de la recherche globale.
+templ QuickResults(v QuickResultsView) {
+	if v.Hint != "" {
+		<p class="muted">{ v.Hint }</p>
+	} else {
+		<a class="quick-item quick-ask" href={ templ.SafeURL(v.AskHref) }>💬 Demander à l'assistant : « { v.Query } »</a>
+		for _, sec := range v.Sections {
+			<div class="quick-section">
+				<h4>{ sec.Icon } { sec.Title }</h4>
+				if sec.Error != "" {
+					<p class="muted">{ sec.Error }</p>
+				} else if len(sec.Items) == 0 {
+					<p class="muted">Aucun résultat.</p>
+				} else {
+					for _, it := range sec.Items {
+						<a class="quick-item" href={ templ.SafeURL(it.Href) }>
+							{ it.Label }
+							if it.Detail != "" {
+								<span class="muted">{ it.Detail }</span>
+							}
+						</a>
+					}
+					if sec.More {
+						<a class="quick-more" href={ templ.SafeURL(sec.MoreHref) }>Tout voir →</a>
+					}
+				}
+			</div>
+		}
+	}
+}

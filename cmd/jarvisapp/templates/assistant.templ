@@ -82,6 +82,12 @@ type AssistantView struct {
 	Model      string
 	ModelLabel string
 	ModelLocal bool
+	// Shared : Draft vient du favori « Envoyer à Jarvis » (rien n'a été
+	// envoyé) ; SharedTruncated : le texte reçu a été coupé ; Bookmarklet :
+	// le favori proposé ("" : indisponible).
+	Shared          bool
+	SharedTruncated bool
+	Bookmarklet     string
 }
 
 // AssistantModelOption : un modèle que l'utilisateur peut choisir.
@@ -500,6 +506,14 @@ templ AssistantPage(v AssistantView) {
 				if v.Error != "" {
 					<p class="error">{ v.Error }</p>
 				}
+				if v.Shared {
+					<p class="assistant-shared">
+						Texte reçu d'une autre page, pré-rempli ci-dessous — rien n'a été envoyé : relis puis clique sur Demander.
+						if v.SharedTruncated {
+							(tronqué à 10 000 caractères)
+						}
+					</p>
+				}
 				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." required autofocus>{ v.Draft }</textarea>
 				<div class="row">
 					<span class="muted">Une nouvelle conversation à chaque question posée ici.</span>
@@ -532,6 +546,14 @@ templ AssistantPage(v AssistantView) {
 			if v.SchedulesOn {
 				@assistantSchedules(v)
 			}
+			<section>
+				<h3>Envoyer à Jarvis</h3>
+				<p class="muted">
+					Depuis n'importe quel site : sélectionne un passage puis clique sur ce favori — Jarvis s'ouvre ici, la question pré-remplie,
+					sans rien envoyer. <kbd>Ctrl</kbd>+<kbd>K</kbd> pose une question depuis toute page. <a href="/shortcuts">Raccourcis</a>
+				</p>
+				@BookmarkletLink(v.Bookmarklet)
+			</section>
 		</div>
 	}
 }

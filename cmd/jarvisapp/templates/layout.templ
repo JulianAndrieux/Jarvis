@@ -710,6 +710,21 @@ templ Layout(title string, active string) {
 				svg.infra .arrowhead { fill: var(--muted); }
 				svg.infra .edge-label { font-size: 11px; fill: var(--text-2); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 				.infra-table td.mono { font-size: .8rem; word-break: break-all; }
+				/* Ticket « Accès rapide » : fenêtre Ctrl+K et page Raccourcis. */
+				.quick-open { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 1rem; }
+				.quick-open::backdrop { background: rgba(0, 0, 0, .35); }
+				.quick-open-form { display: flex; gap: .5rem; }
+				.quick-open-form input { flex: 1; min-width: 0; }
+				#quick-results { max-height: 60vh; overflow: auto; margin-top: .5rem; }
+				.quick-section h4 { margin: .75rem 0 .25rem; font-size: .85rem; color: var(--text-2); }
+				.quick-item { display: block; padding: .3rem .5rem; border-radius: 6px; color: var(--text); text-decoration: none; }
+				.quick-item:hover, .quick-item:focus { background: var(--surface-2); }
+				.quick-item .muted { margin-left: .5rem; font-size: .85rem; }
+				.quick-more { display: inline-block; margin: .2rem .5rem; font-size: .85rem; }
+				.quick-open-help { margin: .75rem 0 0; font-size: .8rem; }
+				.quick-open-btn kbd, .shortcuts kbd { font-family: inherit; font-size: .75rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 .3rem; background: var(--surface-2); }
+				.bookmarklet { display: inline-block; padding: .4rem .8rem; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--surface-2); font-weight: 600; cursor: grab; }
+				.assistant-shared { padding: .5rem .75rem; border-radius: var(--radius); background: var(--surface-2); }
 				@media (max-width: 800px) { .arch-columns { grid-template-columns: 1fr; } .arch-toc { position: static; } .wip-files { columns: 1; } }
 			</style>
 			<script>
@@ -760,6 +775,7 @@ templ Layout(title string, active string) {
 					<div class="header-top">
 						<a href="/" class="brand"><span class="brand-mark">J</span>Jarvis</a>
 						<button type="button" class="button-ghost sidebar-toggle" title="Afficher / masquer la barre latérale" onclick="jarvisToggleSidebar()">☰</button>
+						<button type="button" class="button-ghost quick-open-btn" title="Rechercher ou demander (Ctrl+K / ⌘K)" onclick="jarvisQuickOpen()">🔍 <kbd>Ctrl K</kbd></button>
 						<a href="/admin" class="space-link" title="Agents, architecture, code et tests">⚙ Admin</a>
 					</div>
 					<nav class="app-nav" id="app-nav">
@@ -797,6 +813,8 @@ templ Layout(title string, active string) {
 					</div>
 					<aside class="sidebar" id="sidebar" hx-get="/sidebar" hx-trigger="load, every 15s" hx-swap="innerHTML"></aside>
 				</div>
+				// Ticket « Accès rapide » : la fenêtre Ctrl+K, application seulement.
+				@QuickOpen()
 			}
 		</body>
 	</html>

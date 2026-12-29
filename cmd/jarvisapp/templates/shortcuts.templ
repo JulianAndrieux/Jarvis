@@ -1,0 +1,58 @@
+package templates
+
+// BookmarkletLink : le favori « Envoyer à Jarvis ». templ.SafeURL est
+// indispensable (sinon templ remplace une URL javascript: par
+// about:invalid) et n'est sûr que parce que la chaîne est entièrement
+// construite par le serveur, à partir d'un hôte validé.
+templ BookmarkletLink(js string) {
+	if js == "" {
+		<p class="muted">Favori indisponible : l'adresse par laquelle tu as ouvert Jarvis n'a pas pu être reconnue.</p>
+	} else {
+		<p>
+			<a id="bookmarklet" class="bookmarklet" href={ templ.SafeURL(js) } draggable="true">⤴ Envoyer à Jarvis</a>
+			<span class="muted">← glisse ce lien dans ta barre de favoris.</span>
+		</p>
+	}
+}
+
+templ ShortcutsPage(v ShortcutsView) {
+	@Layout("Raccourcis — Jarvis", "shortcuts") {
+		<div class="page-wide shortcuts">
+			<div class="page-title"><h2>Raccourcis</h2></div>
+			<section class="card">
+				<h3>Ctrl+K / ⌘K, partout dans Jarvis</h3>
+				<p>
+					Sur toutes les pages de l'application (pas dans l'Admin), <kbd>Ctrl</kbd>+<kbd>K</kbd> — ou <kbd>⌘</kbd>+<kbd>K</kbd> sur Mac
+					(Ctrl+K / ⌘K) — ouvre une petite fenêtre, comme le bouton 🔍 en haut de page.
+				</p>
+				<ul>
+					<li>Pendant la saisie, Jarvis cherche dans tes documents, emails, notes et tâches de l'environnement courant (tes modifications en attente comprises), 5 résultats par source.</li>
+					<li><kbd>Entrée</kbd> pose la saisie comme question à l'assistant : une nouvelle conversation s'ouvre.</li>
+					<li><kbd>Échap</kbd> ferme la fenêtre.</li>
+				</ul>
+				<p class="muted">Si le navigateur garde Ctrl+K pour sa barre de recherche, clique d'abord dans la page, ou utilise le bouton 🔍.</p>
+			</section>
+			<section class="card">
+				<h3>Envoyer à Jarvis, depuis n'importe quel site</h3>
+				@BookmarkletLink(v.Bookmarklet)
+				<p>
+					Installation : glisse le lien dans la barre de favoris du navigateur, ou clic droit › copier l'adresse du lien,
+					puis crée un nouveau favori avec cette adresse.
+				</p>
+				<p>
+					Sur une page, sélectionne un passage puis clique sur le favori : Jarvis s'ouvre dans un nouvel onglet, avec le texte
+					sélectionné (10 000 caractères au plus), le titre et l'adresse de la page pré-remplis dans la question —
+					<strong>rien n'est envoyé tant que tu ne cliques pas sur Demander.</strong>
+				</p>
+				<p class="muted">
+					Le favori ne contient que l'adresse de Jarvis : ni jeton, ni session. Un site tiers ne peut ni poser une question à ta place,
+					ni lire la réponse. Certains sites (GitHub…) bloquent les favoris de ce genre par leur politique de sécurité : c'est le navigateur
+					qui le refuse, pas Jarvis. Sans session ouverte, Jarvis demande de se connecter et le texte est perdu.
+				</p>
+				if !v.AssistantEnabled {
+					<p class="error">L'assistant est désactivé (--assistant=false ou Claude Code introuvable) : le favori et la question de Ctrl+K mèneront à une page introuvable.</p>
+				}
+			</section>
+		</div>
+	}
+}

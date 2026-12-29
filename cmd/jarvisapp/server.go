@@ -233,6 +233,7 @@ func (s *Server) Routes() chi.Router {
 	s.emailRoutes(r)
 	s.marketRoutes(r)
 	s.assistantRoutes(r)
+	s.shortcutsRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)
 	r.Post("/sidebar/tasks/{id}/toggle", s.handleSidebarToggle)
 	r.Get("/admin/tests", s.handleTests)
