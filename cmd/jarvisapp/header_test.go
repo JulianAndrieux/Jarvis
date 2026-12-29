@@ -51,7 +51,7 @@ func TestSpaces_UserHeaderHasTwoRows(t *testing.T) {
 		if strings.Contains(links, "sidebar-toggle") || strings.Contains(links, `href="/admin"`) {
 			t.Errorf("%s: actions inside the section bar", path)
 		}
-		for _, href := range []string{"/", "/assistant", "/notes", "/emails", "/documents", "/markets", "/tasks", "/tickets", "/import", "/changes", "/activity"} {
+		for _, href := range []string{"/", "/assistant", "/notes", "/emails", "/documents", "/markets", "/cameras", "/tasks", "/tickets", "/import", "/changes", "/activity"} {
 			if !strings.Contains(links, `href="`+href+`"`) {
 				t.Errorf("%s: section %s missing", path, href)
 			}
