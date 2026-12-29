@@ -48,6 +48,21 @@ type AssistantMessage struct {
 	// Web : question où l'utilisateur a autorisé le web ; réponse où le web
 	// a été offert au modèle.
 	Web bool
+	// Proposals : les préférences que cette réponse propose de retenir.
+	Proposals []AssistantProposal
+}
+
+// AssistantProposal : une préférence proposée sous une réponse.
+type AssistantProposal struct {
+	ID   string
+	Text string
+}
+
+// AssistantPreferenceRow : une préférence retenue (onglet Assistant).
+type AssistantPreferenceRow struct {
+	ID   string
+	Text string
+	When string
 }
 
 // AssistantAttachment : la carte d'un fichier joint à une question.
@@ -85,6 +100,8 @@ type AssistantThread struct {
 	// ProjectID, ProjectName : le projet de la conversation ("" : aucun).
 	ProjectID   string
 	ProjectName string
+	// PreferenceError : « Retenir » a été refusé (limite, doublon).
+	PreferenceError string
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -127,6 +144,14 @@ type AssistantView struct {
 	// choix) ; ProjectID : celui présélectionné.
 	Projects  []ProjectOption
 	ProjectID string
+	// PreferencesOn : les préférences sont disponibles ; Preferences : les
+	// miennes, retenues ; PreferenceError : la dernière modification
+	// refusée.
+	PreferencesOn   bool
+	Preferences     []AssistantPreferenceRow
+	PreferenceMax   int
+	PreferenceChars int
+	PreferenceError string
 }
 
 // assistantWebOption : la case « autoriser le web pour cette question »,
@@ -655,6 +680,57 @@ templ assistantPending(convID string, m AssistantMessage) {
 	}
 }
 
+// assistantProposals : sous une réponse, les préférences qu'elle propose —
+// rien n'est appliqué avant « Retenir ».
+templ assistantProposals(convID string, m AssistantMessage) {
+	for _, p := range m.Proposals {
+		<div class="assistant-pending assistant-proposal">
+			<div class="row">
+				<span>💡 Préférence proposée : <em>{ p.Text }</em></span>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/preferences/" + p.ID + "/retain") }>
+					<button type="submit" class="button-primary">Retenir</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/preferences/" + p.ID + "/ignore") }>
+					<button type="submit" class="button-ghost">Ignorer</button>
+				</form>
+			</div>
+			<p class="muted">Retenue, elle sera ajoutée aux consignes de l'assistant à chaque question.</p>
+		</div>
+	}
+}
+
+// assistantPreferences : mes préférences retenues, modifiables.
+templ assistantPreferences(v AssistantView) {
+	<section id="preferences">
+		<h3>Préférences retenues <span class="count">{ fmt.Sprintf("%d/%d", len(v.Preferences), v.PreferenceMax) }</span></h3>
+		<p class="muted">
+			Propres à toi, dans cet environnement, et ajoutées aux consignes de l'assistant à chaque question.
+			L'assistant les propose sous ses réponses ; aucune n'est retenue sans toi.
+		</p>
+		if v.PreferenceError != "" {
+			<p class="error">{ v.PreferenceError }</p>
+		}
+		if len(v.Preferences) == 0 {
+			<p class="muted">Aucune préférence retenue.</p>
+		} else {
+			<ul class="assistant-list card">
+				for _, p := range v.Preferences {
+					<li>
+						<form class="row" method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/update") }>
+							<input type="text" name="text" maxlength={ fmt.Sprint(v.PreferenceChars) } value={ p.Text }/>
+							<button type="submit" class="button">Enregistrer</button>
+						</form>
+						<span class="muted">{ p.When }</span>
+						<form method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/delete") } onsubmit="return confirm('Supprimer cette préférence ?')">
+							<button type="submit" class="button-ghost" title="Supprimer la préférence">✕</button>
+						</form>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
 templ AssistantPage(v AssistantView) {
 	@Layout("Assistant", "assistant") {
 		@assistantStyle()
@@ -708,6 +784,9 @@ templ AssistantPage(v AssistantView) {
 			@assistantDropScript()
 			@assistantModelSettings(v)
 			@assistantSettings(v)
+			if v.PreferencesOn {
+				@assistantPreferences(v)
+			}
 			<section>
 				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
 				if len(v.Conversations) == 0 {
@@ -767,6 +846,9 @@ templ AssistantThreadFragment(t AssistantThread) {
 			hx-swap="outerHTML"
 		}
 	>
+		if t.PreferenceError != "" {
+			<p class="error">{ t.PreferenceError }</p>
+		}
 		for _, m := range t.Messages {
 			if m.User {
 				<div class="assistant-msg user">
@@ -790,6 +872,7 @@ templ AssistantThreadFragment(t AssistantThread) {
 					}
 					@assistantSteps(m.Steps)
 					@assistantPending(t.ID, m)
+					@assistantProposals(t.ID, m)
 					<div class="when">
 						{ m.When }
 						if m.Model != "" {

@@ -146,6 +146,7 @@ func main() {
 	assistantCollection := flag.String("assistant-collection", "assistant_conversations", "Collection MongoDB des conversations avec l'assistant")
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
 	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
+	assistantPreferencesCollection := flag.String("assistant-preferences-collection", "assistant_preferences", "Collection MongoDB des préférences de l'assistant (proposées par lui, retenues par l'utilisateur), par user et par environnement")
 	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
 	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
 	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
@@ -848,6 +849,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("jarvisapp: assistant : réglages : %v", err)
 		}
+		prefCtx, cancelPref := context.WithTimeout(context.Background(), 10*time.Second)
+		prefStore, err := assistant.NewMongoPreferenceStore(prefCtx, mongoConn, *mongoDB, *assistantPreferencesCollection)
+		cancelPref()
+		if err != nil {
+			log.Fatalf("jarvisapp: assistant : préférences : %v", err)
+		}
 		srv.Assistant = &assistant.Service{
 			Store:        convStore,
 			Limits:       claudeLimits,
@@ -871,7 +878,11 @@ func main() {
 			Documents: jobs,
 			// Projets : consignes du projet et recherches limitées.
 			Projects: srv.Projects,
+			// Préférences : proposées par l'outil propose_preference,
+			// ajoutées aux consignes une fois retenues par l'utilisateur.
+			Preferences: prefStore,
 		}
+		srv.Assistant.Tools.Preferences = prefStore
 		jobHooks.Add(srv.Assistant.DocumentFinished)
 		labels := make([]string, 0, len(asstModels))
 		for _, o := range asstModels {

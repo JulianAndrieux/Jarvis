@@ -35,18 +35,15 @@ type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
 	Jobs  *webapp.JobManager
-<<<<<<< HEAD
 	// Preferences : les préférences proposées puis retenues par
 	// l'utilisateur (nil : pas d'outil propose_preference).
 	Preferences PreferenceStore
-=======
 	// Calendar : les agendas lus en mémoire (internal/calendar) ; nil :
 	// pas d'outil d'agenda. Réservé au propriétaire de l'instance.
 	Calendar CalendarReader
 	// Files fabrique les fichiers créés par l'assistant (tableur,
 	// document) ; nil, ou sans Jobs : pas d'outil create_file.
 	Files *filegen.Maker
->>>>>>> main
 	// Now : horloge (nil : time.Now).
 	Now func() time.Time
 }
@@ -158,16 +155,14 @@ func (t *Toolbox) defs() []toolDef {
 		defs = append(defs, t.taskTools()...)
 		defs = append(defs, t.noteTools()...)
 	}
-<<<<<<< HEAD
-	if t.Preferences != nil {
-		defs = append(defs, t.preferenceTools()...)
-=======
 	if t.Files != nil && t.Jobs != nil {
 		defs = append(defs, t.fileTools()...)
 	}
 	if t.Calendar != nil {
 		defs = append(defs, t.calendarTools()...)
->>>>>>> main
+	}
+	if t.Preferences != nil {
+		defs = append(defs, t.preferenceTools()...)
 	}
 	return defs
 }
@@ -230,7 +225,14 @@ func (t *Toolbox) preferenceTools() []toolDef {
 			if err != nil {
 				return nil, outcome{}, err
 			}
+			// L'ordre d'affichage suit l'ordre des propositions, même si
+			// l'horloge n'a pas bougé (la base garde la milliseconde).
 			now := t.now()
+			for _, p := range existing {
+				if !p.CreatedAt.Before(now) {
+					now = p.CreatedAt.Add(time.Millisecond)
+				}
+			}
 			if err := store.Create(ctx, Preference{ID: id, Text: text, Status: PreferenceProposed,
 				ConversationID: conv, ReplyID: reply, CreatedAt: now, UpdatedAt: now}); err != nil {
 				return nil, outcome{}, err
@@ -245,11 +247,7 @@ func (t *Toolbox) preferenceTools() []toolDef {
 // ToolNames : les noms de tous les outils (pour décrire l'assistant dans
 // l'onglet Agents).
 func ToolNames() []string {
-<<<<<<< HEAD
-	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Preferences: NewFakePreferenceStore()}
-=======
-	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}, Files: &filegen.Maker{}}
->>>>>>> main
+	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}, Files: &filegen.Maker{}, Preferences: NewFakePreferenceStore()}
 	var out []string
 	for _, tool := range all.Tools(func(Step) {}) {
 		out = append(out, tool.Name)

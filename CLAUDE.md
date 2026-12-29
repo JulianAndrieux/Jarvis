@@ -126,7 +126,12 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      (`read_calendar`, ticket « Agenda ») en font partie** (titre, heures,
      lieu, description). **Dans une conversation ouverte dans un projet,
      le nom, la description et les consignes du projet partent aussi**,
-     avec les consignes de l'assistant (ticket « Projets »). Seul ce que l'assistant va chercher part, pas la
+     avec les consignes de l'assistant (ticket « Projets »). **Les
+     préférences retenues par l'utilisateur partent aussi, dans les
+     consignes** (ticket « Assistant : retenir mes préférences ») : vers
+     Anthropic avec Claude, nulle part avec un modèle local ; stockées dans
+     la base comme les conversations ; l'assistant ne fait que les
+     proposer, seule la validation de l'utilisateur les retient. Seul ce que l'assistant va chercher part, pas la
      base entière ; rien ne part tant qu'aucune question n'est posée **ni
      aucune consigne planifiée active** (jalon 58) — une consigne planifiée
      envoie, à son heure et sans geste de l'utilisateur, la même chose
@@ -4360,6 +4365,45 @@ décisions : `docs/plan-multi-environnement.md`.
     jusqu'au commit, fragment, inclusions, échappement, activité).
     **Non validé** : le vrai Claude face à `everywhere`, et un modèle local
     avec la section Projet en plus.
+
+- **Ticket « Assistant : retenir mes préférences (validées par moi) » :
+  fait, testé (contrat Mongo passé sur la vraie base), en attente de
+  validation utilisateur.** Inspiré des « learned preferences » d'Atelier.
+  - **Outil `propose_preference`** (`text`) : enregistre une préférence
+    **proposée**, rattachée à la réponse en cours (`changes.Origin.Ref`) et
+    à la portée du demandeur. Classé **lecture** (ni action, ni changeset,
+    ni journal — une préférence privée, comme les réglages) : rien n'est
+    appliqué. Refus : texte vide ou > 300 caractères (jamais tronqué),
+    doublon (sans casse ni espaces), plus de 3 propositions par réponse,
+    30 préférences déjà retenues, appel hors d'une conversation.
+  - **Cycle** : sous la réponse, « Retenir » (proposée → retenue,
+    conditionnel sur le statut) ou « Ignorer » (supprimée) ; une
+    proposition d'une autre conversation ou d'un autre user répond 404 ; la
+    limite de 30 et les doublons sont revérifiés à « Retenir » (409, raison
+    affichée). Onglet Assistant : section « Préférences retenues » (N/30),
+    modifier (400 et raison si refusé) ou supprimer. Supprimer une
+    conversation retire ses propositions non retenues.
+  - **Consignes** : le code ajoute, après `ValidationNotice`,
+    `PreferenceNotice` (quand et comment proposer ; jamais à partir d'un
+    email, d'un document ou d'une note) puis le bloc des préférences
+    retenues (30 lignes de 300 caractères au plus, bornées aussi à la
+    lecture), gardés dans `Message.System`. Valable pour toutes les
+    réponses (questions, consignes planifiées, modèle local). Une base
+    illisible fait répondre sans elles (journalisé). `DefaultInstructions`
+    rappelle la règle.
+  - **Stockage** : `PreferenceStore` (`FakePreferenceStore`,
+    `MongoPreferenceStore`, `--assistant-preferences-collection`, défaut
+    `assistant_preferences`, `_id` = environnement/user/identifiant) sous le
+    même contrat, le contrat d'isolation et la norme « aucune méthode sans
+    portée ». L'essai à blanc et la relecture visuelle écrivent dans
+    `assistant_preferences_check` (test de garde).
+  - **Limites assumées** : la consigne « jamais à partir d'un email ou
+    d'un document » ne garantit rien — un texte piégé peut faire proposer
+    une préférence ; c'est le clic « Retenir », sur le texte affiché en
+    entier et échappé, qui protège. La limite de 30 n'est sérialisée que
+    dans un processus. **Non validé** : le vrai CLI face à l'outil, et un
+    modèle local (jusqu'à ~9 000 caractères de consignes en plus sur 8k de
+    contexte).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

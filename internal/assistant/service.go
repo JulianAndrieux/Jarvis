@@ -109,8 +109,14 @@ type Service struct {
 	// 30 s).
 	Documents   DocumentLookup
 	ResumeRetry time.Duration
+	// Preferences : les préférences proposées par l'assistant puis
+	// retenues par l'utilisateur (nil : aucune).
+	Preferences PreferenceStore
 
 	wg inflight
+	// prefMu sérialise les « Retenir » d'un même processus (limite de
+	// MaxPreferences ; deux processus ne sont pas sérialisés entre eux).
+	prefMu sync.Mutex
 	// waiting : les conversations à relancer quand un document joint aura
 	// fini son traitement, par identifiant de document — en mémoire (un
 	// redémarrage les perd ; les traitements interrompus sont de toute
@@ -283,7 +289,28 @@ func (s *Service) Get(ctx context.Context, id string) (Conversation, bool, error
 
 func (s *Service) List(ctx context.Context) ([]Conversation, error) { return s.db(ctx).List(ctx) }
 
-func (s *Service) Delete(ctx context.Context, id string) error { return s.db(ctx).Delete(ctx, id) }
+// Delete supprime une conversation, puis — au mieux — les préférences
+// qu'elle a proposées et qui n'ont pas été retenues.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	if err := s.db(ctx).Delete(ctx, id); err != nil {
+		return err
+	}
+	if s.Preferences == nil {
+		return nil
+	}
+	store := s.Preferences.For(s.scope(ctx))
+	props, err := store.List(ctx, PreferenceQuery{Status: PreferenceProposed, ConversationID: id})
+	if err != nil {
+		s.logf("assistant: propositions de %s non supprimées : %v", id, err)
+		return nil
+	}
+	for _, p := range props {
+		if err := store.Delete(ctx, p.ID); err != nil && !errors.Is(err, ErrPreferenceNotFound) {
+			s.logf("assistant: proposition %s non supprimée : %v", p.ID, err)
+		}
+	}
+	return nil
+}
 
 // MaxQuestion : longueur maximale d'une question.
 const MaxQuestion = 20000
@@ -694,6 +721,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	if hold {
 		system += "\n\n" + ValidationNotice
 	}
+	system += s.preferencesSection(base, scope)
 
 	var mu sync.Mutex
 	var steps []Step

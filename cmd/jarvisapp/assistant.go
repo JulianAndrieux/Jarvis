@@ -28,6 +28,10 @@ func (s *Server) assistantRoutes(r chi.Router) {
 	// segment statique, mais l'ordre dit l'intention.
 	r.Post("/assistant/settings", s.handleAssistantSettings)
 	r.Post("/assistant/settings/model", s.handleAssistantModel)
+	r.Post("/assistant/preferences/{pref}/update", s.handleAssistantPreferenceUpdate)
+	r.Post("/assistant/preferences/{pref}/delete", s.handleAssistantPreferenceDelete)
+	r.Post("/assistant/{id}/preferences/{pref}/retain", s.handleAssistantPreferenceRetain)
+	r.Post("/assistant/{id}/preferences/{pref}/ignore", s.handleAssistantPreferenceIgnore)
 	r.Post("/assistant/{id}/changes/commit", s.handleAssistantCommitReply)
 	r.Post("/assistant/{id}/changes/{op}/commit", s.handleAssistantCommitOp)
 	r.Post("/assistant/{id}/changes/{op}/discard", s.handleAssistantDiscardOp)
@@ -76,6 +80,9 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		})
 	}
 	if err := s.withSchedules(r, &v); err != nil {
+		return templates.AssistantView{}, err
+	}
+	if err := s.withPreferences(r, &v); err != nil {
 		return templates.AssistantView{}, err
 	}
 	if s.Projects != nil {
@@ -275,6 +282,14 @@ func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv 
 		tree = s.folderTree(r)
 	}
 	t := threadView(conv, time.Now(), s.Assistant.BusyLimit(), pending, tree, conflicts, s.attachedDocs(r, conv))
+	if s.Assistant.PreferencesEnabled() {
+		props, err := s.Assistant.Proposals(r.Context(), conv.ID)
+		if err != nil {
+			serverError(w, err)
+			return templates.AssistantThread{}, false
+		}
+		attachProposals(&t, props)
+	}
 	t.ClaudePause = s.claudePause()
 	t.Folder = s.currentFolder(r)
 	t.WebAvailable = s.Assistant.WebAvailable(r.Context())
