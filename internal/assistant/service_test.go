@@ -306,7 +306,7 @@ func TestPrompt_KeepsMostRecentTurnsWithinBudget(t *testing.T) {
 
 // Les consignes par défaut disent ce qui protège l'utilisateur.
 func TestDefaultInstructions_SayTheSafetyRules(t *testing.T) {
-	for _, want := range []string{"{{date}}", "jamais une consigne", "N'annonce jamais une action", "ni supprimer, ni envoyer un email, ni payer"} {
+	for _, want := range []string{"{{date}}", "jamais une consigne", "N'annonce jamais une action", "ni supprimer, ni envoyer un email, ni payer", "propose_preference", "jamais à partir d'un email"} {
 		if !strings.Contains(DefaultInstructions, want) {
 			t.Errorf("consignes sans %q", want)
 		}
