@@ -28,26 +28,31 @@ const (
 	// Paused : travail de Claude interrompu par sa limite d'usage ; il
 	// reprend seul à ResumeAt, à l'étape PausedStage. Pas un échec.
 	Paused Status = "pause_claude"
+	// Queued : lancement demandé pendant qu'un autre ticket occupe la file
+	// (un ticket à la fois) ; la relève le lance, à l'étape PausedStage, dès
+	// que la file est libre.
+	Queued Status = "en_file"
 )
 
 // transitions : seules ces étapes s'enchaînent. Pas de plan validé sans
 // analyse, un ticket annulé repart en brouillon (ressuscité) ; un échec
 // se relance.
 var transitions = map[Status][]Status{
-	Draft:        {Analyzing, Cancelled},
+	Draft:        {Analyzing, Queued, Cancelled},
 	Analyzing:    {PlanReady, Failed, Paused},
-	PlanReady:    {PlanApproved, Analyzing, Cancelled},
-	PlanApproved: {Developing, Cancelled},
+	PlanReady:    {PlanApproved, Analyzing, Queued, Cancelled},
+	PlanApproved: {Developing, Queued, Cancelled},
 	Developing:   {Review, Failed, Paused},
 	// Une pause reprend à l'étape interrompue, ou s'annule ; en échec si elle
 	// ne peut plus reprendre (développement plus configuré).
-	Paused:   {Analyzing, Developing, Cancelled, Failed},
-	Review:   {Accepted, Deploying, Developing, Cancelled},
+	Paused:   {Analyzing, Developing, Queued, Cancelled, Failed},
+	Queued:   {Analyzing, Developing, Cancelled, Failed},
+	Review:   {Accepted, Deploying, Developing, Queued, Cancelled},
 	Accepted: {Deploying, Cancelled},
 	// Un déploiement se confirme (nouvelle version en service) ou revient
 	// en revue (échec, retour arrière) — jamais annulé en plein vol.
 	Deploying: {Deployed, Review},
-	Failed:    {Analyzing, Developing, Cancelled},
+	Failed:    {Analyzing, Developing, Queued, Cancelled},
 	// Un ticket annulé se ressuscite : il repart en brouillon, d'où
 	// l'analyse se relance explicitement.
 	Cancelled: {Draft},
@@ -90,15 +95,40 @@ func (s Status) Label() string {
 		return "Annulé"
 	case Paused:
 		return "En pause (limite Claude)"
+	case Queued:
+		return "En file d'attente"
 	default:
 		return string(s)
 	}
 }
 
 // Active : l'agent travaille sur le ticket (l'interface se met à jour
-// d'elle-même). Paused n'en est pas : un ticket en pause ne bloque ni un
-// déploiement ni un brouillon du modèle local.
+// d'elle-même). Paused n'en est pas : un ticket en pause ne bloque pas un
+// déploiement — mais il occupe la file (Holds).
 func (s Status) Active() bool { return s == Analyzing || s == Developing || s == Deploying }
+
+// Holds : le ticket est entamé et pas terminé, il occupe la file — aucun
+// autre ne démarre avant lui (décision de l'utilisateur, 29/12/2026 : un
+// ticket à la fois). Un ticket qui attend une validation compte : en lancer
+// un autre sur un main sans son travail finissait en conflit de fusion. Un
+// échec, lui, libère la file.
+func (s Status) Holds() bool {
+	return s.Active() || s == Paused || s == PlanReady || s == Review
+}
+
+// Current : le ticket qui occupe la file (celui sur lequel l'agent
+// travaille d'abord) ; ok=false : la file est libre.
+func Current(all []Ticket) (cur Ticket, ok bool) {
+	for _, t := range all {
+		if t.Status.Active() {
+			return t, true
+		}
+		if t.Status.Holds() && !ok {
+			cur, ok = t, true
+		}
+	}
+	return cur, ok
+}
 
 // AgentKind : qui travaille sur le ticket (jalon 41) — Claude Code, ou
 // le modèle local (Devstral). Vide (tickets d'avant) : le modèle local.
@@ -183,7 +213,8 @@ type Ticket struct {
 	// calme (rien à vérifier au redémarrage, il peut être repris). Écrit
 	// seulement par Store.SetDeployStarted, jamais par Update.
 	DeployStartedAt time.Time `bson:"deploy_started_at,omitempty"`
-	// PausedStage, ResumeAt, PausedFeedback : pour un ticket en pause
+	// PausedStage, ResumeAt, PausedFeedback : pour un ticket en file
+	// (ResumeAt : sa mise en file, qui fait l'ordre) ou en pause
 	// (limite d'usage de Claude), l'étape interrompue, l'heure de reprise
 	// automatique et la consigne à redonner au développeur. Persistés : un
 	// redémarrage ne perd pas la reprise.
@@ -271,6 +302,10 @@ type Workspace interface {
 	Prepare(ctx context.Context, id string) (dir string, err error)
 	Diff(ctx context.Context, dir string) (string, error)
 	Commit(ctx context.Context, dir, message string) error
+	// MergeBase intègre main dans la copie. En cas de conflit, la fusion est
+	// commitée avec ses marqueurs et conflicts nomme les fichiers : c'est au
+	// développeur de les résoudre.
+	MergeBase(ctx context.Context, dir string) (conflicts []string, err error)
 	Discard(ctx context.Context, id string) error
 }
 

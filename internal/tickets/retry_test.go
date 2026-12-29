@@ -343,7 +343,7 @@ func TestManager_PickUp_RetryWaitsForActiveTicketAndPrefersFailedOverDrafts(t *t
 		t.Fatalf("PickUp while a ticket is active = %q", id)
 	}
 	act, _, _ := s.Get(ctx, "active")
-	act.Status = PlanReady
+	act.Status = Deployed
 	s.Update(ctx, act)
 
 	for _, want := range []string{"f1", "f2", "draft"} {
@@ -356,6 +356,7 @@ func TestManager_PickUp_RetryWaitsForActiveTicketAndPrefersFailedOverDrafts(t *t
 		}
 		a.proceed <- struct{}{}
 		waitTicket(t, s, want, PlanReady)
+		m.Cancel(ctx, want) // le plan qui attend une validation tient la file
 	}
 }
 

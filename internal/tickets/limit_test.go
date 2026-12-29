@@ -196,46 +196,34 @@ func TestManager_PickUpResumesAtResetTime(t *testing.T) {
 	}
 }
 
-func TestManager_NoOtherClaudeTicketBeforeResume(t *testing.T) {
+// Un ticket en pause tient la file : ni un autre ticket Claude, ni un
+// ticket du modèle local ne démarre avant lui (un ticket à la fois).
+func TestManager_NoOtherTicketBeforeResume(t *testing.T) {
 	reset := limitStart.Add(time.Hour)
-	analyst := &seqAnalyst{errs: []error{limitErr(reset)}, plan: "## Plan"}
-	m, s, clock := limitManager(&AgentSet{Analyst: analyst})
-	local := &fakeAnalyst{plan: "## Local", proceed: make(chan struct{})}
-	m.Analyst = local
+	m, s, clock := limitManager(&AgentSet{Analyst: &seqAnalyst{errs: []error{limitErr(reset)}, plan: "## Plan"}})
 	ctx := context.Background()
 	a, _ := m.CreateFor(ctx, "A", "", "", AgentClaude)
 	m.StartAnalysis(ctx, a.ID)
 	waitTicket(t, s, a.ID, Paused)
 	b, _ := m.CreateFor(ctx, "B", "", "", AgentClaude)
 	c, _ := m.CreateFor(ctx, "C", "", "", AgentLocal)
-	// B est plus ancien que C : seule la pause l'écarte.
-	bt, _, _ := s.Get(ctx, b.ID)
-	ct, _, _ := s.Get(ctx, c.ID)
-	ct.CreatedAt = bt.CreatedAt.Add(time.Second)
-	s.Update(ctx, ct)
 
-	id, err := m.PickUp(ctx)
-	if err != nil || id != c.ID {
-		t.Fatalf("PickUp during the pause = %q, %v ; want the local draft", id, err)
+	if id, err := m.PickUp(ctx); err != nil || id != "" {
+		t.Fatalf("PickUp during the pause = %q, %v ; want nothing", id, err)
 	}
-	if got, _, _ := s.Get(ctx, b.ID); got.Status != Draft {
-		t.Errorf("Claude draft launched during the pause: %s", got.Status)
+	for _, id := range []string{b.ID, c.ID} {
+		if got, _, _ := s.Get(ctx, id); got.Status != Draft {
+			t.Errorf("%s launched during the pause: %s", got.Title, got.Status)
+		}
 	}
 	clock.Set(reset.Add(5 * time.Minute))
-	if id, _ := m.PickUp(ctx); id != "" {
-		t.Errorf("PickUp while C is active = %q", id)
-	}
-	close(local.proceed)
-	waitTicket(t, s, c.ID, PlanReady)
 	if id, _ := m.PickUp(ctx); id != a.ID {
-		t.Fatalf("PickUp after the pause = %q, want the paused ticket first", id)
+		t.Fatalf("PickUp after the pause = %q, want the paused ticket", id)
 	}
 	waitTicket(t, s, a.ID, PlanReady)
-	if got, _, _ := s.Get(ctx, b.ID); got.Status != Draft {
-		t.Errorf("B = %s, want still a draft", got.Status)
-	}
-	if id, _ := m.PickUp(ctx); id != b.ID {
-		t.Errorf("PickUp then = %q, want B", id)
+	m.Cancel(ctx, a.ID)
+	if id, _ := m.PickUp(ctx); id != b.ID && id != c.ID {
+		t.Errorf("PickUp then = %q, want a draft", id)
 	}
 }
 

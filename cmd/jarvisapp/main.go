@@ -988,9 +988,10 @@ func main() {
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)
 		log.Printf("jarvisapp: relève des tickets toutes les %s", *ticketPickup)
-	} else if ticketManager.Claude != nil {
-		// Sans relève, les tickets en pause (limite d'usage de Claude)
-		// reprennent quand même seuls à leur heure.
+	} else if ticketManager.Claude != nil || ticketManager.Developer != nil {
+		// Sans relève des brouillons, les tickets en pause (limite d'usage
+		// de Claude) et ceux que l'utilisateur a mis en file démarrent quand
+		// même seuls.
 		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
 	if err := http.Serve(ln, mux); err != nil {

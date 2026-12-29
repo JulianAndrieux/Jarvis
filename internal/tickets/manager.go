@@ -82,8 +82,10 @@ type Manager struct {
 
 	// deployMu : un seul Deployer.Deploy à la fois, même sans Gate.
 	deployMu sync.Mutex
-	// resumeMu : une seule reprise d'un ticket en pause à la fois.
-	resumeMu sync.Mutex
+	// workMu : « la file est libre » et le lancement se décident d'un seul
+	// tenant — deux clics, ou un clic et la relève, ne lancent jamais deux
+	// tickets, ni deux agents sur la même copie.
+	workMu sync.Mutex
 }
 
 // agents : les agents du ticket t (ceux du modèle local, ou Claude).
@@ -205,13 +207,13 @@ func (m *Manager) SetAgent(ctx context.Context, id string, agent AgentKind) erro
 	return nil
 }
 
-// PickUp — la relève automatique — si aucun ticket n'est en cours
-// (analyse, développement, déploiement) : reprend d'abord un ticket en
-// pause (limite d'usage de Claude) arrivé à son heure, puis relance le plus
-// ancien ticket en échec dont la relance est due (AutoRetry), sinon lance
-// l'analyse du plus ancien brouillon — en sautant les tickets de Claude tant
-// qu'une pause court. Un seul ticket par passage. Retourne l'identifiant du
-// ticket lancé ("" : rien à faire).
+// PickUp — la relève automatique — traite les tickets un par un. Rien si
+// l'agent travaille. Sinon : reprend un ticket en pause (limite d'usage de
+// Claude) arrivé à son heure ; puis, seulement si aucun ticket entamé
+// n'occupe la file (Status.Holds) : le plus ancien ticket mis en file par
+// l'utilisateur, le plus ancien échec dont la relance est due (AutoRetry),
+// le plus ancien brouillon. Retourne l'identifiant du ticket lancé ("" :
+// rien à faire).
 func (m *Manager) PickUp(ctx context.Context) (string, error) {
 	return m.pickUp(ctx, true)
 }
@@ -229,17 +231,22 @@ func (m *Manager) pickUp(ctx context.Context, drafts bool) (string, error) {
 	if id, err := m.resumeDue(ctx, all); err != nil || id != "" {
 		return id, err
 	}
+	if _, held := Current(all); held {
+		return "", nil
+	}
+	if id, err := m.startQueued(ctx, all); err != nil || id != "" {
+		return id, err
+	}
 	if !drafts {
 		return "", nil
 	}
-	paused := m.claudePaused(all)
 	var oldest *Ticket
 	var failed []Ticket
 	for i := range all {
-		if all[i].Status == Failed && !(paused && all[i].Agent == AgentClaude) {
+		if all[i].Status == Failed {
 			failed = append(failed, all[i])
 		}
-		if all[i].Status != Draft || (paused && all[i].Agent == AgentClaude) {
+		if all[i].Status != Draft {
 			continue
 		}
 		if oldest == nil || all[i].CreatedAt.Before(oldest.CreatedAt) {
@@ -326,11 +333,8 @@ func (m *Manager) Resume(ctx context.Context, id string) error {
 var errCannotResume = errors.New("tickets: reprise impossible")
 
 func (m *Manager) resume(ctx context.Context, id, label string) error {
-	// Bouton et relève peuvent viser le même ticket au même moment : le
-	// contrôle du statut et l'écriture se font d'un seul tenant, sinon deux
-	// agents travailleraient sur la même copie de travail.
-	m.resumeMu.Lock()
-	defer m.resumeMu.Unlock()
+	m.workMu.Lock()
+	defer m.workMu.Unlock()
 	t, ok, err := m.Store.Get(ctx, id)
 	if err != nil {
 		return err
@@ -338,8 +342,8 @@ func (m *Manager) resume(ctx context.Context, id, label string) error {
 	if !ok {
 		return fmt.Errorf("tickets: %s introuvable", id)
 	}
-	if t.Status != Paused {
-		return fmt.Errorf("tickets: seul un ticket en pause se reprend (statut : %s)", t.Status.Label())
+	if t.Status != Paused && t.Status != Queued {
+		return fmt.Errorf("tickets: seul un ticket en pause ou en file se reprend (statut : %s)", t.Status.Label())
 	}
 	stage, fb := t.PausedStage, t.PausedFeedback
 	if stage != Analyzing && stage != Developing {
@@ -347,6 +351,16 @@ func (m *Manager) resume(ctx context.Context, id, label string) error {
 	}
 	if stage == Developing && !m.canDevelop(t) {
 		return fmt.Errorf("%w : le développement automatique n'est pas configuré", errCannotResume)
+	}
+	b, blocked, err := m.blocker(ctx, t)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		if t.Status == Queued {
+			return nil // déjà en file, il attend son tour
+		}
+		return m.enqueue(ctx, t, stage, fb, b)
 	}
 	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = stage, "", time.Time{}, ""
 	if err := m.Store.Update(ctx, t); err != nil {
@@ -360,6 +374,73 @@ func (m *Manager) resume(ctx context.Context, id, label string) error {
 		go m.develop(t, fb)
 	}
 	return nil
+}
+
+// blocker : le ticket qui empêche t de démarrer maintenant. Un ticket en
+// pause est déjà celui de la file : seul un agent au travail le retient.
+func (m *Manager) blocker(ctx context.Context, t Ticket) (b Ticket, blocked bool, err error) {
+	all, err := m.Store.List(ctx, "")
+	if err != nil {
+		return Ticket{}, false, err
+	}
+	others := all[:0:0]
+	for _, o := range all {
+		if o.ID != t.ID && (t.Status != Paused || o.Status.Active()) {
+			others = append(others, o)
+		}
+	}
+	b, blocked = Current(others)
+	return b, blocked, nil
+}
+
+// enqueue met t en file derrière b ; il démarrera à l'étape stage.
+func (m *Manager) enqueue(ctx context.Context, t Ticket, stage Status, feedback string, b Ticket) error {
+	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = Queued, stage, m.now(), feedback
+	if err := m.Store.Update(ctx, t); err != nil {
+		return err
+	}
+	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: fmt.Sprintf("Mis en file — un ticket à la fois : « %s » passe d'abord (%s)", b.Title, b.Status.Label())})
+	return nil
+}
+
+// begin fait passer le ticket à l'étape to (analyse ou développement) si la
+// file est libre ; sinon il est mis en file et started vaut false.
+func (m *Manager) begin(ctx context.Context, id string, to Status, label, feedback string) (t Ticket, started bool, err error) {
+	m.workMu.Lock()
+	defer m.workMu.Unlock()
+	t, ok, err := m.Store.Get(ctx, id)
+	if err != nil {
+		return Ticket{}, false, err
+	}
+	if ok && t.Status != Queued && CanTransition(t.Status, to) {
+		b, blocked, err := m.blocker(ctx, t)
+		if err != nil {
+			return Ticket{}, false, err
+		}
+		if blocked {
+			return t, false, m.enqueue(ctx, t, to, feedback, b)
+		}
+	}
+	t, err = m.transition(ctx, id, to, label) // refuse lui-même l'impossible
+	return t, err == nil, err
+}
+
+// startQueued lance le ticket en file depuis le plus longtemps ; "" : aucun.
+func (m *Manager) startQueued(ctx context.Context, all []Ticket) (string, error) {
+	var next *Ticket
+	for i := range all {
+		if all[i].Status == Queued && (next == nil || all[i].ResumeAt.Before(next.ResumeAt)) {
+			next = &all[i]
+		}
+	}
+	if next == nil {
+		return "", nil
+	}
+	if err := m.resume(ctx, next.ID, "File libre — c'est son tour"); err != nil {
+		m.resumeFailed(ctx, next.ID, err)
+		return "", err
+	}
+	return next.ID, nil
 }
 
 // resumeDue reprend le ticket en pause dont l'heure est passée (le plus
@@ -392,12 +473,12 @@ func (m *Manager) resumeDue(ctx context.Context, all []Ticket) (string, error) {
 // relève le retenterait — et le journaliserait — à chaque tour.
 func (m *Manager) resumeFailed(ctx context.Context, id string, cause error) {
 	t, ok, err := m.Store.Get(ctx, id)
-	if err != nil || !ok || t.Status != Paused {
+	if err != nil || !ok || (t.Status != Paused && t.Status != Queued) {
 		return
 	}
 	if errors.Is(cause, errCannotResume) {
 		t.PausedStage, t.ResumeAt, t.PausedFeedback = "", time.Time{}, ""
-		m.fail(ctx, t, "Reprise impossible après la limite d'usage de Claude", cause.Error())
+		m.fail(ctx, t, "Reprise impossible", cause.Error())
 		m.refreshLimits(ctx)
 		return
 	}
@@ -446,17 +527,6 @@ func loopWait(interval time.Duration, paused []Ticket, now time.Time) time.Durat
 	return wait
 }
 
-// claudePaused : un ticket de Claude attend la fin de sa limite d'usage.
-func (m *Manager) claudePaused(all []Ticket) bool {
-	now := m.now()
-	for _, t := range all {
-		if t.Status == Paused && t.Agent == AgentClaude && t.ResumeAt.After(now) {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *Manager) Get(ctx context.Context, id string) (Ticket, bool, error) {
 	return m.Store.Get(ctx, id)
 }
@@ -491,8 +561,8 @@ func (m *Manager) startAnalysis(ctx context.Context, id, label string) error {
 // startAnalysisWith : la transition vers l'analyse, puis l'analyse en
 // arrière-plan avec la requête construite à partir du ticket.
 func (m *Manager) startAnalysisWith(ctx context.Context, id, label string, req func(Ticket) AnalysisRequest) error {
-	t, err := m.transition(ctx, id, Analyzing, label)
-	if err != nil {
+	t, started, err := m.begin(ctx, id, Analyzing, label, "")
+	if err != nil || !started {
 		return err
 	}
 	go m.analyze(t, req(t))
@@ -505,8 +575,8 @@ func (m *Manager) RequestRevision(ctx context.Context, id, feedback string) erro
 	if err := m.Comment(ctx, id, feedback); err != nil {
 		return err
 	}
-	t, err := m.transition(ctx, id, Analyzing, "Révision du plan demandée")
-	if err != nil {
+	t, started, err := m.begin(ctx, id, Analyzing, "Révision du plan demandée", "")
+	if err != nil || !started {
 		return err
 	}
 	req := AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, PreviousPlan: t.Plan, Feedback: feedbackSinceLastPlan(t.Events)}
@@ -552,8 +622,8 @@ func (m *Manager) startDevelopment(ctx context.Context, id, feedback, label stri
 	if !m.canDevelop(current) {
 		return fmt.Errorf("tickets: le développement automatique n'est pas configuré")
 	}
-	t, err := m.transition(ctx, id, Developing, label)
-	if err != nil {
+	t, started, err := m.begin(ctx, id, Developing, label, feedback)
+	if err != nil || !started {
 		return err
 	}
 	go m.develop(t, feedback)
@@ -935,6 +1005,29 @@ func (m *Manager) develop(t Ticket, feedback string) {
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
 	}
+	// Rien ne reste non commité : un travail interrompu (arrêt brutal
+	// compris) est enregistré sur la branche du ticket, puis main est
+	// intégré tout de suite — au déploiement, ce serait un conflit sans
+	// personne pour le résoudre.
+	m.saveWork(ctx, t, dir)
+	stop := func(msg, report string) {
+		m.saveWork(ctx, t, dir)
+		m.fail(ctx, t, msg, report)
+	}
+	pause := func(feedback string, le *usagelimit.Error) {
+		m.saveWork(ctx, t, dir)
+		m.pauseForLimit(ctx, t, Developing, feedback, le)
+	}
+	conflicts, err := m.Workspace.MergeBase(ctx, dir)
+	if err != nil {
+		m.fail(ctx, t, "Intégration de main impossible : "+err.Error(), "")
+		return
+	}
+	if len(conflicts) > 0 {
+		files := strings.Join(conflicts, ", ")
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "main intégré, conflits à résoudre : " + files})
+		feedback = strings.TrimSpace("main a avancé depuis ton travail précédent et vient d'être intégré dans cette copie, avec des conflits dans : " + files + ". Commence par les résoudre : garde les deux apports, supprime tous les marqueurs (<<<<<<<, =======, >>>>>>>) ; les fichiers _templ.go se régénèrent depuis les .templ.\n\n" + feedback)
+	}
 
 	attempts := m.MaxAttempts
 	if attempts <= 0 {
@@ -959,11 +1052,11 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: s.Summary, Detail: clip(s.Detail, m.detailChars())})
 		})
 		if le, ok := usagelimit.As(err); ok {
-			m.pauseForLimit(ctx, t, Developing, feedback, le)
+			pause(feedback, le)
 			return
 		}
 		if err != nil {
-			m.fail(ctx, t, "Le développement a échoué : "+err.Error(), "")
+			stop("Le développement a échoué : "+err.Error(), "")
 			return
 		}
 
@@ -990,12 +1083,18 @@ func (m *Manager) develop(t Ticket, feedback string) {
 
 		diff, err := m.Workspace.Diff(ctx, dir)
 		if err != nil {
-			m.fail(ctx, t, "Diff impossible : "+err.Error(), report)
+			stop("Diff impossible : "+err.Error(), report)
 			return
 		}
 		if strings.TrimSpace(diff) == "" {
 			m.fail(ctx, t, "L'agent n'a apporté aucune modification.", report)
 			return
+		}
+		if hasConflictMarkers(diff) {
+			failure = fmt.Sprintf("Des marqueurs de conflit restent dans les fichiers après %d tentatives.", attempts)
+			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Marqueurs de conflit non résolus"})
+			feedback = "Des marqueurs de conflit git (<<<<<<<, =======, >>>>>>>) restent dans des fichiers modifiés. Cherche-les, garde les deux apports et supprime les marqueurs."
+			continue
 		}
 		if untestedGoChange(diff) {
 			failure = fmt.Sprintf("Le code Go modifié n'a toujours aucun test après %d tentatives (TDD strict).", attempts)
@@ -1006,7 +1105,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		if set.Reviewer != nil {
 			res, sendBack, limit := m.review(ctx, set.Reviewer, t, dir, diff, reviews, maxReviews)
 			if limit != nil {
-				m.pauseForLimit(ctx, t, Developing, "Ta tentative précédente a été interrompue pendant la relecture par la limite d'usage de Claude : ton travail est intact dans cette copie de travail. Vérifie-le, termine si besoin, relance les tests.", limit)
+				pause("Ta tentative précédente a été interrompue pendant la relecture par la limite d'usage de Claude : ton travail est intact dans cette copie de travail. Vérifie-le, termine si besoin, relance les tests.", limit)
 				return
 			}
 			if sendBack {
@@ -1031,7 +1130,20 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		}
 		return
 	}
-	m.fail(ctx, t, failure, report)
+	stop(failure, report)
+}
+
+// saveWork commite le travail en cours d'un ticket sur sa branche, sans le
+// déclarer vérifié (sans effet s'il n'y a rien de nouveau).
+func (m *Manager) saveWork(ctx context.Context, t Ticket, dir string) {
+	if err := m.Workspace.Commit(ctx, dir, fmt.Sprintf("WIP ticket %s : %s\n\nTravail interrompu, non vérifié.", t.ID, t.Title)); err != nil {
+		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Travail en cours non commité : " + err.Error()})
+	}
+}
+
+// hasConflictMarkers : le diff ajoute des marqueurs de conflit git.
+func hasConflictMarkers(diff string) bool {
+	return strings.Contains("\n"+diff, "\n+<<<<<<< ") || strings.Contains("\n"+diff, "\n+>>>>>>> ")
 }
 
 // autoDeploy : pilote automatique, le diff vérifié part en service si la

@@ -150,6 +150,9 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 			// Limite d'usage de Claude : il reprendra seul, pas une erreur.
 			item.Detail = "En pause — reprise vers " + usagelimit.Clock(t.ResumeAt)
 			v.Running = append(v.Running, item)
+		case tickets.Queued:
+			item.Detail = t.Status.Label()
+			v.Running = append(v.Running, item)
 		case tickets.PlanReady, tickets.Review:
 			item.Detail = "À valider : " + t.Status.Label()
 			v.Running = append(v.Running, item)

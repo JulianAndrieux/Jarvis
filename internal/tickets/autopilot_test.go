@@ -45,6 +45,7 @@ func TestManager_EachTicketUsesItsAgent(t *testing.T) {
 		t.Errorf("a Claude ticket switched the local models to %v", profiles)
 	}
 
+	m.Cancel(ctx, tc.ID) // un ticket à la fois : libère la file
 	tl, _ := m.Create(ctx, "en local", "besoin", "")
 	if tl.Agent != AgentLocal {
 		t.Errorf("default agent = %q, want local", tl.Agent)
@@ -179,6 +180,10 @@ func TestManager_PickUpStartsTheOldestDraftWhenIdle(t *testing.T) {
 	}
 	close(analyst.proceed)
 	waitTicket(t, s, first.ID, PlanReady)
+	if id, _ := m.PickUp(ctx); id != "" {
+		t.Errorf("PickUp while the first plan waits for approval = %q, want nothing", id)
+	}
+	m.Cancel(ctx, first.ID)
 	if id, _ := m.PickUp(ctx); id == "" || id == first.ID {
 		t.Errorf("PickUp after = %q, want the second draft", id)
 	}

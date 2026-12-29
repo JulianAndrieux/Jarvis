@@ -3881,6 +3881,31 @@ décisions : `docs/plan-multi-environnement.md`.
     - Un échec survenu avant la création de la copie de travail relance
       l'analyse plutôt que le développement : c'est plus coûteux, mais sûr.
 
+- **Un ticket à la fois, tout est commité : fait.** Décision de
+  l'utilisateur (29/12/2026). Constat : la relève prenait bien un ticket à
+  la fois, mais les clics (« Lancer l'analyse », « Relancer ») en lançaient
+  cinq ensemble ; ils épuisaient ensemble la limite de Claude, laissaient
+  du travail non commité et se retrouvaient en conflit au déploiement.
+  - **File** : un ticket entamé tient la file jusqu'à être déployé, en
+    échec ou annulé (`Status.Holds` : analyse, développement, déploiement,
+    pause, et **plan ou diff à valider**). Un lancement demandé pendant ce
+    temps passe en **`en_file`** (`Queued`, étape et retour gardés dans
+    `PausedStage`/`PausedFeedback`) et démarre seul à son tour.
+    `Manager.begin`/`resume` décident sous `workMu`. Ordre de `PickUp` :
+    reprise après la limite, tickets en file, échecs à relancer,
+    brouillons. Remplace la règle précédente : une pause retient aussi les
+    brouillons du modèle local. Limite assumée : un diff que la relecture
+    refuse bloque la file jusqu'à ta décision (la page Tickets le dit).
+  - **Rien ne reste non commité** : un développement interrompu (échec,
+    limite) est commité sur la branche du ticket (« WIP ticket … », non
+    vérifié) ; après un arrêt brutal, à la reprise. Un ticket terminé est
+    commité et avance main au déploiement, comme avant. Le push vers GitHub
+    reste un clic.
+  - **main intégré au début de chaque développement**
+    (`workspace.MergeBase`) : les conflits sont commités avec leurs
+    marqueurs et confiés au développeur ; un marqueur oublié est refusé
+    avant la relecture.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
