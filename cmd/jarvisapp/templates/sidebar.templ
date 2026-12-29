@@ -34,6 +34,12 @@ templ Sidebar(v SidebarView) {
 				</a>
 			</section>
 		}
+	if v.Unread > 0 {
+		<section class="side-block side-notifs" id="notif-badge" data-unread={ fmt.Sprint(v.Unread) }>
+			<div class="side-title"><a href="/notifications">🔔 { plural(v.Unread, "nouveauté", "nouveautés") }</a></div>
+			@sideItems(v.Notifs, false)
+		</section>
+	}
 	if v.ClaudePause != "" {
 		<section class="side-block side-claude-pause">
 			<div class="side-title">⏸ Claude en pause jusqu'à { v.ClaudePause }</div>

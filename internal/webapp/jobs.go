@@ -225,6 +225,18 @@ type JobManager struct {
 	// fois le job terminé (Done ou Failed), avec l'état final du job.
 	OnFinish func(job Job)
 
+	// OnProcessed, si non-nil, est appelé à la fin d'un traitement demandé
+	// par un humain (dépôt, ré-extraction, traitement IA d'un document),
+	// avec le user qui l'a demandé — pour le prévenir (notifications).
+	// Jamais pour le travail de fond (dossier surveillé, import en masse,
+	// traitement IA d'un dossier entier, fichier seulement stocké, reprise
+	// au démarrage) : un import de milliers de fichiers ne doit pas
+	// produire autant de notifications. Le demandeur est gardé en mémoire
+	// seulement : perdu au redémarrage.
+	OnProcessed func(ctx context.Context, job Job, requester tenancy.UserID)
+	reqMu       sync.Mutex
+	requesters  map[string]tenancy.Scope
+
 	// Changes, s'il est donné, journalise ce qu'un humain modifie (jalon
 	// 46). Jamais ce que la machine écrit : le statut, l'avancement, le
 	// résultat d'extraction et la miniature n'ont rien à faire dans « qui a
@@ -356,6 +368,40 @@ func (m *JobManager) newJob(filename string, content []byte, tags []string) (Job
 
 func sourceHash(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
 
+// rememberRequester retient qui a demandé le traitement du job id, si la
+// demande vient d'un humain (portée avec session et user).
+func (m *JobManager) rememberRequester(ctx context.Context, id string) {
+	sc := m.scopeOf(ctx)
+	if sc.Background() || sc.User == "" {
+		return
+	}
+	m.reqMu.Lock()
+	defer m.reqMu.Unlock()
+	if m.requesters == nil {
+		m.requesters = map[string]tenancy.Scope{}
+	}
+	m.requesters[id] = sc
+}
+
+// forgetRequester oublie le demandeur du job id (traitement de fond qui
+// reprend un job demandé par un humain).
+func (m *JobManager) forgetRequester(id string) { m.takeRequester(id) }
+
+// takeRequester rend et oublie la portée du demandeur du job id.
+func (m *JobManager) takeRequester(id string) (tenancy.Scope, bool) {
+	m.reqMu.Lock()
+	defer m.reqMu.Unlock()
+	u, ok := m.requesters[id]
+	delete(m.requesters, id)
+	return u, ok
+}
+
+func (m *JobManager) pendingRequesters() int {
+	m.reqMu.Lock()
+	defer m.reqMu.Unlock()
+	return len(m.requesters)
+}
+
 // createAndProcess enregistre job puis lance son traitement.
 func (m *JobManager) createAndProcess(ctx context.Context, job Job) (Job, error) {
 	created, err := m.db(ctx).Create(ctx, job)
@@ -385,6 +431,7 @@ func (m *JobManager) createAndProcess(ctx context.Context, job Job) (Job, error)
 		m.queueIndex(created)
 		return created, nil
 	}
+	m.rememberRequester(ctx, created.ID)
 	go m.process(created, m.runner.RunAuto, gate.PriorityNormal)
 
 	return created, nil
@@ -633,6 +680,7 @@ func (m *JobManager) finishIndexed(ctx context.Context, job Job, result pipeline
 		}
 		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
 	}
+	m.forgetRequester(job.ID)
 	if m.OnFinish != nil {
 		m.OnFinish(job)
 	}
@@ -645,6 +693,12 @@ func (m *JobManager) finishIndexed(ctx context.Context, job Job, result pipeline
 // Seulement un document indexé ou en échec : déjà traité, ErrNotIndexed ;
 // en attente ou en cours, ErrBusy.
 func (m *JobManager) ProcessWithAI(ctx context.Context, id string) error {
+	return m.processWithAI(ctx, id, true)
+}
+
+// processWithAI : ProcessWithAI ; notify dit si le demandeur sera prévenu
+// à la fin (pas pour le traitement d'un dossier entier).
+func (m *JobManager) processWithAI(ctx context.Context, id string, notify bool) error {
 	job, ok, err := m.db(ctx).Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("webapp: traitement IA %s : %w", id, err)
@@ -677,6 +731,11 @@ func (m *JobManager) ProcessWithAI(ctx context.Context, id string) error {
 	// Demander le traitement IA est une décision de l'humain.
 	m.recordSet(ctx, job, "traitement_ia", wasIndexOnly, false)
 
+	if notify {
+		m.rememberRequester(ctx, job.ID)
+	} else {
+		m.forgetRequester(job.ID)
+	}
 	go m.process(job, m.runner.RunAuto, gate.PriorityLow)
 	return nil
 }
@@ -727,7 +786,7 @@ func (m *JobManager) ProcessFolderWithAI(ctx context.Context, folderID string) (
 	for _, j := range jobs {
 		// Par identifiant : ProcessWithAI relit le job complet (un job
 		// chargé en SummaryOnly ne doit jamais repasser par Update).
-		if err := m.ProcessWithAI(ctx, j.ID); err != nil {
+		if err := m.processWithAI(ctx, j.ID, false); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -928,6 +987,8 @@ func (m *JobManager) finishStored(ctx context.Context, job Job) {
 	if err := m.save(ctx, job); err != nil {
 		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
 	}
+	// Seulement stocké : rien d'un long travail à annoncer.
+	m.forgetRequester(job.ID)
 	if m.OnFinish != nil {
 		m.OnFinish(job)
 	}
@@ -977,6 +1038,11 @@ func (m *JobManager) finish(ctx context.Context, job Job, result pipeline.Result
 
 	if m.OnFinish != nil {
 		m.OnFinish(job)
+	}
+	if sc, ok := m.takeRequester(job.ID); ok && m.OnProcessed != nil {
+		// L'environnement du demandeur : celui où le document a été déposé.
+		job.Env = sc.Env
+		m.OnProcessed(ctx, job, sc.User)
 	}
 }
 
@@ -1255,6 +1321,7 @@ func (m *JobManager) Reprocess(ctx context.Context, id, docType string) error {
 	// classification de la machine : elle mérite une trace.
 	m.recordSet(ctx, job, "doc_type", job.DocType, docType)
 
+	m.rememberRequester(ctx, job.ID)
 	go m.process(job, func(ctx context.Context, path string, onProgress pipeline.ProgressFunc) (pipeline.Result, error) {
 		return m.runner.RunWithType(ctx, docType, path, onProgress)
 	}, gate.PriorityNormal)

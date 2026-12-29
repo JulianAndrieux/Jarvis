@@ -107,6 +107,8 @@ templ Layout(title string, active string) {
 				.app-nav a { padding: .38rem .8rem; border-radius: 8px; color: var(--text-2); font-weight: 550; font-size: .92rem; }
 				.app-nav a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
 				.app-nav a.active { background: var(--accent-soft); color: var(--accent); }
+				.notif-category { display: block; margin: .35rem 0; }
+				.notif-list li.notif-unread strong { color: var(--accent); }
 				.app-header form { margin-left: auto; }
 
 				/* Boutons et champs */
@@ -764,6 +766,7 @@ templ Layout(title string, active string) {
 						<a href="/import" class={ templ.KV("active", active == "upload") }><span class="nav-icon">⬆️</span>Importer</a>
 						<a href="/changes" class={ templ.KV("active", active == "changes") }><span class="nav-icon">✍️</span>Changements</a>
 						<a href="/activity" class={ templ.KV("active", active == "activity") }><span class="nav-icon">🕘</span>Activité</a>
+						<a href="/notifications" class={ templ.KV("active", active == "notifications") }><span class="nav-icon">🔔</span>Notifications</a>
 					</nav>
 					<script>
 						// Barre des sections sur une ligne qui défile : l'onglet actif
@@ -787,6 +790,10 @@ templ Layout(title string, active string) {
 					</div>
 					<aside class="sidebar" id="sidebar" hx-get="/sidebar" hx-trigger="load, every 15s" hx-swap="innerHTML"></aside>
 				</div>
+				// Notifications : sondage de Jarvis toutes les 15 s, notification
+				// du navigateur seulement si l'utilisateur l'a autorisée par un
+				// clic (page Notifications) — jamais au chargement.
+				<script src="/static/notifications.js" defer></script>
 				<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>
 				<nav class="mobile-tabbar" aria-label="Sections principales">
 					for _, t := range mobileTabs {

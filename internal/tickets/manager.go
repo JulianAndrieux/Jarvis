@@ -72,6 +72,13 @@ type Manager struct {
 	// échec, que la relance automatique reprend avec la raison.
 	Autopilot bool
 
+	// OnStatus, s'il est donné, est appelé quand un ticket arrive à un état
+	// qui intéresse l'utilisateur : déployé, en échec, ou en attente de sa
+	// validation (plan ou diff — jamais sous pilote automatique, où rien ne
+	// l'attend). Appelé après l'enregistrement de l'état ; une panique y
+	// est contenue.
+	OnStatus func(t Ticket)
+
 	// AutoRetry : relances automatiques, par la relève, d'un ticket en
 	// échec sans progrès (budget rendu quand il franchit une étape) ;
 	// 0 : désactivées.
@@ -761,8 +768,11 @@ func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", id, err)
+		m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(detail, m.detailChars())})
+		return
 	}
 	m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(detail, m.detailChars())})
+	m.notify(t)
 }
 
 // ConfirmDeployment : appelé par la nouvelle version une fois en service.
@@ -775,6 +785,7 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 	if err != nil {
 		return err
 	}
+	m.notify(t)
 	if m.Workspace != nil && t.Branch != "" {
 		if err := m.Workspace.Discard(ctx, id); err != nil {
 			m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Copie de travail non supprimée : " + err.Error()})
@@ -934,6 +945,7 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 			return 0, err
 		}
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Travail de l'agent interrompu par un redémarrage de l'application — relance-le."})
+		m.notify(t)
 	}
 	return len(list), nil
 }
@@ -986,10 +998,14 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 	}
 	if err != nil {
 		t.Status = Failed
-		if uerr := m.Store.Update(ctx, t); uerr != nil {
+		uerr := m.Store.Update(ctx, t)
+		if uerr != nil {
 			fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, uerr)
 		}
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "L'analyse a échoué : " + err.Error()})
+		if uerr == nil {
+			m.notify(t)
+		}
 		return
 	}
 	t.Status, t.Plan = PlanReady, plan
@@ -999,6 +1015,7 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 	}
 	if !m.Autopilot {
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: "Plan proposé — à valider"})
+		m.notify(t)
 		return
 	}
 	m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: "Plan proposé"})
@@ -1160,6 +1177,8 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
 		if m.Autopilot {
 			m.autoDeploy(ctx, t)
+		} else {
+			m.notify(t)
 		}
 		return
 	}
@@ -1313,8 +1332,25 @@ func (m *Manager) fail(ctx context.Context, t Ticket, msg, report string) {
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(report, m.detailChars())})
+		return
 	}
 	m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(report, m.detailChars())})
+	m.notify(t)
+}
+
+// notify appelle OnStatus (sans effet s'il est nil ; une panique est
+// contenue : une notification ne casse jamais le cycle d'un ticket).
+func (m *Manager) notify(t Ticket) {
+	if m.OnStatus == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "tickets: notification %s : %v\n", t.ID, r)
+		}
+	}()
+	m.OnStatus(t)
 }
 
 func (m *Manager) event(ctx context.Context, id string, e Event) {

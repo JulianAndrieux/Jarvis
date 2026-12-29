@@ -42,6 +42,10 @@ type Scheduler struct {
 	Log      func(format string, args ...any)
 	// DefaultScope : la portée quand le contexte n'en porte pas.
 	DefaultScope tenancy.Scope
+	// OnRun, s'il est donné, est appelé quand une exécution a abouti
+	// (RunOK) ou échoué (RunError) — pour prévenir le propriétaire. Jamais
+	// pour un report ni une exécution sautée.
+	OnRun func(scope tenancy.Scope, sc Schedule, convID string, run ScheduleRun)
 
 	mu sync.Mutex // une exécution à la fois
 	wg sync.WaitGroup
@@ -253,8 +257,22 @@ func (s *Scheduler) RunNow(ctx context.Context, id string) (string, error) {
 		if err := store.SetLastRun(base, id, run); err != nil {
 			s.logf("assistant: consigne %s : dernière exécution non enregistrée : %v", id, err)
 		}
+		s.notifyRun(scope, sc, convID, run)
 	}()
 	return convID, nil
+}
+
+// notifyRun appelle OnRun pour une exécution aboutie ou en échec.
+func (s *Scheduler) notifyRun(scope tenancy.Scope, sc Schedule, convID string, run ScheduleRun) {
+	if s.OnRun == nil || (run.Status != RunOK && run.Status != RunError) {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.logf("assistant: consigne %s : notification : %v", sc.ID, r)
+		}
+	}()
+	s.OnRun(scope, sc, convID, run)
 }
 
 // Wait attend la fin des exécutions lancées par RunNow (tests, arrêt).
@@ -383,7 +401,9 @@ func (s *Scheduler) process(ctx context.Context, ref ScheduleRef) bool {
 	var deferred *DeferredError
 	switch {
 	case err == nil:
-		record(ScheduleRun{Status: RunOK})
+		run := ScheduleRun{Status: RunOK}
+		record(run)
+		s.notifyRun(scope, sc, convID, run)
 	case errors.As(err, &deferred) || errors.Is(err, ErrBusy):
 		until := now.Add(busyDefer)
 		reason := "conversation occupée"
@@ -403,7 +423,9 @@ func (s *Scheduler) process(ctx context.Context, ref ScheduleRef) bool {
 		}
 		record(ScheduleRun{Status: RunDeferred, Error: reason + " : nouvel essai à " + until.In(loc).Format("15:04")})
 	default:
-		record(ScheduleRun{Status: RunError, Error: err.Error()})
+		run := ScheduleRun{Status: RunError, Error: err.Error()}
+		record(run)
+		s.notifyRun(scope, sc, convID, run)
 	}
 	return true
 }

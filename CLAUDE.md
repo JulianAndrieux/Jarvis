@@ -197,6 +197,12 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      par instance, **visible du seul propriétaire** (barre latérale,
      réglages, tâches à échéance, outil de l'assistant).
      `--calendar-config ""` coupe tout.
+  - *Note (pas une exception de plus)* : les **notifications**
+    (`internal/notify`, ticket « Notifications ») sont stockées avec les
+    autres données et ne contiennent que des dérivés de celles-ci (nom de
+    fichier, titre, début de réponse). **Aucun service de push** : c'est la
+    page de l'utilisateur qui sonde Jarvis toutes les 15 s, et la
+    notification du navigateur est affichée localement.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -469,8 +475,10 @@ sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21),
 `--index-concurrency` (imports « stocker et indexer » simultanés, sans
 modèle, 1 ou 2 — ticket « Import en masse »), `--calendar-config`
 (`~/.jarvis/calendar.json` par défaut : agendas ICS, adresses chiffrées ;
-vide = aucun agenda téléchargé) et `--calendar-interval` (15 min — ticket
-« Agenda »).
+vide = aucun agenda téléchargé), `--calendar-interval` (15 min — ticket
+« Agenda »), `--notifications` (défaut vrai ; false = aucune notification),
+`--notifications-collection` et `--notification-settings-collection`
+(défauts `notifications`/`notification_settings` — ticket « Notifications »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -4404,6 +4412,64 @@ décisions : `docs/plan-multi-environnement.md`.
     dans un processus. **Non validé** : le vrai CLI face à l'outil, et un
     modèle local (jusqu'à ~9 000 caractères de consignes en plus sur 8k de
     contexte).
+
+- **Ticket « Notifications : prévenir quand un long travail est fini » :
+  fait, testé (contrat Mongo passé sur la vraie base), en attente de
+  validation utilisateur dans un navigateur.** Inspiré d'Atelier
+  (« notifications on completion »).
+  - **`internal/notify`** (nouveau) : `Event` (genre, titre, corps, lien
+    local, heure), `Settings` (catégories désactivées, `SeenAt`), `Store`
+    cloisonné par environnement **et par user** — `FakeStore` et
+    `MongoStore` (`--notifications-collection`,
+    `--notification-settings-collection`) sous le même contrat, le contrat
+    d'isolation et la norme « aucune méthode sans portée ». Visibilité
+    écrite une fois (`Event.VisibleTo`, reproduite par le filtre Mongo) : un
+    événement pour un user, pour tout l'environnement (`User` vide), ou
+    réservé au propriétaire (`OwnerOnly`). Index `{env_id, user_id, at}` et
+    **TTL de 30 jours** (`Retention`). `Service.Publish` écrit depuis le
+    travail de fond, borne titre (100) et corps (200), ne garde qu'un lien
+    local (`/…`, jamais `//` ni `javascript:`), et ne rend jamais d'erreur
+    (journalisée). Test de garde : aucun import réseau dans le paquet hors du
+    driver Mongo de `mongo_store.go`.
+  - **Qui est prévenu** : documents — le user qui a demandé le traitement
+    (dépôt, ré-extraction, « Traiter avec l'IA » d'un document), gardé **en
+    mémoire** par `JobManager` (`OnProcessed`) ; **pas de demandeur, pas de
+    notification** : dossier surveillé, import en masse, IA d'un dossier
+    entier, fichier seulement stocké, reprise au démarrage (sinon un import
+    de milliers de fichiers en produirait autant). Assistant — l'auteur de la
+    question, à chaque réponse préparée en arrière-plan (question ou relance
+    automatique, `Service.OnReply`), erreur comprise. Résumés planifiés — le
+    propriétaire, à chaque exécution réussie ou en échec
+    (`Scheduler.OnRun`), jamais pour un report ni un créneau sauté. Tickets
+    — globaux : environnement `local`, **réservés au propriétaire**
+    (`Manager.OnStatus`) : déployé, en échec, ou en attente de validation
+    (plan ou diff) **seulement sans pilote automatique** ; appelé après
+    l'écriture de l'état, panique contenue.
+  - **Point de lecture** `GET /events/since?t=<RFC 3339>` : les événements
+    visibles `At >= t` (sans `t` : aucun, l'heure du serveur pour
+    initialiser le curseur ; `t` illisible : 400), le nombre de non lus,
+    `Cache-Control: no-store`. Protégé par les normes d'authentification
+    (non déclaré public). **`static/notifications.js`** sonde toutes les 15 s
+    (curseur reculé de 5 s et doublons écartés par identifiant, entre
+    onglets aussi), s'arrête si la session a expiré, et affiche une
+    notification du navigateur (API `Notification`) seulement si
+    l'utilisateur l'a autorisée **par le bouton** de la page Notifications —
+    jamais au chargement ; « indisponibles » hors contexte sûr. Test de
+    garde : le script n'appelle que `/events/since` (ni autre site, ni
+    WebSocket, ni service de push).
+  - **Interface** : onglet **🔔 Notifications** (dernières notifications,
+    réglage par catégorie — Assistant, Documents, Tickets, Résumés
+    planifiés —, bouton d'autorisation ; ouvrir la page marque tout comme
+    lu) ; barre latérale **« 🔔 N nouveautés »** et les 3 dernières non lues.
+  - L'essai à blanc et la relecture visuelle tournent avec
+    `--notifications=false` et des collections `*_check` (test de garde) ;
+    celles-ci ne sont pas répliquées.
+  - **Limites assumées** : le demandeur d'un document est perdu au
+    redémarrage (un traitement interrompu est de toute façon marqué en
+    échec) ; les notifications de tickets ne se voient que dans
+    l'environnement `local` ; un import manuel de nombreux fichiers produit
+    une notification par document. **Non validé** : une vraie notification
+    dans un navigateur.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

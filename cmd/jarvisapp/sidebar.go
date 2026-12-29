@@ -75,6 +75,7 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	v.AutoCommit = s.AutoCommit
 	v.Envs, v.CurrentEnv = s.envOptions(r)
 	v.ClaudePause = s.claudePause()
+	v.Unread, v.Notifs = s.sidebarNotifications(r)
 	w.Header().Set("Cache-Control", "no-store")
 	renderPage(w, r, http.StatusOK, templates.Sidebar(v), "sidebar")
 }

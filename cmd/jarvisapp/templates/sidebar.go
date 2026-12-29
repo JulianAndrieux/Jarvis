@@ -12,6 +12,10 @@ type SideItem struct {
 
 // SidebarView : la barre latérale de l'application (jalon 34).
 type SidebarView struct {
+	// Unread : notifications non lues ; Notifs : les dernières d'entre
+	// elles (3 au plus).
+	Unread int
+	Notifs []SideItem
 	// Briefs : consignes planifiées de l'assistant exécutées aujourd'hui,
 	// dont la conversation n'a pas encore été ouverte.
 	Briefs []SideItem

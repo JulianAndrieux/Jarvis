@@ -86,6 +86,11 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Projets : une instance de contrôle ne lit ni n'écrit les vrais.
 	overrides["projects-collection"] = "projects_check"
 	overrides["project-links-collection"] = "project_links_check"
+	// Notifications : une instance de contrôle n'en publie ni n'en lit
+	// aucune de réelle.
+	overrides["notifications"] = "false"
+	overrides["notifications-collection"] = "notifications_check"
+	overrides["notification-settings-collection"] = "notification_settings_check"
 	overrides["auth-config"] = ""
 	// Adresse publique (ticket « Version iPhone ») : une instance de
 	// contrôle n'est jamais exposée — et l'option exige l'authentification,

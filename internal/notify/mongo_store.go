@@ -15,9 +15,9 @@ import (
 
 // MongoStore : événements et réglages dans deux collections MongoDB.
 type MongoStore struct {
-	Events   *mongo.Collection
-	Settings_ *mongo.Collection
-	scope    tenancy.Scope
+	Events       *mongo.Collection
+	SettingsColl *mongo.Collection
+	scope        tenancy.Scope
 }
 
 func NewMongoStore(ctx context.Context, uri, database, events, settings string) (*MongoStore, error) {
@@ -29,7 +29,7 @@ func NewMongoStore(ctx context.Context, uri, database, events, settings string) 
 		return nil, fmt.Errorf("notify: ping mongodb: %w", err)
 	}
 	db := client.Database(database)
-	return &MongoStore{Events: db.Collection(events), Settings_: db.Collection(settings), scope: tenancy.LocalScope()}, nil
+	return &MongoStore{Events: db.Collection(events), SettingsColl: db.Collection(settings), scope: tenancy.LocalScope()}, nil
 }
 
 // EnsureIndexes : index de lecture et durée de vie des événements.
@@ -122,7 +122,7 @@ func (s *MongoStore) Settings(ctx context.Context) (Settings, bool, error) {
 		return Settings{}, false, err
 	}
 	var v Settings
-	err := s.Settings_.FindOne(ctx, bson.M{"_id": s.id()}).Decode(&v)
+	err := s.SettingsColl.FindOne(ctx, bson.M{"_id": s.id()}).Decode(&v)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return Settings{}, false, nil
 	}
@@ -142,7 +142,7 @@ func (s *MongoStore) SetSettings(ctx context.Context, v Settings) error {
 	}
 	doc := bson.M{"_id": s.id(), "env_id": string(s.scope.Env), "user_id": string(s.scope.User),
 		"disabled": disabled, "seen_at": v.SeenAt, "updated_at": v.UpdatedAt}
-	if _, err := s.Settings_.ReplaceOne(ctx, bson.M{"_id": s.id()}, doc, options.Replace().SetUpsert(true)); err != nil {
+	if _, err := s.SettingsColl.ReplaceOne(ctx, bson.M{"_id": s.id()}, doc, options.Replace().SetUpsert(true)); err != nil {
 		return fmt.Errorf("notify: enregistrer les réglages : %w", err)
 	}
 	return nil

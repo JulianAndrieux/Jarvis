@@ -53,6 +53,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/models"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
+	"github.com/JulianAndrieux/Jarvis/internal/notify"
 	"github.com/JulianAndrieux/Jarvis/internal/parsing"
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
 	"github.com/JulianAndrieux/Jarvis/internal/projects"
@@ -147,6 +148,9 @@ func main() {
 	assistantTimeout := flag.Duration("assistant-timeout", assistant.DefaultTimeout, "Durée maximale d'une réponse de l'assistant")
 	assistantSchedules := flag.Bool("assistant-schedules", true, "Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant")
 	assistantPreferencesCollection := flag.String("assistant-preferences-collection", "assistant_preferences", "Collection MongoDB des préférences de l'assistant (proposées par lui, retenues par l'utilisateur), par user et par environnement")
+	notificationsOn := flag.Bool("notifications", true, "Notifications de fin de long travail (réponse de l'assistant, document traité, ticket, résumé planifié) : la page sonde Jarvis toutes les 15 s, aucun service de push, rien ne sort de la machine ; false = désactivées")
+	notificationsCollection := flag.String("notifications-collection", "notifications", "Collection MongoDB des notifications (gardées 30 jours), par user et par environnement")
+	notificationSettingsCollection := flag.String("notification-settings-collection", "notification_settings", "Collection MongoDB des réglages des notifications, par user et par environnement")
 	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
 	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
 	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
@@ -462,6 +466,28 @@ func main() {
 	jobs.IndexConverter = &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-bulk")}
 	jobs.IndexConcurrency = *indexConcurrency
 
+	// Notifications : un flux d'événements par user, sondé par la page.
+	// Construit avant toute reprise de travail, pour que les crochets soient
+	// en place (un traitement relancé au démarrage n'a pas de demandeur et
+	// ne notifie pas, voulu).
+	var notifier *notify.Service
+	if *notificationsOn {
+		nCtx, cancelN := context.WithTimeout(context.Background(), 10*time.Second)
+		nStore, err := notify.NewMongoStore(nCtx, mongoConn, *mongoDB, *notificationsCollection, *notificationSettingsCollection)
+		if err != nil {
+			cancelN()
+			log.Fatalf("jarvisapp: notifications : %v", err)
+		}
+		if err := nStore.EnsureIndexes(nCtx); err != nil {
+			log.Printf("jarvisapp: index des notifications : %v", err)
+		}
+		cancelN()
+		notifier = &notify.Service{Store: nStore, Log: log.Printf, DefaultScope: tenancy.LocalScope()}
+		jobs.OnProcessed = documentNotifier(notifier)
+	} else {
+		log.Printf("jarvisapp: notifications désactivées (--notifications=false)")
+	}
+
 	// Tout job encore "pending"/"running" ici appartenait forcément à un
 	// process précédent (ce process vient de démarrer) — il ne peut par
 	// construction jamais aboutir, cf. CLAUDE.md jalon 20 (incident réel
@@ -751,6 +777,12 @@ func main() {
 
 	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService,
 		Projects: &projects.Service{Store: projectStore, Changes: recorder, Staged: changeset, Stager: stager, DefaultScope: tenancy.LocalScope()}}
+	if notifier != nil {
+		srv.Notify = notifier
+		// Avant le règlement d'un déploiement en attente (plus bas), pour
+		// que sa confirmation soit annoncée.
+		ticketManager.OnStatus = ticketNotifier(notifier)
+	}
 	if *camerasURL != "" {
 		cams, err := cameras.New(*camerasURL)
 		if err != nil {
@@ -883,6 +915,9 @@ func main() {
 			Preferences: prefStore,
 		}
 		srv.Assistant.Tools.Preferences = prefStore
+		if notifier != nil {
+			srv.Assistant.OnReply = assistantNotifier(notifier)
+		}
 		jobHooks.Add(srv.Assistant.DocumentFinished)
 		labels := make([]string, 0, len(asstModels))
 		for _, o := range asstModels {
@@ -996,6 +1031,9 @@ func main() {
 			Service: srv.Assistant, Store: schedStore, Directory: schedStore.Directory(),
 			Location: time.Local, ScopeFor: scheduleScopeFor(srv.Accounts),
 			Log: log.Printf, DefaultScope: tenancy.LocalScope(),
+		}
+		if notifier != nil {
+			scheduler.OnRun = scheduleNotifier(notifier)
 		}
 		srv.Schedules = scheduler
 	}

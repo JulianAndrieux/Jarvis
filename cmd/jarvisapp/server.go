@@ -41,6 +41,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
+	"github.com/JulianAndrieux/Jarvis/internal/notify"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
 	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
@@ -90,6 +91,10 @@ type Server struct {
 	// Schedules : les consignes planifiées de l'assistant (résumé du
 	// matin…) ; nil masque la section « Planifiées ».
 	Schedules *assistant.Scheduler
+	// Notify : notifications de fin de long travail (réponse de
+	// l'assistant, document traité, ticket, résumé planifié), sondées par la
+	// page ; nil désactive les routes et le badge.
+	Notify *notify.Service
 	// Market et Trading : marchés Polymarket en lecture seule et liste de
 	// suivi (jalon 53) ; l'un ou l'autre nil désactive l'onglet Marchés.
 	Market  polymarket.Client
@@ -262,6 +267,7 @@ func (s *Server) Routes() chi.Router {
 	s.assistantRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)
 	r.Post("/sidebar/tasks/{id}/toggle", s.handleSidebarToggle)
+	s.notificationRoutes(r)
 	r.Get("/admin/tests", s.handleTests)
 	r.Post("/admin/tests/run", s.handleTestsRun)
 	r.Post("/admin/refresh", s.handleRefresh)

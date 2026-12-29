@@ -18,9 +18,9 @@ type clock struct {
 	t  time.Time
 }
 
-func (c *clock) Now() time.Time       { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) Add(d time.Duration)  { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
-func newClock() *clock                { return &clock{t: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)} }
+func (c *clock) Now() time.Time               { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) Add(d time.Duration)          { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+func newClock() *clock                        { return &clock{t: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)} }
 func scoped(sc tenancy.Scope) context.Context { return tenancy.WithScope(context.Background(), sc) }
 
 func newService() (*Service, *clock, *[]string) {
@@ -56,19 +56,24 @@ func TestService_PublishTruncatesAndRejectsLinks(t *testing.T) {
 	if len(f.Events) != 4 {
 		t.Fatalf("événements = %d", len(f.Events))
 	}
-	for i, e := range f.Events {
+	ok := 0
+	for _, e := range f.Events {
 		if utf8.RuneCountInString(e.Title) != MaxTitle || !strings.HasSuffix(e.Title, "…") {
 			t.Errorf("titre de %d runes", utf8.RuneCountInString(e.Title))
 		}
 		if utf8.RuneCountInString(e.Body) != MaxBody {
 			t.Errorf("corps de %d runes", utf8.RuneCountInString(e.Body))
 		}
-		if want := ""; i < 3 && e.Link != want {
+		switch e.Link {
+		case "/ok":
+			ok++
+		case "":
+		default:
 			t.Errorf("lien %q gardé", e.Link)
 		}
 	}
-	if f.Events[3].Link != "/ok" {
-		t.Errorf("lien local perdu : %q", f.Events[3].Link)
+	if ok != 1 {
+		t.Errorf("lien local perdu (%d gardés)", ok)
 	}
 }
 

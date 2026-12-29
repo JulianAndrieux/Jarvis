@@ -112,6 +112,11 @@ type Service struct {
 	// Preferences : les préférences proposées par l'assistant puis
 	// retenues par l'utilisateur (nil : aucune).
 	Preferences PreferenceStore
+	// OnReply, s'il est donné, est appelé quand une réponse préparée en
+	// arrière-plan (question, relance automatique) est enregistrée — pour
+	// prévenir l'utilisateur. Jamais pour AskAndWait (consignes planifiées :
+	// le planificateur a son propre crochet).
+	OnReply func(scope tenancy.Scope, convID string, msg Message)
 
 	wg inflight
 	// prefMu sérialise les « Retenir » d'un même processus (limite de
@@ -448,9 +453,23 @@ func (s *Service) AskQuestion(ctx context.Context, id string, q Question) error 
 	s.wg.Add()
 	go func() {
 		defer s.wg.Done()
-		s.answer(scope, id)
+		s.answerAndNotify(scope, id)
 	}()
 	return nil
+}
+
+// answerAndNotify : answer, puis OnReply avec le message enregistré.
+func (s *Service) answerAndNotify(scope tenancy.Scope, id string) {
+	msg, _ := s.answer(scope, id)
+	if s.OnReply == nil || (msg.Text == "" && msg.Error == "") {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.logf("assistant: notification de %s : %v", id, r)
+		}
+	}()
+	s.OnReply(scope, id, msg)
 }
 
 func (s *Service) resumeRetry() time.Duration {
@@ -590,7 +609,7 @@ func (s *Service) resume(w waiter, job webapp.Job) {
 		cancel()
 		switch {
 		case err == nil:
-			s.answer(w.scope, w.convID)
+			s.answerAndNotify(w.scope, w.convID)
 			return
 		case errors.Is(err, ErrBusy) && time.Now().Before(deadline):
 			time.Sleep(s.resumeRetry())
