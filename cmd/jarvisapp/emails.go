@@ -405,7 +405,7 @@ func (s *Server) handleEmailNote(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/notes/"+n.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/notes?edit="+n.ID+"#note-"+n.ID, http.StatusSeeOther)
 }
 
 // attachment : la pièce jointe de l'URL et son contenu ; false (réponse

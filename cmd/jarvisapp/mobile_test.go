@@ -35,7 +35,7 @@ func headOf(t *testing.T, body string) string {
 
 func TestLayout_PWAMeta(t *testing.T) {
 	s := spacesServer(t)
-	for _, path := range []string{"/tasks", "/"} {
+	for _, path := range []string{"/notes", "/"} {
 		head := headOf(t, page(t, s, path))
 		for _, want := range pwaHeadTags {
 			if !strings.Contains(head, want) {
@@ -70,11 +70,11 @@ func mobileTabbar(body string) string {
 
 func TestMobileTabs_OnlyInUserSpace(t *testing.T) {
 	s := spacesServer(t)
-	bar := mobileTabbar(page(t, s, "/tasks"))
+	bar := mobileTabbar(page(t, s, "/notes"))
 	if bar == "" {
 		t.Fatal("barre d'onglets mobile absente de l'application")
 	}
-	for _, href := range []string{`href="/"`, `href="/assistant"`, `href="/tasks"`, `href="/emails"`, `href="/documents"`} {
+	for _, href := range []string{`href="/"`, `href="/assistant"`, `href="/notes"`, `href="/emails"`, `href="/documents"`} {
 		if !strings.Contains(bar, href) {
 			t.Errorf("onglet %s absent", href)
 		}
@@ -103,7 +103,7 @@ func TestMobileTabs_ActiveTab(t *testing.T) {
 
 func TestMobileTabs_MoreOpensFullNav(t *testing.T) {
 	s := spacesServer(t)
-	bar := mobileTabbar(page(t, s, "/notes"))
+	bar := mobileTabbar(page(t, s, "/tickets"))
 	i := strings.Index(bar, `href="#app-nav"`)
 	if i < 0 {
 		t.Fatal("bouton « Plus » vers la barre des sections absent")
@@ -111,12 +111,12 @@ func TestMobileTabs_MoreOpensFullNav(t *testing.T) {
 	tag := bar[strings.LastIndex(bar[:i], "<a"):]
 	tag = tag[:strings.Index(tag, ">")]
 	if !strings.Contains(tag, `class="active"`) {
-		t.Errorf("sur Notes, « Plus » est l'onglet actif : %s", tag)
+		t.Errorf("sur Tickets, « Plus » est l'onglet actif : %s", tag)
 	}
 }
 
 func TestMobileTabs_CSSOnlyOnSmallScreens(t *testing.T) {
-	body := page(t, spacesServer(t), "/tasks")
+	body := page(t, spacesServer(t), "/notes")
 	if !strings.Contains(body, ".mobile-tabbar { display: none; }") {
 		t.Error("hors petit écran, la barre d'onglets mobile est masquée")
 	}
@@ -129,7 +129,7 @@ func TestMobileTabs_CSSOnlyOnSmallScreens(t *testing.T) {
 }
 
 func TestLayout_SidebarDrawerMarkup(t *testing.T) {
-	body := page(t, spacesServer(t), "/tasks")
+	body := page(t, spacesServer(t), "/notes")
 	for _, want := range []string{
 		`<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>`,
 		`sidebar-open`, `matchMedia("(max-width: 1000px)")`, `html.sidebar-open .sidebar {`,
@@ -144,7 +144,7 @@ func TestLayout_SidebarDrawerMarkup(t *testing.T) {
 }
 
 func TestLayout_SidebarHiddenPreferenceUnchanged(t *testing.T) {
-	body := page(t, spacesServer(t), "/tasks")
+	body := page(t, spacesServer(t), "/notes")
 	for _, want := range []string{`localStorage.setItem("jarvis.sidebarHidden"`, `localStorage.getItem("jarvis.sidebarHidden")`, `toggle("sidebar-hidden")`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("préférence du bureau : %s absent", want)

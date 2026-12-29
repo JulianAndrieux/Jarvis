@@ -19,7 +19,8 @@ import (
 
 // Ticket "Revoir ordre des sections" : le tableau de bord est la première
 // page de l'application, avec une statistique par section, dans l'ordre de
-// la navigation (Notes, Emails, Documents, Tâches, Tickets).
+// la navigation (Notes, Emails, Documents, puis « À faire » — les tâches,
+// qui vivent sur la page des notes —, Tickets).
 
 // dashNow : horloge fixée des tests (un vendredi).
 func dashNow() time.Time { return time.Date(2026, 9, 25, 10, 0, 0, 0, time.Local) }
@@ -64,11 +65,11 @@ func cardLabels(cards []templates.StatCard) []string {
 func TestBuildDashboard_OneCardPerSectionInOrder(t *testing.T) {
 	v := buildDashboard(dashNow(), fullDashboard())
 
-	wantLabels := []string{"Notes", "Emails", "Documents", "Tâches", "Tickets"}
+	wantLabels := []string{"Notes", "Emails", "Documents", "À faire", "Tickets"}
 	if got := cardLabels(v.Cards); strings.Join(got, ",") != strings.Join(wantLabels, ",") {
 		t.Fatalf("cartes = %v, want %v (l'ordre de la navigation)", got, wantLabels)
 	}
-	wantHrefs := []string{"/notes", "/emails", "/documents", "/tasks", "/tickets"}
+	wantHrefs := []string{"/notes", "/emails", "/documents", "/notes#a-faire", "/tickets"}
 	for i, want := range wantHrefs {
 		if v.Cards[i].Href != want {
 			t.Errorf("carte %s: Href = %q, want %q", v.Cards[i].Label, v.Cards[i].Href, want)
@@ -80,7 +81,7 @@ func TestBuildDashboard_OneCardPerSectionInOrder(t *testing.T) {
 		{"Notes", "2"},
 		{"Emails", "40"},
 		{"Documents", "12"},
-		{"Tâches", "2"},  // t3 est terminée
+		{"À faire", "2"}, // t3 est terminée
 		{"Tickets", "3"}, // ni déployé ni annulé
 	} {
 		if got := card(t, v.Cards, tc.label).Value; got != tc.value {
@@ -96,7 +97,7 @@ func TestBuildDashboard_OneCardPerSectionInOrder(t *testing.T) {
 		{"Notes", []string{"épinglée"}},
 		{"Emails", []string{"3 à répondre", "7 en cours d'analyse"}},
 		{"Documents", []string{"1 en traitement", "2 en échec"}},
-		{"Tâches", []string{"1 en retard", "1 aujourd'hui"}},
+		{"À faire", []string{"1 en retard", "1 aujourd'hui"}},
 		{"Tickets", []string{"1 à valider", "1 en cours", "1 en échec"}},
 	} {
 		detail := card(t, v.Cards, tc.label).Detail
@@ -117,9 +118,9 @@ func TestBuildDashboard_SkipsCardsOfDisabledServices(t *testing.T) {
 		absent  []string
 		present []string
 	}{
-		{"notes et tâches", func(d *dashboardData) { d.NotesOn = false }, []string{"Notes", "Tâches"}, []string{"Documents", "Emails", "Tickets"}},
-		{"emails", func(d *dashboardData) { d.MailOn = false }, []string{"Emails"}, []string{"Documents", "Notes", "Tâches", "Tickets"}},
-		{"tickets", func(d *dashboardData) { d.TicketsOn = false }, []string{"Tickets"}, []string{"Documents", "Notes", "Tâches", "Emails"}},
+		{"notes et tâches", func(d *dashboardData) { d.NotesOn = false }, []string{"Notes", "À faire"}, []string{"Documents", "Emails", "Tickets"}},
+		{"emails", func(d *dashboardData) { d.MailOn = false }, []string{"Emails"}, []string{"Documents", "Notes", "À faire", "Tickets"}},
+		{"tickets", func(d *dashboardData) { d.TicketsOn = false }, []string{"Tickets"}, []string{"Documents", "Notes", "À faire", "Emails"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := fullDashboard()
@@ -142,7 +143,7 @@ func TestBuildDashboard_SkipsCardsOfDisabledServices(t *testing.T) {
 
 func TestBuildDashboard_FlagsOverdueTasksAndFailedDocuments(t *testing.T) {
 	v := buildDashboard(dashNow(), fullDashboard())
-	for _, label := range []string{"Tâches", "Documents", "Emails"} {
+	for _, label := range []string{"À faire", "Documents", "Emails"} {
 		if !card(t, v.Cards, label).Alert {
 			t.Errorf("carte %s: Alert = false, want true (retard / échec / réponse attendue)", label)
 		}
@@ -215,7 +216,7 @@ func TestBuildDashboard_SaysWhenASourceIsUnreadable(t *testing.T) {
 	d.Docs, d.Mails, d.Notes, d.Tasks, d.Tickets = docCounts{}, mailCounts{}, nil, nil, nil
 	v := buildDashboard(dashNow(), d)
 
-	for _, label := range []string{"Notes", "Emails", "Documents", "Tâches", "Tickets"} {
+	for _, label := range []string{"Notes", "Emails", "Documents", "À faire", "Tickets"} {
 		c := card(t, v.Cards, label)
 		if c.Value == "0" || c.Value == "" {
 			t.Errorf("carte %s: Value = %q, want un « — » plutôt qu'un zéro inventé", label, c.Value)
@@ -243,7 +244,7 @@ func TestBuildDashboard_MarksCountsTruncatedByTheStores(t *testing.T) {
 	d.Tickets = make([]tickets.Ticket, tickets.MaxList)
 	v := buildDashboard(dashNow(), d)
 
-	for _, label := range []string{"Notes", "Tâches", "Tickets"} {
+	for _, label := range []string{"Notes", "À faire", "Tickets"} {
 		c := card(t, v.Cards, label)
 		if !strings.HasSuffix(c.Value, "+") {
 			t.Errorf("carte %s: Value = %q, want un compte marqué « + » (liste tronquée)", label, c.Value)
@@ -335,7 +336,7 @@ func TestHandleDashboardStats_ShowsCounts(t *testing.T) {
 	}
 
 	body := page(t, s, "/dashboard/stats")
-	for _, want := range []string{"Documents", "Tâches", "facture.pdf", `href="/documents/doc-ok"`} {
+	for _, want := range []string{"Documents", "À faire", "facture.pdf", `href="/documents/doc-ok"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("les statistiques ne contiennent pas %q", want)
 		}

@@ -3,12 +3,12 @@ package templates
 import (
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 )
 
-// Notes et tâches (jalon 32) : vues préparées par cmd/jarvisapp.
+// Notes et tâches (jalon 32 ; page unique depuis le ticket « Enlever
+// tâches et simplifier notes ») : vues préparées par cmd/jarvisapp.
 
 // DocLink : un document de la bibliothèque, par son nom.
 type DocLink struct {
@@ -16,72 +16,64 @@ type DocLink struct {
 	Name string
 }
 
-// NoteCard : une note dans la liste.
+// NoteCard : une note citée ailleurs (fiche d'un document ou d'un email).
 type NoteCard struct {
-	ID      string
-	Title   string
-	Excerpt string
-	Tags    []string
-	Pinned  bool
-	Updated string
-	// Boxes, Archived : nombre de boîtes, dont archivées.
-	Boxes    int
-	Archived int
+	ID       string
+	Title    string
+	Archived bool
 }
 
-// BlockView : une boîte de note affichée. HTML est Text rendu en
-// Markdown (entièrement échappé) ; Text sert à l'éditeur.
-type BlockView struct {
+// NotesPageView : la page des notes — « À faire » en tête, puis toutes les
+// notes actives (ou les archives), à la suite.
+type NotesPageView struct {
+	Search       string
+	ShowArchived bool
+	// ArchivedCount : le nombre de notes archivées (lien « Archives (N) »).
+	ArchivedCount int
+	// EditID : la note ouverte dans l'éditeur ("" : aucune).
+	EditID string
+	Items  []NoteItemView
+	// Todo : les tâches ouvertes, par groupe ; Done : les terminées
+	// (repliées), nil s'il n'y en a pas.
+	Todo []TaskGroupView
+	Done *TaskGroupView
+	// Conflict : quelqu'un a modifié la note pendant la saisie — l'état
+	// enregistré entre-temps (et son texte), à côté de la saisie de
+	// l'utilisateur, qui n'est jamais perdue.
+	Conflict     *notes.Note
+	ConflictText string
+}
+
+// NoteItemView : une note sur la page. HTML est son texte rendu en
+// Markdown (entièrement échappé, lignes « ^ » en cases) ; Text sert à
+// l'éditeur.
+type NoteItemView struct {
 	ID       string
+	Title    string
+	Version  int
+	Pinned   bool
+	Archived bool
 	Text     string
 	HTML     string
-	Tags     []string
-	Archived bool
-	// ArchivedAt : heure locale, "" si la boîte n'est pas archivée.
-	ArchivedAt string
-	// TaskID, TaskTitle : la tâche née de cette boîte ("" : aucune).
-	TaskID    string
-	TaskTitle string
-	// Editing : cette boîte est ouverte dans l'éditeur.
-	Editing bool
+	Updated  string
+	Docs     []DocLink
+	// MailID, MailSubject : l'email d'où vient la note ("" : aucun).
+	MailID      string
+	MailSubject string
+	Editing     bool
 }
 
-// NoteBlocksView : la colonne de boîtes d'une note. C'est le seul
-// fragment rendu par les actions de boîte — un refus (archive sans tag,
-// boîte vide) arrive dans Error, avec le statut 200 : HTMX ne
-// remplacerait pas la cible sur une réponse 4xx.
-type NoteBlocksView struct {
-	NoteID        string
-	Blocks        []BlockView
-	EditID        string
-	ShowArchived  bool
-	ArchivedCount int
-	Error         string
-}
+// noteAnchorID : l'ancre d'une note sur la page.
+func noteAnchorID(id string) string { return "note-" + id }
 
-// NotesFilters : recherche et dates saisies dans la liste des notes,
-// telles que tapées. Error explique une date refusée (non appliquée).
-type NotesFilters struct {
-	Search string
-	Tag    string
-	From   string // AAAA-MM-JJ, inclus
-	To     string // AAAA-MM-JJ, inclus
-	Error  string
-}
-
-// Active : un filtre est en cours.
-func (f NotesFilters) Active() bool {
-	return f.Search != "" || f.Tag != "" || f.From != "" || f.To != ""
-}
-
-// notesFilterURL : lien d'une pastille de tag qui garde la recherche et
-// les dates. url.Values échappe la recherche (un « & » la couperait).
-func notesFilterURL(tag string, f NotesFilters) string {
+// notesSearchURL : la page des notes, archives ou non, recherche gardée.
+func notesSearchURL(search string, archived bool) string {
 	q := url.Values{}
-	for k, v := range map[string]string{"tag": tag, "q": f.Search, "from": f.From, "to": f.To} {
-		if v != "" {
-			q.Set(k, v)
-		}
+	if search != "" {
+		q.Set("q", search)
+	}
+	if archived {
+		q.Set("archived", "1")
 	}
 	if len(q) == 0 {
 		return "/notes"
@@ -89,34 +81,14 @@ func notesFilterURL(tag string, f NotesFilters) string {
 	return "/notes?" + q.Encode()
 }
 
-// blocksURL : le fragment de la colonne de boîtes, dans l'état courant
-// (boîte ouverte, archives affichées ou non).
-func blocksURL(v NoteBlocksView, editID string) string {
-	return blocksState("/notes/"+v.NoteID+"/blocks", editID, v.ShowArchived)
-}
-
-// blockURL : l'action action sur une boîte ("" : l'enregistrer). L'état
-// d'affichage suit, pour que le fragment revienne tel qu'il était.
-func blockURL(v NoteBlocksView, blockID, action string) string {
-	u := "/notes/" + v.NoteID + "/blocks/" + blockID
-	if action != "" {
-		u += "/" + action
+// noteEditURL : la page des notes, cette note ouverte dans l'éditeur (la
+// recherche en cours gardée, pour que la note reste affichée).
+func noteEditURL(search, id string) string {
+	q := url.Values{"edit": {id}}
+	if search != "" {
+		q.Set("q", search)
 	}
-	return blocksState(u, "", v.ShowArchived)
-}
-
-func blocksState(u, editID string, showArchived bool) string {
-	q := url.Values{}
-	if editID != "" {
-		q.Set("edit", editID)
-	}
-	if showArchived {
-		q.Set("archives", "1")
-	}
-	if len(q) == 0 {
-		return u
-	}
-	return u + "?" + q.Encode()
+	return "/notes?" + q.Encode() + "#" + noteAnchorID(id)
 }
 
 // mdTool : un bouton de la barre d'outils Markdown de l'éditeur. Key
@@ -129,18 +101,9 @@ var mdTools = []mdTool{
 	{"strike", "S", "Barré"},
 	{"h", "H", "Titre"},
 	{"ul", "•", "Liste à puces"},
-	{"ol", "1.", "Liste numérotée"},
+	{"caret", "^", "Tâche à faire"},
 	{"code", "<>", "Code"},
 	{"quote", "❝", "Citation"},
-}
-
-// boxCount : « 3 boîtes (1 archivée) » sur la carte d'une note.
-func boxCount(c NoteCard) string {
-	s := plural(c.Boxes, "boîte", "boîtes")
-	if c.Archived > 0 {
-		s += " (" + plural(c.Archived, "archivée", "archivées") + ")"
-	}
-	return s
 }
 
 // TaskView : une tâche affichée.
@@ -168,31 +131,6 @@ type TaskGroupView struct {
 	Tasks  []TaskView
 }
 
-// NoteView : une note ouverte.
-type NoteView struct {
-	Note   notes.Note
-	Blocks NoteBlocksView
-	Docs   []DocLink
-	Tasks  []TaskGroupView
-	// Choices : documents proposés pour un nouveau lien.
-	Choices []DocLink
-	// MailSubject : l'objet de l'email d'où vient la note (Note.MailID).
-	MailSubject string
-	// Conflict : quelqu'un a modifié la note pendant la saisie. Note porte
-	// alors ce que l'utilisateur venait d'écrire (sa saisie n'est jamais
-	// perdue), et Conflict l'état enregistré entre-temps — les deux côtés,
-	// pour qu'il choisisse.
-	Conflict *notes.Note
-}
-
-// TaskEditView : le formulaire d'une tâche.
-type TaskEditView struct {
-	Task  notes.Task
-	Notes []DocLink // notes proposées (même forme : identifiant + titre)
-	Docs  []DocLink
-	Error string
-}
-
 // DocumentLinksView : notes et tâches liées à un document.
 type DocumentLinksView struct {
 	DocID string
@@ -203,9 +141,25 @@ type DocumentLinksView struct {
 // quickAddHelp : la syntaxe de la saisie rapide.
 const quickAddHelp = "En fin de saisie : aujourd'hui, demain, lundi…, 30/09 ou 30/09/2026 pour l'échéance ; ! pour une priorité haute, !basse pour une basse."
 
-func urlQuery(s string) string { return url.QueryEscape(s) }
+// caretHelp : la syntaxe des tâches écrites dans une note.
+const caretHelp = "« ^ » en début de ligne crée une tâche à faire : ^ Appeler le plombier demain ! (échéance et ! comme la saisie rapide)."
 
-func joinTags(tags []string) string { return strings.Join(tags, ", ") }
+// taskLink : où retrouver une tâche — sa note s'il en a une (la ligne
+// « ^ » qui l'a créée), sinon « À faire » de la page des notes.
+func taskLink(t TaskView) string {
+	if t.NoteID != "" {
+		return "/notes#" + noteAnchorID(t.NoteID)
+	}
+	return "/notes#a-faire"
+}
+
+// noteLink : une note citée ailleurs, sur la page des notes.
+func noteLink(n NoteCard) string {
+	if n.Archived {
+		return "/notes?archived=1#note-" + n.ID
+	}
+	return "/notes#note-" + n.ID
+}
 
 // itoa : un entier dans un attribut de gabarit (la version de la note
 // portée par le formulaire).

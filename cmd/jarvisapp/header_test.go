@@ -33,7 +33,7 @@ func cssRule(t *testing.T, body, selector string) string {
 
 func TestSpaces_UserHeaderHasTwoRows(t *testing.T) {
 	s := spacesServer(t)
-	for _, path := range []string{"/", "/documents", "/notes", "/tasks", "/emails", "/tickets", "/import"} {
+	for _, path := range []string{"/", "/documents", "/notes", "/emails", "/tickets", "/import"} {
 		body := page(t, s, path)
 		h := appHeader(t, body)
 		top, nav := strings.Index(h, `class="header-top"`), strings.Index(h, `class="app-nav"`)
@@ -51,10 +51,15 @@ func TestSpaces_UserHeaderHasTwoRows(t *testing.T) {
 		if strings.Contains(links, "sidebar-toggle") || strings.Contains(links, `href="/admin"`) {
 			t.Errorf("%s: actions inside the section bar", path)
 		}
-		for _, href := range []string{"/", "/assistant", "/notes", "/emails", "/documents", "/markets", "/cameras", "/tasks", "/tickets", "/import", "/changes", "/activity"} {
+		for _, href := range []string{"/", "/assistant", "/notes", "/emails", "/documents", "/markets", "/cameras", "/tickets", "/import", "/changes", "/activity"} {
 			if !strings.Contains(links, `href="`+href+`"`) {
 				t.Errorf("%s: section %s missing", path, href)
 			}
+		}
+		// Ticket « Enlever tâches et simplifier notes » : plus d'onglet
+		// Tâches, elles sont dans « À faire » de la page Notes.
+		if strings.Contains(links, `href="/tasks"`) {
+			t.Errorf("%s: l'onglet Tâches est encore dans la navigation", path)
 		}
 	}
 }

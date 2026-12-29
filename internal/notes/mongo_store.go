@@ -132,6 +132,14 @@ func (s *MongoStore) ListNotes(ctx context.Context, q NoteQuery) ([]Note, error)
 	if q.MailID != "" {
 		and = append(and, bson.M{"mail_id": q.MailID})
 	}
+	// $ne : une note écrite avant l'archivage n'a pas le champ, elle est
+	// active.
+	if q.HideArchived {
+		and = append(and, bson.M{"archived": bson.M{"$ne": true}})
+	}
+	if q.OnlyArchived {
+		and = append(and, bson.M{"archived": true})
+	}
 	filter := bson.M{"$and": and}
 	opts := options.Find().SetSort(bson.D{{Key: "pinned", Value: -1}, {Key: "updated_at", Value: -1}}).SetLimit(MaxListNotes)
 	cur, err := s.Notes.Find(ctx, filter, opts)

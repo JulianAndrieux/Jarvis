@@ -137,7 +137,7 @@ func entityHref(o changes.Op) string {
 	case changes.KindNote:
 		return "/notes/" + o.Target
 	case changes.KindTask:
-		return "/tasks/" + o.Target
+		return "/notes#a-faire"
 	case changes.KindFolder:
 		return "/documents?folder=" + o.Target
 	}

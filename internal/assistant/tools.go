@@ -760,7 +760,7 @@ func (t *Toolbox) taskTools() []toolDef {
 				if truncated {
 					out = out[:200]
 				}
-				return map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}, outcome{summary: fmt.Sprintf("Tâches : %d", len(out)), link: "/tasks"}, nil
+				return map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}, outcome{summary: fmt.Sprintf("Tâches : %d", len(out)), link: "/notes#a-faire"}, nil
 			},
 		},
 		{
@@ -798,7 +798,7 @@ func (t *Toolbox) taskTools() []toolDef {
 				if task.Due != "" {
 					summary += " (" + task.Due + ")"
 				}
-				return map[string]any{"task": taskOf(task)}, outcome{summary: summary, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(task)}, outcome{summary: summary, link: "/notes#a-faire"}, nil
 			},
 		},
 		{
@@ -839,7 +839,7 @@ func (t *Toolbox) taskTools() []toolDef {
 				if err != nil {
 					return nil, outcome{}, err
 				}
-				return map[string]any{"task": taskOf(saved)}, outcome{summary: "Tâche modifiée : " + saved.Title, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(saved)}, outcome{summary: "Tâche modifiée : " + saved.Title, link: "/notes#a-faire"}, nil
 			},
 		},
 		{
@@ -863,7 +863,7 @@ func (t *Toolbox) taskTools() []toolDef {
 						return nil, outcome{}, err
 					}
 				}
-				return map[string]any{"task": taskOf(task)}, outcome{summary: "Tâche faite : " + task.Title, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(task)}, outcome{summary: "Tâche faite : " + task.Title, link: "/notes#a-faire"}, nil
 			},
 		},
 	}
