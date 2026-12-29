@@ -106,6 +106,7 @@ jetables.
 | `internal/pipeline` | Orchestration triage → parsing → classification → extraction ; `Run`, `RunAuto`, `RunWithType`, `Index` ; avancement | — |
 | `internal/store` | Stockage sur disque de la CLI (JSON par page, journal de rejeu, migrations) | — |
 | `internal/formats` | Détection de format et conversion en PDF (LibreOffice, `sips`, texte, CSV) + aperçus | `Converter` : local |
+| `internal/filegen` | Fichiers créés par l'assistant : tableur (OpenDocument plat aux cellules typées puis xlsx, csv aux formules neutralisées) et document (Markdown vers HTML sans attribut ni ressource distante, puis docx et pdf), limites | `Exporter` : `formats.LocalConverter` (LibreOffice), fake |
 | `internal/email` | Lecture de fichiers `.eml` (MIME écrit à la main) | — |
 | `internal/textview` | Décodage de texte (UTF-8/16, Windows-1252), CSV à séparateur deviné | — |
 
@@ -347,11 +348,14 @@ pause Claude.
 - Outils : chercher et lire documents, emails, notes, tâches, dossiers ;
   créer et modifier tâches et notes ; taguer, commenter, ranger un
   document ; archiver un email, marquer payé, préparer un brouillon de
-  réponse (jamais envoyé, destinataire = expéditeur d'origine). Aucun
-  outil de suppression, de ticket, d'envoi ni de paiement.
+  réponse (jamais envoyé, destinataire = expéditeur d'origine) ; **créer
+  un fichier** (`create_file` : tableur xlsx/csv, document docx/pdf depuis
+  du Markdown, converti localement, rangé dans Documents avec le tag
+  `assistant`, lien de téléchargement sous la réponse). Aucun outil de
+  suppression, de ticket, d'envoi ni de paiement.
 - Les actions passent par la portée, le journal et le changeset de
   l'utilisateur ; **mode validation** au choix (elles attendent sous la
-  réponse) ; archivage, payé et brouillon restent directs.
+  réponse) ; archivage, payé, brouillon et fichier créé restent directs.
 - Web (WebSearch, WebFetch) sur autorisation, question par question.
 - Consignes planifiées (résumé du matin…) ; fichiers déposés dans la
   conversation (importés dans Documents, relance quand le traitement

@@ -10,6 +10,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/filegen"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
@@ -25,7 +26,8 @@ import (
 // (préparer un brouillon de réponse à l'expéditeur : oui ; l'envoyer :
 // jamais — Jarvis n'a pas de SMTP), payer, et tout accès au réseau. Chaque
 // action offerte se défait depuis l'interface (un brouillon se supprime
-// depuis la messagerie).
+// depuis la messagerie ; un fichier créé, depuis Documents). Créer un
+// fichier (create_file) est fait localement : rien ne sort de la machine.
 type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
@@ -33,6 +35,9 @@ type Toolbox struct {
 	// Calendar : les agendas lus en mémoire (internal/calendar) ; nil :
 	// pas d'outil d'agenda. Réservé au propriétaire de l'instance.
 	Calendar CalendarReader
+	// Files fabrique les fichiers créés par l'assistant (tableur,
+	// document) ; nil, ou sans Jobs : pas d'outil create_file.
+	Files *filegen.Maker
 	// Now : horloge (nil : time.Now).
 	Now func() time.Time
 }
@@ -62,6 +67,8 @@ func (t *Toolbox) now() time.Time {
 type outcome struct {
 	summary string
 	link    string
+	// download : l'adresse de téléchargement d'un fichier créé.
+	download string
 }
 
 type toolDef struct {
@@ -107,7 +114,7 @@ func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
 				record(step)
 				return "", err
 			}
-			step.Summary, step.Link = oc.summary, oc.link
+			step.Summary, step.Link, step.Download = oc.summary, oc.link, oc.download
 			if org, _ := changes.OriginFrom(ctx); d.action && org.Hold {
 				if d.direct {
 					res = map[string]any{"applied_now": true, "result": res}
@@ -142,6 +149,9 @@ func (t *Toolbox) defs() []toolDef {
 		defs = append(defs, t.taskTools()...)
 		defs = append(defs, t.noteTools()...)
 	}
+	if t.Files != nil && t.Jobs != nil {
+		defs = append(defs, t.fileTools()...)
+	}
 	if t.Calendar != nil {
 		defs = append(defs, t.calendarTools()...)
 	}
@@ -151,7 +161,7 @@ func (t *Toolbox) defs() []toolDef {
 // ToolNames : les noms de tous les outils (pour décrire l'assistant dans
 // l'onglet Agents).
 func ToolNames() []string {
-	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}}
+	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}, Files: &filegen.Maker{}}
 	var out []string
 	for _, tool := range all.Tools(func(Step) {}) {
 		out = append(out, tool.Name)

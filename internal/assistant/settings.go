@@ -55,4 +55,4 @@ var ErrValidationUnavailable = errors.New("assistant: validation impossible sans
 
 // ValidationNotice : ajouté par le code aux consignes en mode validation —
 // pas dans DefaultInstructions, que l'utilisateur peut modifier.
-const ValidationNotice = `Mode validation : les modifications que tu fais par les outils ne sont pas appliquées ; elles attendent la validation de l'utilisateur. Quand un outil répond pending_validation, dis que l'action est « en attente de ta validation », jamais qu'elle est faite. archive_email, mark_email_paid et draft_email_reply (un brouillon déposé dans la boîte, jamais envoyé), eux, s'appliquent tout de suite (applied_now).`
+const ValidationNotice = `Mode validation : les modifications que tu fais par les outils ne sont pas appliquées ; elles attendent la validation de l'utilisateur. Quand un outil répond pending_validation, dis que l'action est « en attente de ta validation », jamais qu'elle est faite. archive_email, mark_email_paid, draft_email_reply (un brouillon déposé dans la boîte, jamais envoyé) et create_file (un fichier ajouté à Documents), eux, s'appliquent tout de suite (applied_now).`

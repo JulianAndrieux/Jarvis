@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/filegen"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/secretbox"
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 // draftReady configure une boîte et un faux dossier Brouillons sur svc.
@@ -98,12 +100,15 @@ func TestTool_DraftEmailReply_KeptWhenNotDeposited(t *testing.T) {
 }
 
 func TestValidationNotice_MentionsDirectTools(t *testing.T) {
-	for _, d := range (&Toolbox{Mail: &mail.Service{}}).defs() {
+	for _, d := range (&Toolbox{Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Files: &filegen.Maker{}}).defs() {
 		if d.direct && !strings.Contains(ValidationNotice, d.name) {
 			t.Errorf("ValidationNotice ne cite pas l'outil direct %s", d.name)
 		}
 	}
 	if !strings.Contains(DefaultInstructions, "draft_email_reply") {
 		t.Error("les consignes par défaut ne parlent pas des brouillons")
+	}
+	if !strings.Contains(DefaultInstructions, "create_file") {
+		t.Error("les consignes par défaut ne parlent pas des fichiers créés")
 	}
 }

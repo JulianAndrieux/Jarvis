@@ -358,6 +358,7 @@ func documentRow(j webapp.Job, dateLayout string) templates.DocumentRow {
 		Ext:          strings.ToUpper(strings.TrimPrefix(fileExt(j.Filename), ".")),
 		HasThumbnail: fam.Pipeline(),
 		FolderID:     j.FolderID,
+		Generated:    j.Generated,
 	}
 }
 

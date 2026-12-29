@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -452,9 +453,21 @@ func stepViews(steps []assistant.Step) []templates.AssistantStep {
 		if localBack(st.Link, "") != "" {
 			v.Link = st.Link
 		}
+		v.Download = localDownload(st.Download)
 		out = append(out, v)
 	}
 	return out
+}
+
+var downloadRE = regexp.MustCompile(`^/documents/[A-Za-z0-9_-]+/original$`)
+
+// localDownload : l'adresse de téléchargement d'un fichier créé par
+// l'assistant, si c'est bien celle d'un document de Jarvis ("" sinon).
+func localDownload(path string) string {
+	if downloadRE.MatchString(path) {
+		return path
+	}
+	return ""
 }
 
 // threadView : la conversation prête à afficher. pending : mes opérations

@@ -147,6 +147,11 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      ne peut donc pas faire partir de message. Le destinataire n'est pas
      choisi par le modèle : c'est toujours l'expéditeur d'origine. Cette
      action est immédiate même en mode validation, comme l'archivage.
+     Il peut aussi **créer un fichier** (`create_file` : tableur ou
+     document rangé dans Documents) : la conversion est locale
+     (LibreOffice) et le HTML intermédiaire ne référence aucune ressource
+     distante — rien d'autre ne sort que ce que Claude a déjà écrit comme
+     argument de l'outil.
      **Sauf si l'utilisateur choisit un modèle
      local pour l'assistant** (réglage par user et par environnement,
      ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
@@ -4208,6 +4213,78 @@ décisions : `docs/plan-multi-environnement.md`.
   pour Claude Code (SEC-03), pas de déploiement automatique sans
   authentification (SEC-05). Corrigé au passage : un test intermittent de
   `internal/notes` (QUA-11).
+
+- **Ticket « Assistant : créer des fichiers (tableur, document) rangés
+  dans Documents » : fait, testé sans LibreOffice, en attente de
+  validation utilisateur.** Inspiré d'Atelier (« create spreadsheets ») :
+  l'assistant créait des notes et des tâches, pas de fichiers.
+  - **Outil `create_file`** (action **directe** : un dépôt dans Documents
+    n'est pas une modification de données — immédiat même en mode
+    validation, dit dans `ValidationNotice` et le réglage ; classé dans le
+    test de garde). `format` : `xlsx`/`csv` (`columns`, `rows`) ou
+    `docx`/`pdf` (`markdown`, `title`) ; `folder` : un dossier
+    **existant** (l'assistant n'en crée pas). Résultat : le document, son
+    lien et `download` (`/documents/<id>/original`), affiché sous la
+    réponse en bouton « ⬇ Télécharger » (seul ce chemin exact est rendu,
+    `localDownload`).
+  - **`internal/filegen`** (nouveau, bibliothèque standard) :
+    `ParseCells` (texte, nombre, booléen → « vrai »/« faux », null → vide ;
+    objet ou tableau refusé ; caractères interdits en XML retirés) ;
+    **limites vérifiées avant toute conversion** : 5 000 lignes, 50
+    colonnes (et 50 cellules par ligne), 200 000 caractères. Tableur :
+    OpenDocument plat (`.fods`) **aux cellules typées, sans aucun
+    attribut `table:formula`** — un « =SUM(…) » reste du texte — converti
+    par LibreOffice en xlsx (filtre `Calc MS Excel 2007 XML`) et en PDF
+    (aperçu, best effort : un échec est un avertissement). CSV écrit en
+    Go (BOM UTF-8, virgule, CRLF ; une cellule texte commençant par `=`,
+    `+`, `-`, `@`, tabulation ou retour chariot est préfixée d'une
+    apostrophe — recommandation OWASP). Document : **Markdown converti
+    par Jarvis en HTML** (tout le texte échappé avant la mise en forme ;
+    liste blanche de balises **sans aucun attribut**, `meta charset`
+    excepté ; image → « [image non incluse : alt] », lien → « texte
+    (url) » en texte, HTML brut affiché échappé ; feuille de style fixe
+    sans `url(`) — même règle que les emails : jamais de ressource
+    distante. Puis import `HTML (StarWriter)` vers docx (`MS Word 2007
+    XML`) et pdf. `CleanName` : nom sûr, 100 caractères.
+  - **`formats.LocalConverter.Export`** : conversion d'octets produits par
+    Jarvis ; `soffice` accepte une cible `extension:filtre` (le fichier
+    produit porte l'extension seule). **Profil LibreOffice dédié**
+    (`jarvis-libreoffice-files`) : un grand tableur ne fait pas attendre
+    les imports.
+  - **`JobManager.CreateGenerated`** : document directement `done`,
+    `Job.Generated` (fixé à la création, jamais écrit par `Update` — Fake
+    et Mongo, contrat commun), tag `assistant`, texte cherchable
+    (`SearchText`), original + version PDF + aperçu en GridFS, **sans
+    file ni pipeline** (ni classification ni extraction). Doublon
+    (SHA-256) : le document existant est rendu, sans être modifié ;
+    dossier inconnu refusé ; un fichier qui ne s'écrit pas retire le
+    document. Journalisé comme un dépôt.
+  - **Interface** : fiche « 🤖 Créé par l'assistant » (téléchargement,
+    pas de « Aucun type reconnu »), pastille « 🤖 créé » dans la grille,
+    suivi d'import.
+  - Testé : `filegen` (cellules, limites, fods et csv relus, formules
+    neutralisées, Markdown : structure et liste blanche des balises
+    contre images distantes, `<img>`, `<script>`, `<iframe>`, `<link>`,
+    `<style>@import`, `javascript:` ; `Maker` avec un faux convertisseur),
+    `formats` (faux `soffice` : cible avec filtre, `--infilter`, absence
+    de fichier produit), `webapp` (création, dossier, doublon, journal,
+    retour arrière, `Generated` préservé), `assistant` (chaque format,
+    refus, doublon, neutralisation, garde du mode validation),
+    `cmd/jarvisapp` (lien sous la réponse, téléchargement, Documents,
+    fiche, câblage). Intégration (`-tags=integration`,
+    `internal/filegen/integration_test.go`) : xlsx relu sans `<f>`,
+    PDF du csv, texte du docx et du pdf, docx sans relation externe,
+    **aucune requête vers un serveur référencé par le Markdown**,
+    5 000 lignes. Contrat Mongo de `generated` passé contre la vraie base
+    (`TestMongoStore_IndexContract`, `-tags=integration`).
+  - **Non validé** : les tests d'intégration LibreOffice (pas de
+    `soffice` dans l'environnement de développement — les noms de
+    filtres d'export sont supposés ; repli prévu si l'export docx depuis
+    l'import HTML échoue : HTML → odt → docx), le vrai CLI de Claude, et
+    un modèle local
+    (un outil de plus aggrave le risque de saturer 8k de contexte).
+    CSV : la virgule et le point décimal peuvent mal s'ouvrir dans un
+    Excel français (choix assumé, RFC 4180).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

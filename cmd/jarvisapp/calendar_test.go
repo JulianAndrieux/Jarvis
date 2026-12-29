@@ -244,11 +244,11 @@ func TestCalendarSettings_NotOwner403(t *testing.T) {
 // d'agenda : un *calendar.Service nil ne doit pas devenir une interface non
 // nil.
 func TestAssistantToolbox_CalendarOnlyWhenConfigured(t *testing.T) {
-	if box := assistantToolbox(nil, nil, nil, nil); box.Calendar != nil {
+	if box := assistantToolbox(nil, nil, nil, nil, nil); box.Calendar != nil {
 		t.Error("agenda nil offert à l'assistant")
 	}
 	cal := &calendar.Service{}
-	if box := assistantToolbox(nil, nil, nil, cal); box.Calendar == nil {
+	if box := assistantToolbox(nil, nil, nil, cal, nil); box.Calendar == nil {
 		t.Error("agenda non offert")
 	}
 }

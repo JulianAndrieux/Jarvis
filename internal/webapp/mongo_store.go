@@ -639,6 +639,9 @@ type mongoJobDoc struct {
 	// Job).
 	IndexOnly bool `bson:"index_only,omitempty"`
 	OCRPages  int  `bson:"ocr_pages,omitempty"`
+	// Generated : fichier créé par l'assistant (cf. Job) ; jamais dans le
+	// $set d'Update.
+	Generated bool `bson:"generated,omitempty"`
 }
 
 func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
@@ -648,7 +651,7 @@ func jobToDoc(env tenancy.EnvID, job Job) (mongoJobDoc, error) {
 		CreatedAt: job.CreatedAt, StartedAt: job.StartedAt, FinishedAt: job.FinishedAt, Err: job.Err,
 		Tags: job.Tags, Comment: job.Comment, FolderID: job.FolderID, SearchText: job.SearchText, Thumbnail: job.Thumbnail,
 		Format: job.Format, MIME: job.MIME, Size: job.Size, SourceHash: job.SourceHash,
-		IndexOnly: job.IndexOnly, OCRPages: job.OCRPages,
+		IndexOnly: job.IndexOnly, OCRPages: job.OCRPages, Generated: job.Generated,
 		Version: 1,
 	}
 	if job.Result != nil {
@@ -675,7 +678,7 @@ func docToJob(doc mongoJobDoc) (Job, error) {
 		CreatedAt: doc.CreatedAt, StartedAt: doc.StartedAt, FinishedAt: doc.FinishedAt, Err: doc.Err,
 		Tags: doc.Tags, Comment: doc.Comment, FolderID: doc.FolderID, SearchText: doc.SearchText, Thumbnail: doc.Thumbnail,
 		Format: doc.Format, MIME: doc.MIME, Size: doc.Size, SourceHash: doc.SourceHash,
-		IndexOnly: doc.IndexOnly, OCRPages: doc.OCRPages,
+		IndexOnly: doc.IndexOnly, OCRPages: doc.OCRPages, Generated: doc.Generated,
 		Version: doc.Version,
 	}
 	if len(doc.ResultJSON) > 0 {

@@ -18,6 +18,9 @@ type AssistantStep struct {
 	Pending bool
 	// Web : une recherche ou une page lue sur le web (jamais un lien).
 	Web bool
+	// Download : téléchargement d'un fichier créé par l'assistant (chemin
+	// /documents/<id>/original, vérifié) ; "" : aucun.
+	Download string
 }
 
 // AssistantMessage : un tour de la conversation.
@@ -578,7 +581,7 @@ templ assistantSettings(v AssistantView) {
 		<p class="muted">
 			Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents)
 			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements.
-			Archiver un email, le marquer payé et préparer un brouillon de réponse s'appliquent toujours tout de suite (le brouillon est déposé dans la boîte, jamais envoyé).
+			Archiver un email, le marquer payé, préparer un brouillon de réponse et créer un fichier dans Documents s'appliquent toujours tout de suite (le brouillon est déposé dans la boîte, jamais envoyé).
 			if !v.ValidationAvailable {
 				<br/>Validation indisponible : aucun changeset n'est configuré (--changeset-collection).
 			}
@@ -871,6 +874,9 @@ templ assistantStep(s AssistantStep) {
 				<a href={ templ.SafeURL(s.Link) }>{ s.Summary }</a>
 			} else {
 				{ s.Summary }
+			}
+			if s.Download != "" {
+				{ " " }<a class="button" href={ templ.SafeURL(s.Download) }>⬇ Télécharger</a>
 			}
 			if s.Action && s.Pending {
 				<span class="muted"> — soumise à ta validation</span>

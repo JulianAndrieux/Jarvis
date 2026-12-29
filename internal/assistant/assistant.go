@@ -45,6 +45,9 @@ type Step struct {
 	// Web : une recherche ou une page lue sur le web (WebSearch, WebFetch
 	// de Claude Code) — montrée en évidence dans le fil.
 	Web bool `bson:"web,omitempty"`
+	// Download : l'adresse de téléchargement d'un fichier créé par
+	// l'assistant (create_file) — un bouton sous la réponse.
+	Download string `bson:"download,omitempty"`
 }
 
 // Message : un tour de la conversation.

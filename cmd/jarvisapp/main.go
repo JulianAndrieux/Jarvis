@@ -44,6 +44,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/deploy"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
+	"github.com/JulianAndrieux/Jarvis/internal/filegen"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
 	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
@@ -836,7 +837,11 @@ func main() {
 			Limits:       claudeLimits,
 			Models:       asstModels,
 			DefaultModel: *assistantDefaultModel,
-			Tools:        assistantToolbox(srv.Notes, mailService, jobs, calendarService),
+			// Fichiers créés par l'assistant : leur propre instance
+			// LibreOffice (un grand tableur ne fait pas attendre les imports).
+			Tools: assistantToolbox(srv.Notes, mailService, jobs, calendarService, &filegen.Maker{
+				Exporter: &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-files")},
+			}),
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,
 			Log:          log.Printf,
@@ -1100,10 +1105,15 @@ func defaultCalendarConfig() string {
 // assistantToolbox : les outils de l'assistant. Un agenda absent (nil) ne
 // doit pas devenir une interface non nil : read_calendar serait offert sans
 // agenda.
-func assistantToolbox(n *notes.Service, m *mail.Service, jobs *webapp.JobManager, cal *calendar.Service) *assistant.Toolbox {
+func assistantToolbox(n *notes.Service, m *mail.Service, jobs *webapp.JobManager, cal *calendar.Service, files *filegen.Maker) *assistant.Toolbox {
 	box := &assistant.Toolbox{Notes: n, Mail: m, Jobs: jobs}
 	if cal != nil {
 		box.Calendar = cal
+	}
+	// create_file range le fichier dans Documents : sans documents, pas
+	// d'outil.
+	if files != nil && jobs != nil {
+		box.Files = files
 	}
 	return box
 }
