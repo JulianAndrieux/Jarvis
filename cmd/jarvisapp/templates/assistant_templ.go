@@ -1088,7 +1088,7 @@ func assistantSettings(v AssistantView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "me les faire valider</label> <button type=\"submit\" class=\"button\">Enregistrer</button><p class=\"muted\">Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents) reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements. Archiver un email et le marquer payé s'appliquent toujours tout de suite. ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "me les faire valider</label> <button type=\"submit\" class=\"button\">Enregistrer</button><p class=\"muted\">Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents) reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements. Archiver un email, le marquer payé et préparer un brouillon de réponse s'appliquent toujours tout de suite (le brouillon est déposé dans la boîte, jamais envoyé). ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

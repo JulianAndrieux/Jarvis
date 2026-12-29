@@ -58,6 +58,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      formulation d'avant (« ne quitte pas la machine », dans
      `~/.jarvis/mail.json`) cessait d'être vraie dès qu'une sauvegarde ou
      un second user existaient. Le tri reste fait par le modèle local.
+     **Élargie (ticket « brouillons de réponse ») : Jarvis écrit des
+     brouillons dans la boîte et n'envoie jamais rien.** Il les dépose par
+     IMAP APPEND (flag `\Draft`) dans le dossier qui porte l'attribut
+     `\Drafts`, sur une connexion à part ; la relève reste en EXAMINE.
+     Jarvis n'a pas de SMTP (test de garde `TestNoSMTPAnywhere`). Le
+     brouillon est aussi gardé dans Atlas, sur l'email. L'utilisateur relit
+     et envoie depuis sa messagerie.
   5. **Tickets confiés à Claude Code (`internal/claudecode`, jalon 41) :
      le code du dépôt et le texte du ticket partent à l'API d'Anthropic.**
      Décision explicite de l'utilisateur ("vu que le modèle local n'est pas
@@ -123,7 +130,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      les outils de Jarvis. Ses actions peuvent être **retenues pour
      validation** (réglage par user et par environnement, onglet
      Assistant) : elles attendent alors dans le changeset de l'utilisateur
-     jusqu'à ce qu'il les valide. **Sauf si l'utilisateur choisit un modèle
+     jusqu'à ce qu'il les valide. Il peut aussi préparer un brouillon de
+     réponse à un email (`draft_email_reply`), déposé dans la boîte de
+     l'utilisateur, **jamais envoyé** : un email piégé lu par l'assistant
+     ne peut donc pas faire partir de message. Le destinataire n'est pas
+     choisi par le modèle : c'est toujours l'expéditeur d'origine. Cette
+     action est immédiate même en mode validation, comme l'archivage.
+     **Sauf si l'utilisateur choisit un modèle
      local pour l'assistant** (réglage par user et par environnement,
      ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
      l'inférence prend la file des modèles locaux.
@@ -3983,6 +3996,62 @@ décisions : `docs/plan-multi-environnement.md`.
     ou déploiement impossible → échec, relancé avec la raison. Un travail
     refusé n'est jamais mis en service. Le budget de relances ne revient
     plus à « diff prêt » (sinon un déploiement toujours en échec bouclerait).
+
+- **Ticket « Emails : brouillons de réponse préparés par l'assistant
+  (jamais d'envoi) » : fait, testé contre le faux serveur IMAP, en attente
+  de validation utilisateur sur la vraie boîte.** Décision de sécurité :
+  un email piégé lu par l'assistant ne doit jamais pouvoir faire partir un
+  message — Jarvis prépare, l'utilisateur envoie depuis Gmail.
+  - **`internal/imap`** : `List` (attributs, délimiteur `NIL`, nom en
+    littéral) et `Append` (`APPEND "boîte" (\Draft) "date" {n}` ; le
+    littéral n'est envoyé qu'après la demande de suite « + », jamais sur
+    un refus ; dossier à retour à la ligne, flag hors `\Lettres`, message
+    vide ou > 10 Mio refusés avant envoi). Le faux serveur des tests lit
+    désormais un littéral et signale toute donnée de trop. Ni SELECT, ni
+    STORE, ni envoi (test de garde par réflexion).
+  - **`mail.Compose`/`BuildReply`** (`compose.go`) : RFC 5322 propre —
+    CRLF, 7 bits, objet en RFC 2047 (mots encodés repliés), noms encodés
+    par `net/mail`, corps en quoted-printable ; tout `\r`, `\n` ou `\x00`
+    dans un en-tête (objet, adresses, noms, Message-ID, References) est
+    refusé, une seule adresse par champ ; le corps ne peut pas forger
+    d'en-tête. Réponse : destinataire = expéditeur d'origine, « Re: » sans
+    doublon, In-Reply-To, References (origine + Message-ID, 20 au plus),
+    citation « Le JJ/MM/AAAA HH:MM, X a écrit : » (3 000 caractères).
+    Expéditeur automatique (`AutomatedSender`, exporté) ou sans adresse,
+    texte vide ou > 20 000 caractères : refusés.
+  - **`Mail.References`** (lu à la relève ; vide pour un email plus ancien
+    : le Message-ID suffit) et **`Mail.Drafts`** (`Store.AddDraft`,
+    `$push` ciblé, `omitempty` pour qu'un premier `$push` ne tombe pas sur
+    un `null`), hors changeset comme l'archivage.
+  - **`Service.PrepareReply`** (`draft.go`) : `ConnectDrafts` ouvre **une
+    connexion à part** (`DraftSession` : List, Append, Logout — l'interface
+    `Session` de la relève reste exactement en lecture, test de garde),
+    LIST, premier dossier `\Drafts` (aucun : erreur, jamais un nom deviné),
+    APPEND, LOGOUT. Un refus n'enregistre rien ; un échec du dépôt garde le
+    brouillon dans Jarvis (`Error`) et le dit. `mail.FakeDrafts` pour les
+    tests des autres paquets.
+  - **Outil `draft_email_reply`** (`id`, `text` ; aucun argument de
+    destinataire — un `to`/`cc` est refusé, et la garde vérifie qu'aucun
+    outil n'expose `to`, `cc`, `bcc` ni `recipient`), classé direct (dit
+    dans `ValidationNotice` et dans le réglage), résultat `sent: false`.
+    Consignes par défaut : préparer un brouillon, ne jamais dire qu'un
+    email est envoyé.
+  - **Fiche d'un email** : « ✉ Préparer une réponse » (consigne libre
+    facultative, 2 000 caractères), `POST /emails/{id}/draft`, qui ouvre une
+    conversation de l'assistant titrée « Réponse à « objet » » ; offert si
+    l'assistant et le dépôt sont disponibles et l'expéditeur n'est pas
+    automatique. Brouillons du plus récent au plus ancien (dossier ou
+    erreur, consigne, texte échappé).
+  - Garde **`TestNoSMTPAnywhere`** : aucun import contenant `smtp` dans le
+    module, ni dans `go.mod`. Instances de contrôle : sans configuration
+    de boîte, donc sans dépôt.
+  - Testé : `imap`, `mail` (composition, contrat Fake/Mongo et isolation
+    d'`AddDraft` — **passés sur Atlas**, `-tags=integration` —, relève en
+    EXAMINE, `PrepareReply`), `assistant` (outil, erreurs, classement,
+    notice), `cmd/jarvisapp` (route, question, 404, inter-site, fiche).
+    **Non validé** : le vrai `imap.gmail.com` (APPEND avec identifiants),
+    l'attribut `\Drafts` sur un compte Gmail en français, et si Gmail veut
+    `\Seen` en plus de `\Draft` pour afficher le brouillon sans gras.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
