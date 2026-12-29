@@ -59,13 +59,13 @@ func navLinks(body string) string {
 
 func TestSpaces_UserPagesAreLightWithUserNav(t *testing.T) {
 	s := spacesServer(t)
-	for _, path := range []string{"/", "/import", "/documents", "/emails", "/notes", "/tasks", "/tickets"} {
+	for _, path := range []string{"/", "/import", "/documents", "/emails", "/notes", "/tickets"} {
 		body := page(t, s, path)
 		if !strings.Contains(body, `class="theme-user"`) || strings.Contains(body, "prefers-color-scheme") {
 			t.Errorf("%s: not the light user theme (whatever the system setting)", path)
 		}
 		nav := navLinks(body)
-		for _, want := range []string{`href="/"`, `href="/import"`, `href="/documents"`, `href="/emails"`, `href="/notes"`, `href="/tasks"`, `href="/tickets"`} {
+		for _, want := range []string{`href="/"`, `href="/import"`, `href="/documents"`, `href="/emails"`, `href="/notes"`, `href="/tickets"`} {
 			if !strings.Contains(nav, want) {
 				t.Errorf("%s: user nav lacks %s", path, want)
 			}
@@ -82,12 +82,13 @@ func TestSpaces_UserPagesAreLightWithUserNav(t *testing.T) {
 }
 
 // L'ordre demandé par le ticket "Revoir ordre des sections" : Tableau de
-// bord, Notes, Emails, Documents, Tâches, Tickets, Importer.
+// bord, Notes, Emails, Documents, Tickets, Importer (Tâches retiré par le
+// ticket « Enlever tâches et simplifier notes »).
 func TestSpaces_UserNavOrder(t *testing.T) {
 	nav := navLinks(page(t, spacesServer(t), "/"))
 	// Le tableau de bord est cherché par son libellé : href="/" est un
 	// préfixe de tous les autres liens.
-	want := []string{">Tableau de bord<", `href="/notes"`, `href="/emails"`, `href="/documents"`, `href="/tasks"`, `href="/tickets"`, `href="/import"`}
+	want := []string{">Tableau de bord<", `href="/notes"`, `href="/emails"`, `href="/documents"`, `href="/tickets"`, `href="/import"`}
 	prev := -1
 	for _, marker := range want {
 		at := strings.Index(nav, marker)

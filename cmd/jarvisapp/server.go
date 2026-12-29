@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/JulianAndrieux/Jarvis/internal/cameras"
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
@@ -57,6 +58,9 @@ import (
 // interne (aucune dépendance croisée entre elles) — seule la présentation
 // (nav, layout) est commune.
 type Server struct {
+	// Cameras : flux des caméras de la maison (nil = onglet désactivé).
+	Cameras *cameras.Client
+
 	Jobs     *webapp.JobManager
 	Registry *doctype.Registry
 	// Tickets : outil de tickets et agent d'analyse (jalons 26-27) ; nil
@@ -249,6 +253,7 @@ func (s *Server) Routes() chi.Router {
 	s.emailRoutes(r)
 	s.calendarRoutes(r)
 	s.marketRoutes(r)
+	s.cameraRoutes(r)
 	s.assistantRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)
 	r.Post("/sidebar/tasks/{id}/toggle", s.handleSidebarToggle)

@@ -50,7 +50,8 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, ClaudePause: s.claudePause(), Folder: s.currentFolder(r)}
+	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, ClaudePause: s.claudePause(), Folder: s.currentFolder(r),
+		WebAvailable: s.Assistant.WebAvailable(r.Context())}
 	mode, err := s.Assistant.Mode(r.Context())
 	if err != nil {
 		return templates.AssistantView{}, err
@@ -103,20 +104,20 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 	if !s.assistantEnabled(w, r) {
 		return
 	}
-	text, folder, att, status, err := s.parseAsk(w, r)
+	in, status, err := s.parseAsk(w, r)
 	var conv assistant.Conversation
 	if err == nil {
-		conv, err = s.Assistant.StartWith(r.Context(), text, att)
+		conv, err = s.Assistant.StartQuestion(r.Context(), assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web})
 	}
 	if err != nil {
-		// Refusée (vide, trop longue, fichier refusé) : la saisie est rendue
-		// avec la raison.
-		v, lerr := s.assistantView(r, err.Error(), text)
+		// Refusée (vide, trop longue, fichier refusé, web indisponible) : la
+		// saisie est rendue avec la raison.
+		v, lerr := s.assistantView(r, err.Error(), in.Text)
 		if lerr != nil {
 			serverError(w, lerr)
 			return
 		}
-		v.Folder = folder
+		v.Folder = in.Folder
 		renderPage(w, r, status, templates.AssistantPage(v), "assistant")
 		return
 	}
@@ -129,30 +130,39 @@ const attachField = "file"
 // parseAsk lit une question (formulaire simple ou multipart) et importe ses
 // fichiers joints dans Documents — le même chemin que l'import (formats,
 // conversion, file, doublons), tag « assistant », dans le dossier courant
-// si les dossiers existent. status : le code à rendre avec err.
-func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (text, folder string, att []assistant.Attachment, status int, err error) {
+// si les dossiers existent. status : le code à rendre avec err. Le web
+// demandé alors qu'il n'est pas disponible est refusé avant tout import.
+func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (in askInput, status int, err error) {
 	status = http.StatusBadRequest
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		return r.FormValue("text"), "", nil, status, nil
+		in = askInput{Text: r.FormValue("text"), Web: r.FormValue("web") != ""}
+		if in.Web && !s.Assistant.WebAvailable(r.Context()) {
+			return in, status, assistant.ErrWebUnavailable
+		}
+		return in, status, nil
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadTotal)
 	if perr := r.ParseMultipartForm(32 << 20); perr != nil {
-		return "", "", nil, status, fmt.Errorf("formulaire invalide : %v", perr)
+		return in, status, fmt.Errorf("formulaire invalide : %v", perr)
 	}
-	text = first(r.MultipartForm.Value["text"])
+	in.Text = first(r.MultipartForm.Value["text"])
+	in.Web = first(r.MultipartForm.Value["web"]) != ""
 	if s.foldersEnabled() {
-		folder = strings.TrimSpace(first(r.MultipartForm.Value["folder"]))
+		in.Folder = strings.TrimSpace(first(r.MultipartForm.Value["folder"]))
+	}
+	if in.Web && !s.Assistant.WebAvailable(r.Context()) {
+		return in, status, assistant.ErrWebUnavailable
 	}
 	files := r.MultipartForm.File[attachField]
 	if len(files) > assistant.MaxAttachments {
-		return text, folder, nil, status, fmt.Errorf("%d fichiers au plus par question", assistant.MaxAttachments)
+		return in, status, fmt.Errorf("%d fichiers au plus par question", assistant.MaxAttachments)
 	}
 	if len(files) > 0 && s.Jobs == nil {
-		return text, folder, nil, status, errors.New("les documents ne sont pas disponibles : fichier non joint")
+		return in, status, errors.New("les documents ne sont pas disponibles : fichier non joint")
 	}
 	var done []string
 	for _, h := range files {
-		res, ierr := s.importAttachment(r, h, folder)
+		res, ierr := s.importAttachment(r, h, in.Folder)
 		if ierr != nil {
 			msg := h.Filename + " : " + ierr.Error()
 			if errors.Is(ierr, webapp.ErrStorageFull) {
@@ -161,15 +171,24 @@ func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (text, folder 
 			if len(done) > 0 {
 				msg += " (déjà importés dans Documents : " + strings.Join(done, ", ") + ")"
 			}
-			return text, folder, nil, status, errors.New(msg)
+			in.Att = nil
+			return in, status, errors.New(msg)
 		}
 		done = append(done, h.Filename)
-		att = append(att, assistant.Attachment{
+		in.Att = append(in.Att, assistant.Attachment{
 			DocID: res.Job.ID, Filename: res.Job.Filename, Format: res.Job.Format,
 			Status: string(res.Job.Status), Duplicate: res.Duplicate,
 		})
 	}
-	return text, folder, att, status, nil
+	return in, status, nil
+}
+
+// askInput : une question lue dans un formulaire.
+type askInput struct {
+	Text, Folder string
+	Att          []assistant.Attachment
+	// Web : la case « autoriser le web pour cette question » est cochée.
+	Web bool
 }
 
 // importAttachment importe un fichier joint. Un doublon n'est ni réimporté
@@ -218,6 +237,7 @@ func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv 
 	t := threadView(conv, time.Now(), s.Assistant.BusyLimit(), pending, tree, conflicts, s.attachedDocs(r, conv))
 	t.ClaudePause = s.claudePause()
 	t.Folder = s.currentFolder(r)
+	t.WebAvailable = s.Assistant.WebAvailable(r.Context())
 	return t, true
 }
 
@@ -426,7 +446,7 @@ func (s *Server) handleAssistantDiscardOp(w http.ResponseWriter, r *http.Request
 func stepViews(steps []assistant.Step) []templates.AssistantStep {
 	out := make([]templates.AssistantStep, 0, len(steps))
 	for _, st := range steps {
-		v := templates.AssistantStep{Summary: st.Summary, Action: st.Action, Failed: st.Failed, Error: st.Error, Pending: st.Pending}
+		v := templates.AssistantStep{Summary: st.Summary, Action: st.Action, Failed: st.Failed, Error: st.Error, Pending: st.Pending, Web: st.Web}
 		// Un lien vient des outils de Jarvis ; par prudence, seul un chemin
 		// local est rendu cliquable.
 		if localBack(st.Link, "") != "" {
@@ -445,7 +465,7 @@ func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration
 	for _, m := range c.Messages {
 		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error, Limited: m.Limited,
 			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04"), ReplyID: m.ReplyID, Model: m.Model,
-			Auto: m.Auto, Attachments: attachmentViews(m.Attachments, docs)}
+			Auto: m.Auto, Attachments: attachmentViews(m.Attachments, docs), Web: m.Web}
 		if m.ReplyID != "" {
 			ref := c.ID + "/" + m.ReplyID
 			for _, op := range pending {
@@ -505,9 +525,9 @@ func (s *Server) handleAssistantAsk(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	text, folder, att, status, err := s.parseAsk(w, r)
+	in, status, err := s.parseAsk(w, r)
 	if err == nil {
-		err = s.Assistant.AskWith(r.Context(), id, text, att)
+		err = s.Assistant.AskQuestion(r.Context(), id, assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web})
 		status = http.StatusBadRequest
 	}
 	switch {
@@ -523,7 +543,7 @@ func (s *Server) handleAssistantAsk(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		t.Error, t.Draft, t.Folder = err.Error(), text, folder
+		t.Error, t.Draft, t.Folder = err.Error(), in.Text, in.Folder
 		renderPage(w, r, status, templates.AssistantConversationPage(t), "assistant conversation")
 	}
 }

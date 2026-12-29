@@ -14,7 +14,7 @@ type mobileTab struct{ Href, Icon, Label, Active string }
 var mobileTabs = []mobileTab{
 	{"/", "📊", "Accueil", "dashboard"},
 	{"/assistant", "💬", "Assistant", "assistant"},
-	{"/tasks", "✅", "Tâches", "tasks"},
+	{"/notes", "📝", "Notes", "notes"},
 	{"/emails", "📧", "Emails", "emails"},
 	{"/documents", "📄", "Documents", "documents"},
 }

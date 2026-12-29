@@ -42,6 +42,9 @@ type Step struct {
 	// Pending : l'action attend la validation de l'utilisateur (mode
 	// validation) — elle n'est pas encore appliquée.
 	Pending bool `bson:"pending"`
+	// Web : une recherche ou une page lue sur le web (WebSearch, WebFetch
+	// de Claude Code) — montrée en évidence dans le fil.
+	Web bool `bson:"web,omitempty"`
 }
 
 // Message : un tour de la conversation.
@@ -74,6 +77,9 @@ type Message struct {
 	// quand un document joint a fini son traitement).
 	Attachments []Attachment `bson:"attachments"`
 	Auto        bool         `bson:"auto"`
+	// Web : sur une question, l'utilisateur a autorisé le web pour elle ;
+	// sur une réponse, le web a été offert au modèle.
+	Web bool `bson:"web,omitempty"`
 }
 
 // Attachment : un fichier déposé dans la conversation — un document de

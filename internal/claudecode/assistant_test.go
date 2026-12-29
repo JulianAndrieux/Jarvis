@@ -81,8 +81,8 @@ func TestAssistant_OffersOnlyJarvisToolsBehindAToken(t *testing.T) {
 	if !req.NoBuiltins || req.SystemPrompt != "consignes" || req.System != "" || req.Edit || req.Prompt != "question" {
 		t.Errorf("session = %+v", req)
 	}
-	if len(req.Tools) != 1 || req.Tools[0] != "mcp__jarvis__*" {
-		t.Errorf("outils autorisés = %v", req.Tools)
+	if len(req.Tools) != 1 || req.Tools[0] != "mcp__jarvis__*" || len(req.BuiltinTools) != 0 {
+		t.Errorf("outils autorisés = %v, intégrés = %v", req.Tools, req.BuiltinTools)
 	}
 	// Après la réponse : le dossier de session a disparu et le jeton ne
 	// vaut plus rien.

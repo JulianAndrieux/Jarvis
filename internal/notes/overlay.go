@@ -280,6 +280,10 @@ var noteFields = []noteField{
 	{"tags", func(n Note) any { return n.Tags }, func(n *Note, v json.RawMessage) error { return json.Unmarshal(v, &n.Tags) }},
 	{"pinned", func(n Note) any { return n.Pinned }, func(n *Note, v json.RawMessage) error { return json.Unmarshal(v, &n.Pinned) }},
 	{"doc_ids", func(n Note) any { return n.DocIDs }, func(n *Note, v json.RawMessage) error { return json.Unmarshal(v, &n.DocIDs) }},
+	// L'archivage d'une note (bouton Archiver de la page Notes) : une
+	// modification d'un humain, en attente comme les autres.
+	{"archived", func(n Note) any { return n.Archived }, func(n *Note, v json.RawMessage) error { return json.Unmarshal(v, &n.Archived) }},
+	{"archived_at", func(n Note) any { return n.ArchivedAt }, func(n *Note, v json.RawMessage) error { return json.Unmarshal(v, &n.ArchivedAt) }},
 }
 
 type taskField struct {

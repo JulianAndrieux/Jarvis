@@ -36,7 +36,11 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/bbox"
+<<<<<<< HEAD
 	"github.com/JulianAndrieux/Jarvis/internal/calendar"
+=======
+	"github.com/JulianAndrieux/Jarvis/internal/cameras"
+>>>>>>> main
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/classify"
 	"github.com/JulianAndrieux/Jarvis/internal/claudecode"
@@ -108,8 +112,10 @@ func main() {
 	ticketsCollection := flag.String("tickets-collection", "tickets", "Collection MongoDB des tickets")
 	agentsCollection := flag.String("agents-collection", "agents", "Collection MongoDB des prompts des agents (onglet Agents)")
 	notesCollection := flag.String("notes-collection", "notes", "Collection MongoDB des notes (onglet Notes)")
-	tasksCollection := flag.String("tasks-collection", "tasks", "Collection MongoDB des tâches (onglet Tâches)")
+	tasksCollection := flag.String("tasks-collection", "tasks", "Collection MongoDB des tâches (section À faire de la page Notes)")
 	marketsCollection := flag.String("markets-collection", "market_watches", "Collection MongoDB des marchés Polymarket suivis (onglet Marchés)")
+	tailnet := flag.Bool("tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
+	camerasURL := flag.String("cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")
 	polymarketOn := flag.Bool("polymarket", true, "Onglet Marchés : lecture de l'API publique de Polymarket (jalon 53, exception réseau n° 7) ; false = aucune requête vers Polymarket")
 	polymarketGamma := flag.String("polymarket-gamma-url", polymarket.DefaultGammaURL, "API Gamma de Polymarket (marchés, recherche)")
 	collectOn := flag.Bool("collect", true, "Collecte des prix à la minute et des actualités des marchés (jalon 54, exception réseau n° 8 : GDELT et flux RSS) ; sans effet si --polymarket=false")
@@ -142,6 +148,7 @@ func main() {
 	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
 	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
 	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
+	assistantWeb := flag.Bool("assistant-web", true, "Case « autoriser le web pour cette question » de l'assistant (Claude seulement) : WebSearch et WebFetch de Claude Code pour cette question, les recherches et pages demandées partent vers le web via Anthropic (exception n° 9) ; false = case masquée et paramètre refusé ; jamais pour une consigne planifiée")
 	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
@@ -728,7 +735,18 @@ func main() {
 		log.Printf("jarvisapp: relance automatique des tickets inactive : elle passe par la relève (--ticket-pickup=0)")
 	}
 
+<<<<<<< HEAD
 	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService}
+=======
+	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
+	if *camerasURL != "" {
+		cams, err := cameras.New(*camerasURL)
+		if err != nil {
+			log.Fatalf("jarvisapp: %v", err)
+		}
+		srv.Cameras = cams
+	}
+>>>>>>> main
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
 			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
@@ -795,7 +813,7 @@ func main() {
 			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
 		}
 		asstModels = assistantModelOptions(assistantModelConfig{
-			Claude: claudeRunner, Local: *assistantLocal,
+			Claude: claudeRunner, Web: *assistantWeb, Local: *assistantLocal,
 			LLMURL: *llmURL, LLMModel: *llmModel, AgentURL: *agentURL, AgentModel: *agentModel,
 			AgentContextChars: *agentContext, AgentToolOutputChars: *agentToolOutput, AgentMaxTokens: *agentMaxTokens,
 			AgentThinking: *agentThinking, Gate: modelGate, Profiles: modelProfiles,
@@ -846,6 +864,11 @@ func main() {
 		log.Printf("jarvisapp: assistant activé (modèles proposés : %s ; par défaut %s)", strings.Join(labels, ", "), *assistantDefaultModel)
 		if claudeAsst != "" {
 			log.Printf("jarvisapp: assistant : %s", claudeAsst)
+			web := "non"
+			if *assistantWeb {
+				web = "oui"
+			}
+			log.Printf("jarvisapp: assistant : web sur autorisation par question : %s", web)
 		}
 	}
 	if changeset != nil {
@@ -1018,7 +1041,13 @@ func main() {
 		// même seuls.
 		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
-	if err := http.Serve(ln, mux); err != nil {
+	var handler http.Handler = mux
+	if *tailnet {
+		handler = tailnetOnly(mux, srv.authEnabled())
+	} else {
+		log.Printf("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
+	}
+	if err := http.Serve(ln, handler); err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
 }

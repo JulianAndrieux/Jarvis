@@ -72,7 +72,7 @@ templ Sidebar(v SidebarView) {
 			for _, t := range v.Week {
 				<li class="side-task">
 					<button class="task-check" title="Cocher" hx-post={ "/sidebar/tasks/" + t.ID + "/toggle" } hx-target="#sidebar" hx-swap="innerHTML">☐</button>
-					<a class="side-task-title" href={ templ.SafeURL("/tasks/" + t.ID) }>{ t.Title }</a>
+					<a class="side-task-title" href={ templ.SafeURL(taskLink(t)) }>{ t.Title }</a>
 					if t.Priority == notes.High {
 						<span class="side-prio" title="Priorité haute">!</span>
 					}
@@ -80,7 +80,7 @@ templ Sidebar(v SidebarView) {
 				</li>
 			}
 		</ul>
-		<a class="side-more" href="/tasks">
+		<a class="side-more" href="/notes#a-faire">
 			if v.WeekMore > 0 {
 				+ { fmt.Sprint(v.WeekMore) } autre(s) —
 			}

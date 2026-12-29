@@ -128,7 +128,7 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 				continue
 			}
 			v.Week = append(v.Week, templates.TaskView{
-				ID: t.ID, Title: t.Title, Due: t.Due, Priority: t.Priority,
+				ID: t.ID, Title: t.Title, Due: t.Due, Priority: t.Priority, NoteID: t.NoteID,
 				DueLabel: notes.DueLabel(t.Due, now), Overdue: g.Bucket == notes.Overdue,
 			})
 		}

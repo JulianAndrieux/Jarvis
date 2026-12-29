@@ -198,6 +198,51 @@ func (s *Service) saveNote(ctx context.Context, n Note, title, tags string, pinn
 	return n, nil
 }
 
+// ArchiveNote retire la note de la page des notes : elle reste dans les
+// archives, cherchable et désarchivable. Déjà archivée : rien n'est écrit.
+func (s *Service) ArchiveNote(ctx context.Context, id string) (Note, error) {
+	return s.setArchived(ctx, id, true)
+}
+
+// UnarchiveNote remet une note archivée sur la page des notes.
+func (s *Service) UnarchiveNote(ctx context.Context, id string) (Note, error) {
+	return s.setArchived(ctx, id, false)
+}
+
+func (s *Service) setArchived(ctx context.Context, id string, archived bool) (Note, error) {
+	n, err := s.note(ctx, id)
+	if err != nil || n.Archived == archived {
+		return n, err
+	}
+	before := n
+	n.Archived, n.ArchivedAt = archived, time.Time{}
+	if archived {
+		n.ArchivedAt = s.now()
+	}
+	if err := s.db(ctx).UpdateNote(ctx, n); err != nil {
+		if errors.Is(err, ErrConflict) {
+			if current, ok, gerr := s.db(ctx).GetNote(ctx, n.ID); gerr == nil && ok {
+				return Note{}, &Conflict{Current: current}
+			}
+		}
+		return Note{}, err
+	}
+	var ops []changes.Op
+	for _, c := range []struct {
+		field         string
+		before, after any
+	}{
+		{"archived", before.Archived, n.Archived},
+		{"archived_at", before.ArchivedAt, n.ArchivedAt},
+	} {
+		if op, ok := setOp(noteOp(n, c.field, changes.Set), c.before, c.after); ok {
+			ops = append(ops, op)
+		}
+	}
+	s.Changes.Record(ctx, ops...)
+	return n, nil
+}
+
 // DeleteNote supprime une note ; ses tâches restent, déliées.
 func (s *Service) DeleteNote(ctx context.Context, id string) error {
 	tasks, err := s.db(ctx).ListTasks(ctx, TaskQuery{NoteID: id})

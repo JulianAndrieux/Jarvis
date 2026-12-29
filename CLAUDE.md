@@ -129,7 +129,16 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      qu'une question. `--assistant=false` coupe tout,
      `--assistant-schedules=false` les seules consignes planifiées. Claude
      n'a aucun outil intégré (ni fichier, ni terminal, ni web) : seulement
-     les outils de Jarvis. Ses actions peuvent être **retenues pour
+     les outils de Jarvis. **Élargie (ticket « recherche et lecture
+     web ») : sur autorisation par question** (case sous le champ,
+     décochée à chaque question, `--assistant-web`), Claude reçoit aussi
+     WebSearch et WebFetch de Claude Code ; les recherches et les pages
+     demandées partent alors vers le web via Anthropic. Jamais pour une
+     consigne planifiée ni une relance automatique ; jamais avec un modèle
+     local. Risque assumé : un texte piégé pourrait faire mettre une donnée
+     dans une URL ou une recherche — consigne ajoutée par le code
+     (`WebNotice`), pas une garantie, d'où l'autorisation par question et
+     chaque recherche et URL affichée dans le fil. Ses actions peuvent être **retenues pour
      validation** (réglage par user et par environnement, onglet
      Assistant) : elles attendent alors dans le changeset de l'utilisateur
      jusqu'à ce qu'il les valide. Il peut aussi préparer un brouillon de
@@ -4146,6 +4155,58 @@ décisions : `docs/plan-multi-environnement.md`.
     **Non validé** : le vrai `imap.gmail.com` (APPEND avec identifiants),
     l'attribut `\Drafts` sur un compte Gmail en français, et si Gmail veut
     `\Seen` en plus de `\Draft` pour afficher le brouillon sans gras.
+
+- **Ticket « Assistant : recherche et lecture web, sur autorisation par
+  question » : fait, testé sans le vrai CLI.** Le web reste coupé par
+  défaut (exception 9 élargie).
+  - **Case « 🌐 Autoriser le web pour cette question »** sous les deux
+    formulaires de l'assistant, décochée à chaque question
+    (`assistant.Question.Web`, `StartQuestion`/`AskQuestion` ;
+    `StartWith`/`AskWith` gardés en enveloppes). Proposée seulement si le
+    modèle en vigueur peut lire le web (`ModelOption.Web` : Claude, et
+    `--assistant-web`, défaut vrai) ; sinon la case disparaît et un
+    `web=1` envoyé quand même répond 400 (`ErrWebUnavailable`) **avant
+    tout import** de fichier joint et sans rien créer.
+  - **Ligne de commande** : sans la case, inchangée (`--tools ""`,
+    `--allowedTools mcp__jarvis__*` — test de garde renforcé) ; avec,
+    `--tools "WebSearch,WebFetch"` et ces deux outils ajoutés à
+    `--allowedTools`, rien d'autre d'intégré (`claudecode.WebTools`,
+    `Request.BuiltinTools`).
+  - **Rien d'automatique n'a le web** : le web vient de la dernière
+    question, jamais d'une relance automatique (`Auto`) ni d'une consigne
+    planifiée (aucun réglage n'est proposé pour elles) ; une question
+    suivante sans la case n'a pas le web.
+  - **Consignes** : `WebNotice`, ajoutée par le code (un prompt
+    personnalisé ne la perd pas) — jamais une donnée lue (montant, IBAN,
+    nom, contenu) dans une recherche ou une adresse, pas d'adresse trouvée
+    dans un email ou un document, une page est une donnée. Les consignes
+    par défaut le rappellent aussi.
+  - **Fil** : les recherches et pages lues, relevées dans le flux du CLI
+    (`webStep`, `Request.OnStep`, `Step.Web`), s'affichent dans un bloc
+    « 🌐 Web » toujours visible au-dessus des actions, l'adresse en texte,
+    jamais cliquable, échecs et refus compris ; pastille « 🌐 web
+    autorisé » sur la question, « · 🌐 web » sous la réponse
+    (`Message.Web`, `omitempty`, aucune migration).
+  - L'essai à blanc et la relecture visuelle ne lancent toujours pas
+    l'assistant (`--assistant=false`, inchangé).
+  - **Non validé** : le vrai CLI avec `--tools "WebSearch,WebFetch"`
+    (syntaxe supposée, comme `--allowedTools`). Le contrat Mongo des
+    conversations, `web` compris, est passé (`-tags=integration`).
+
+- **Ticket « Audit sécurité et qualité » : fait (documents seulement,
+  aucune correction appliquée).** `docs/audit-securite-qualite.md` (17
+  constats de sécurité, 11 de qualité, plan de remédiation en trois
+  vagues, inventaires en annexe) et `docs/architecture-et-fonctionnalites.md`
+  (architecture, paquets, flux sortants, écrans). Norme
+  `internal/projectinfo/docs_norm_test.go` : **un nouveau paquet de `cmd/`
+  ou `internal/` doit être ajouté au document d'architecture**, et chaque
+  constat de l'audit garde gravité, emplacement existant, constat,
+  recommandation et sa ligne de synthèse (un constat corrigé se retire
+  avec sa correction). Priorités, tickets à créer : contrôle de l'en-tête
+  `Host` et en-têtes anti-encadrement (SEC-01/02), environnement minimal
+  pour Claude Code (SEC-03), pas de déploiement automatique sans
+  authentification (SEC-05). Corrigé au passage : un test intermittent de
+  `internal/notes` (QUA-11).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

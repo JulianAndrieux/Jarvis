@@ -155,43 +155,27 @@ templ Layout(title string, active string) {
 					html.sidebar-open .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 25; background: rgba(15, 20, 40, .35); }
 				}
 				/* Notes et tâches (jalon 32) */
-				.note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 1rem; }
-				.note-card { display: block; margin: 0; color: var(--text); }
-				.note-card:hover { text-decoration: none; box-shadow: var(--shadow-hover); }
-				.note-card-title { font-weight: 700; margin-bottom: .35rem; }
-				.note-excerpt { color: var(--text-2); font-size: .88rem; margin: 0 0 .5rem; }
 				.note-page { max-width: 900px; }
-				.note-editor label { margin-top: .8rem; }
-				.note-editor textarea { font-size: .88rem; }
-				.note-dates { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
-				/* Boîtes de note (layout à la Jupyter) */
-				.note-head { display: flex; flex-direction: column; gap: .6rem; }
-				.note-head-row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
-				.note-head-row > input[type=text] { flex: 1 1 14rem; min-width: 0; }
+				/* Page unique des notes (ticket « Enlever tâches et simplifier notes ») */
+				.notes-page { max-width: 960px; }
+				.todo-section { margin-bottom: 1.2rem; }
+				.todo-section > .section-title { margin-top: 0; }
+				.todo-done summary { cursor: pointer; color: var(--text-2); margin: .6rem 0; }
+				.task-delete button { font-size: .75rem; padding: .1rem .45rem; color: var(--muted); }
+				.note-list { display: flex; flex-direction: column; gap: 1rem; }
+				.note-item { margin: 0; scroll-margin-top: 5rem; }
+				.note-item.editing { border-left: 4px solid var(--accent); }
+				.note-item-head { display: flex; gap: .6rem; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+				.note-item-title { margin: 0 0 .4rem; font-size: 1.1rem; }
+				.note-item-actions { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+				.note-item-actions .button, .note-item-actions button { font-size: .8rem; padding: .2rem .55rem; }
+				.note-item-body > :first-child { margin-top: 0; }
+				.note-item-body > :last-child { margin-bottom: 0; }
+				.note-editor { display: flex; flex-direction: column; gap: .5rem; }
 				.note-title-input { font-size: 1.25rem; font-weight: 700; }
-				.note-blocks { display: flex; flex-direction: column; }
-				.note-block { position: relative; border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); padding: .8rem 1rem; }
-				.note-block.editing { border-left-color: var(--accent); }
-				.note-block.archived { background: var(--surface-2); color: var(--text-2); }
-				.note-block-body > :first-child { margin-top: 0; }
-				.note-block-body > :last-child { margin-bottom: 0; }
-				.note-block-actions { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; margin-top: .5rem; opacity: 0; transition: opacity .15s; }
-				.note-block:hover .note-block-actions, .note-block:focus-within .note-block-actions { opacity: 1; }
-				.note-block-actions button { font-size: .78rem; padding: .2rem .5rem; }
-				.block-archive { display: inline-flex; gap: .25rem; align-items: center; }
-				.block-archive input[type=text] { font-size: .78rem; padding: .2rem .45rem; width: 7rem; }
-				.block-tags { display: flex; gap: .3rem; flex-wrap: wrap; align-items: center; margin-top: .4rem; }
-				.add-block { display: flex; align-items: center; justify-content: center; margin: 0; opacity: 0; transition: opacity .15s; }
-				.note-blocks:hover .add-block, .add-block:focus-within { opacity: 1; }
-				.add-block button { font-size: .72rem; padding: .1rem .6rem; color: var(--muted); }
-				.add-block::before, .add-block::after { content: ""; flex: 1; border-top: 1px dashed var(--border); }
-				.block-editor textarea { width: 100%; font-size: .88rem; min-height: 6rem; resize: vertical; }
-				.block-editor-row { margin-top: .5rem; flex-wrap: wrap; }
+				.block-editor textarea { width: 100%; font-size: .88rem; min-height: 8rem; resize: vertical; }
 				.md-toolbar { display: flex; gap: .25rem; margin-bottom: .4rem; flex-wrap: wrap; }
 				.md-toolbar button { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; padding: .15rem .5rem; min-width: 2rem; }
-				.block-preview:empty { display: none; }
-				.block-preview { margin-top: .6rem; padding: .6rem .8rem; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2); }
-				.note-archives { margin: .6rem 0 0; }
 				.inline-check { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
 				.markdown h4 { margin: .8rem 0 .4rem; }
 				.markdown ul, .markdown ol { padding-left: 1.3rem; }
@@ -774,7 +758,7 @@ templ Layout(title string, active string) {
 						<a href="/emails" class={ templ.KV("active", active == "emails") }><span class="nav-icon">📧</span>Emails</a>
 						<a href="/documents" class={ templ.KV("active", active == "documents") }><span class="nav-icon">📄</span>Documents</a>
 						<a href="/markets" class={ templ.KV("active", active == "markets") }><span class="nav-icon">📈</span>Marchés</a>
-						<a href="/tasks" class={ templ.KV("active", active == "tasks") }><span class="nav-icon">✅</span>Tâches</a>
+						<a href="/cameras" class={ templ.KV("active", active == "cameras") }><span class="nav-icon">📷</span>Caméras</a>
 						<a href="/tickets" class={ templ.KV("active", active == "tickets") }><span class="nav-icon">🎫</span>Tickets</a>
 						<a href="/import" class={ templ.KV("active", active == "upload") }><span class="nav-icon">⬆️</span>Importer</a>
 						<a href="/changes" class={ templ.KV("active", active == "changes") }><span class="nav-icon">✍️</span>Changements</a>
