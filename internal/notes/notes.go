@@ -27,9 +27,19 @@ type Block struct {
 	// ArchivedAt : quand la boîte a été archivée (zéro : jamais).
 	ArchivedAt time.Time `bson:"archived_at"`
 	// TaskID : la tâche née de cette boîte ("" : aucune).
-	TaskID    string    `bson:"task_id"`
-	CreatedAt time.Time `bson:"created_at"`
-	UpdatedAt time.Time `bson:"updated_at"`
+	TaskID string `bson:"task_id"`
+	// CaretTasks : les tâches nées des lignes « ^ » de la boîte, une par
+	// ligne — c'est ce qui évite d'en recréer une à chaque enregistrement.
+	CaretTasks []CaretTask `bson:"caret_tasks"`
+	CreatedAt  time.Time   `bson:"created_at"`
+	UpdatedAt  time.Time   `bson:"updated_at"`
+}
+
+// CaretTask relie une ligne « ^ » d'une note à la tâche qu'elle a créée.
+type CaretTask struct {
+	// Line : le texte de la ligne après « ^ » (cf. CaretLines).
+	Line   string `bson:"line"`
+	TaskID string `bson:"task_id"`
 }
 
 // Note est une note en Markdown, écrite en une suite de boîtes.
@@ -52,9 +62,14 @@ type Note struct {
 	// DocIDs : documents de la bibliothèque liés à la note.
 	DocIDs []string `bson:"doc_ids"`
 	// MailID : l'email d'où vient la note ("" : aucun ; jalon 39).
-	MailID    string    `bson:"mail_id"`
-	CreatedAt time.Time `bson:"created_at"`
-	UpdatedAt time.Time `bson:"updated_at"`
+	MailID string `bson:"mail_id"`
+	// Archived : la note a quitté la page des notes (bouton Archiver) ;
+	// elle reste dans les archives, cherchable et désarchivable. Une note
+	// sans ce champ est active.
+	Archived   bool      `bson:"archived"`
+	ArchivedAt time.Time `bson:"archived_at"`
+	CreatedAt  time.Time `bson:"created_at"`
+	UpdatedAt  time.Time `bson:"updated_at"`
 	// Version monte à chaque écriture. Une mise à jour porte la version
 	// qu'elle a lue : si elle ne correspond plus, c'est que quelqu'un a
 	// écrit entre-temps, et l'écriture est refusée (ErrConflict) plutôt que
@@ -139,6 +154,10 @@ type NoteQuery struct {
 	// (UpdatedAt), intervalle semi-ouvert [UpdatedFrom, UpdatedBefore).
 	UpdatedFrom   time.Time
 	UpdatedBefore time.Time
+	// HideArchived : seulement les notes actives ; OnlyArchived :
+	// seulement les archivées (aucun des deux : toutes).
+	HideArchived bool
+	OnlyArchived bool
 }
 
 // TaskQuery filtre une liste de tâches.
@@ -217,6 +236,9 @@ func (q NoteQuery) Matches(n Note) bool {
 		return false
 	}
 	if q.MailID != "" && n.MailID != q.MailID {
+		return false
+	}
+	if (q.HideArchived && n.Archived) || (q.OnlyArchived && !n.Archived) {
 		return false
 	}
 	if !q.UpdatedFrom.IsZero() && n.UpdatedAt.Before(q.UpdatedFrom) {

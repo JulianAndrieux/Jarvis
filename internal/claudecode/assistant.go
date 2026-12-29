@@ -20,10 +20,36 @@ import (
 // outils s'appellent mcp__jarvis__<nom>).
 const toolServer = "jarvis"
 
+// WebTools : les seuls outils intégrés offerts à l'assistant, quand
+// l'utilisateur autorise le web pour une question (assistant.Request.Web).
+var WebTools = []string{"WebSearch", "WebFetch"}
+
+// webStep : une étape du flux qui est une recherche ou une page web, en
+// étape de l'assistant (marquée Web, affichée en évidence). Les autres
+// étapes (textes de Claude, outils de Jarvis) : ok=false.
+func webStep(st tickets.AgentStep, now time.Time) (assistant.Step, bool) {
+	summary, failed, errText := st.Summary, false, ""
+	if rest, ok := strings.CutPrefix(summary, "⚠ Refusé : "); ok {
+		summary, failed, errText = rest, true, "refusé : "+clip(st.Detail, 300)
+	} else if rest, ok := strings.CutPrefix(summary, "⚠ "); ok {
+		summary, failed, errText = rest, true, clip(st.Detail, 300)
+		if strings.TrimSpace(errText) == "" {
+			errText = "échec"
+		}
+	}
+	for _, tool := range WebTools {
+		if summary == tool || strings.HasPrefix(summary, tool+" ") {
+			return assistant.Step{Tool: tool, Summary: summary, Web: true, Failed: failed, Error: errText, At: now}, true
+		}
+	}
+	return assistant.Step{}, false
+}
+
 // Assistant fait répondre Claude pour l'assistant de Jarvis (jalon 55,
-// assistant.Runner) : aucun outil intégré — ni fichier, ni terminal, ni
-// web —, seulement les outils de Jarvis, servis par Hub le temps de la
-// réponse derrière un jeton à usage unique.
+// assistant.Runner) : aucun outil intégré — ni fichier, ni terminal —,
+// seulement les outils de Jarvis, servis par Hub le temps de la réponse
+// derrière un jeton à usage unique ; et le web (WebTools) seulement quand
+// l'utilisateur l'a autorisé pour la question.
 type Assistant struct {
 	Runner Runner
 	Hub    *mcp.Hub
@@ -57,11 +83,24 @@ func (a Assistant) Run(ctx context.Context, req assistant.Request) (assistant.Re
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		return assistant.Reply{}, fmt.Errorf("claude code : configuration des outils : %w", err)
 	}
+	tools := []string{"mcp__" + toolServer + "__*"}
+	var builtins []string
+	if req.Web {
+		builtins = WebTools
+		tools = append(tools, WebTools...)
+	}
+	// Les outils de Jarvis notent eux-mêmes ce qu'ils font ; les recherches
+	// et pages web, elles, sont relevées dans le flux.
+	onStep := func(st tickets.AgentStep) {
+		if s, ok := webStep(st, time.Now()); ok && req.OnStep != nil {
+			req.OnStep(s)
+		}
+	}
 	res, err := a.Runner.Run(ctx, Request{
 		Dir: dir, Prompt: req.Prompt,
-		SystemPrompt: req.System, NoBuiltins: true, MCPConfig: configPath,
-		Tools: []string{"mcp__" + toolServer + "__*"},
-	}, func(tickets.AgentStep) {}) // les outils de Jarvis notent eux-mêmes ce qu'ils font
+		SystemPrompt: req.System, NoBuiltins: true, BuiltinTools: builtins, MCPConfig: configPath,
+		Tools: tools,
+	}, onStep)
 	if err != nil {
 		if until, ok := usageLimit(err.Error(), time.Now()); ok {
 			return assistant.Reply{}, &assistant.DeferredError{Until: until, Reason: "limite d'usage de Claude atteinte"}

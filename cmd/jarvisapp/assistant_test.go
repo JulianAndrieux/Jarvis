@@ -77,7 +77,7 @@ func TestAssistant_PageAndNavTab(t *testing.T) {
 		}
 	}
 	// L'onglet est proposé depuis les autres pages de l'application.
-	if !strings.Contains(do(s, http.MethodGet, "/tasks", nil).Body.String(), `href="/assistant"`) {
+	if !strings.Contains(do(s, http.MethodGet, "/notes", nil).Body.String(), `href="/assistant"`) {
 		t.Error("onglet Assistant absent de la navigation")
 	}
 }
@@ -105,7 +105,7 @@ func TestAssistant_AskShowsAnswerAndWhatWasDone(t *testing.T) {
 		"Rappelle-moi le plombier &lt;b&gt;lundi&lt;/b&gt;", // la question, comme du texte
 		"<strong>tâche créée</strong>",                      // la réponse, en Markdown
 		"&lt;script&gt;alert(1)&lt;/script&gt;",             // … échappé
-		`<a href="/tasks">Tâche créée : Rappeler le plombier (2026-12-01)</a>`,
+		`<a href="/notes#a-faire">Tâche créée : Rappeler le plombier (2026-12-01)</a>`,
 		"1 lecture(s) pour répondre",
 		"read_note", "introuvable", // l'échec d'un outil est montré
 		"≈ 0,08 $",
@@ -245,7 +245,7 @@ func TestThreadView_StaleRunIsShownInterrupted(t *testing.T) {
 	c := assistant.Conversation{ID: "c1", Title: "t", Running: true, RunStartedAt: now.Add(-3 * assistant.DefaultTimeout),
 		Messages: []assistant.Message{{Role: assistant.RoleUser, Text: "q", At: now.Add(-3 * assistant.DefaultTimeout)}},
 		Live:     []assistant.Step{{Tool: "list_tasks", Summary: "Tâches : 2", Link: "//evil.example/x"}}}
-	v := threadView(c, now, assistant.DefaultTimeout, nil, nil, nil)
+	v := threadView(c, now, assistant.DefaultTimeout, nil, nil, nil, nil)
 	if v.Running || len(v.Messages) != 2 || !strings.Contains(v.Messages[1].Error, "interrompue par un redémarrage") {
 		t.Fatalf("vue = %+v", v)
 	}

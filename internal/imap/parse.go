@@ -30,7 +30,7 @@ func (c *Client) readResponse() (response, error) {
 		return r, err
 	}
 	r.tag = tag
-	if tag == "+" { // demande de suite : non utilisée (pas de littéral envoyé)
+	if tag == "+" { // demande de suite : utilisée par APPEND (littéral)
 		r.text, err = c.restOfLine()
 		return r, err
 	}

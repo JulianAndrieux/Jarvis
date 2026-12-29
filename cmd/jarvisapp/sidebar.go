@@ -13,6 +13,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
@@ -68,10 +69,12 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Payments, v.PaymentsMore = buildPayments(now, toPay)
 	v.Briefs = s.sidebarBriefs(r)
+	v.Calendar, v.CalendarOn = s.sidebarCalendar(r, now)
 	v.Markets = s.sidebarMarkets(r)
 	v.Pending, v.ToValidate = s.pendingCount(r)
 	v.AutoCommit = s.AutoCommit
 	v.Envs, v.CurrentEnv = s.envOptions(r)
+	v.ClaudePause = s.claudePause()
 	w.Header().Set("Cache-Control", "no-store")
 	renderPage(w, r, http.StatusOK, templates.Sidebar(v), "sidebar")
 }
@@ -125,7 +128,7 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 				continue
 			}
 			v.Week = append(v.Week, templates.TaskView{
-				ID: t.ID, Title: t.Title, Due: t.Due, Priority: t.Priority,
+				ID: t.ID, Title: t.Title, Due: t.Due, Priority: t.Priority, NoteID: t.NoteID,
 				DueLabel: notes.DueLabel(t.Due, now), Overdue: g.Bucket == notes.Overdue,
 			})
 		}
@@ -142,6 +145,13 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 		item := templates.SideItem{Href: "/tickets/" + t.ID, Icon: "🎫", Title: t.Title}
 		switch t.Status {
 		case tickets.Analyzing, tickets.Developing, tickets.Deploying:
+			item.Detail = t.Status.Label()
+			v.Running = append(v.Running, item)
+		case tickets.Paused:
+			// Limite d'usage de Claude : il reprendra seul, pas une erreur.
+			item.Detail = "En pause — reprise vers " + usagelimit.Clock(t.ResumeAt)
+			v.Running = append(v.Running, item)
+		case tickets.Queued:
 			item.Detail = t.Status.Label()
 			v.Running = append(v.Running, item)
 		case tickets.PlanReady, tickets.Review:
@@ -162,6 +172,15 @@ func buildSidebar(now time.Time, tasks []notes.Task, active, failed []webapp.Job
 		v.Errors = v.Errors[:sidebarMax]
 	}
 	return v
+}
+
+// claudePause : l'heure de fin de la limite d'usage de Claude en cours ("" :
+// pas de pause).
+func (s *Server) claudePause() string {
+	if until, ok := s.ClaudeLimits.Until(); ok {
+		return usagelimit.Clock(until)
+	}
+	return ""
 }
 
 // infraAlertAfter : une erreur de réplication ou de sauvegarde n'est

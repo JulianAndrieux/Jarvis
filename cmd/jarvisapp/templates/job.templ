@@ -264,6 +264,12 @@ templ JobFragment(job webapp.Job, view ResultView) {
 			@persistedNote(job.ID)
 			<a class="button" href={ templ.SafeURL("/documents/" + job.ID) }>Ouvrir le document →</a>
 		</div>
+	} else if job.Generated {
+		<div id={ "job-" + job.ID } class="card">
+			<p class="status-done">🤖 Créé par l'assistant — <strong>{ job.Filename }</strong></p>
+			<p class="muted">Fichier produit par Jarvis : stocké, sans extraction de données.</p>
+			<a class="button" href={ templ.SafeURL("/documents/" + job.ID) }>Ouvrir →</a>
+		</div>
 	} else if fileFamily(job) == formats.Other {
 		<div id={ "job-" + job.ID } class="card">
 			<p class="status-done">Stocké — <strong>{ job.Filename }</strong> <span class="muted">({ HumanSize(job.Size) })</span></p>

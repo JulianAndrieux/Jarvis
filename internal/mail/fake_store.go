@@ -169,6 +169,13 @@ func (s *FakeStore) SetPaid(ctx context.Context, id string, paid bool, at time.T
 	return s.update(id, func(m *Mail) { m.Paid, m.PaidAt = paid, at })
 }
 
+func (s *FakeStore) AddDraft(ctx context.Context, id string, d Draft) error {
+	return s.update(id, func(m *Mail) {
+		// Copie : une tranche lue plus tôt par Get ne change pas.
+		m.Drafts = append(append([]Draft(nil), m.Drafts...), d)
+	})
+}
+
 // update applique f à un email de cet environnement ; inconnu : erreur.
 func (s *FakeStore) update(id string, f func(*Mail)) error {
 	if err := s.ensure(); err != nil {

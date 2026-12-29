@@ -15,6 +15,8 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 // Request : une réponse à préparer — les consignes, la conversation et les
@@ -23,6 +25,32 @@ type Request struct {
 	System string
 	Prompt string
 	Tools  []mcp.Tool
+	// Web : les outils web intégrés du moteur (WebSearch, WebFetch de
+	// Claude Code) sont offerts pour cette réponse — seulement quand
+	// l'utilisateur l'a autorisé pour la question.
+	Web bool
+	// OnStep : le moteur y note ce que ses outils intégrés ont fait (les
+	// outils de Jarvis notent eux-mêmes leurs étapes) ; nil accepté.
+	OnStep func(Step)
+}
+
+// ErrWebUnavailable : le web est demandé mais le modèle en vigueur ne peut
+// pas le lire (modèle local, --assistant-web=false).
+var ErrWebUnavailable = errors.New("assistant: le web n'est pas disponible pour ce modèle")
+
+// Question : une question de l'utilisateur, ses fichiers joints, et s'il
+// autorise le web pour elle seule.
+type Question struct {
+	Text        string
+	Attachments []Attachment
+	Web         bool
+}
+
+// WebAvailable : le modèle en vigueur pour la portée du contexte peut lire
+// le web (la case « autoriser le web » est proposée).
+func (s *Service) WebAvailable(ctx context.Context) bool {
+	opt, err := s.ModelChoice(ctx)
+	return err == nil && opt.Web
 }
 
 // Reply : la réponse du modèle.
@@ -56,6 +84,9 @@ type Service struct {
 	// DefaultScope : la portée quand le contexte n'en porte pas (choix de
 	// câblage, comme pour les autres services).
 	DefaultScope tenancy.Scope
+	// Limits, si non-nil, note la pause quand Claude atteint sa limite
+	// d'usage (bandeau de la page Assistant, barre latérale).
+	Limits *usagelimit.Tracker
 	// Settings : les réglages par user et par environnement (nil : toujours
 	// ModeImmediate).
 	Settings SettingsStore
@@ -66,11 +97,37 @@ type Service struct {
 	// sans choix). DefaultModel : celui d'un user qui n'a rien choisi.
 	Models       []ModelOption
 	DefaultModel string
+<<<<<<< HEAD
 	// Projects, s'il est donné, permet d'ouvrir une conversation dans un
 	// projet (consignes du projet, recherches limitées au projet).
 	Projects *projects.Service
+=======
+	// Documents : de quoi relire un document joint (nil : pas de relance
+	// automatique à la fin d'un traitement). ResumeRetry : l'attente entre
+	// deux essais de relance pendant qu'une réponse est en préparation (0 :
+	// 30 s).
+	Documents   DocumentLookup
+	ResumeRetry time.Duration
+>>>>>>> main
 
-	wg sync.WaitGroup
+	wg inflight
+	// waiting : les conversations à relancer quand un document joint aura
+	// fini son traitement, par identifiant de document — en mémoire (un
+	// redémarrage les perd ; les traitements interrompus sont de toute
+	// façon marqués en échec).
+	waitMu  sync.Mutex
+	waiting map[string][]waiter
+}
+
+// DocumentLookup : relire un document (*webapp.JobManager).
+type DocumentLookup interface {
+	Get(ctx context.Context, id string) (webapp.Job, bool, error)
+}
+
+// waiter : une conversation qui attend la fin du traitement d'un document.
+type waiter struct {
+	scope            tenancy.Scope
+	convID, filename string
 }
 
 // ModelOptions : les modèles proposés (vide : pas de choix).
@@ -231,10 +288,18 @@ func (s *Service) Delete(ctx context.Context, id string) error { return s.db(ctx
 // MaxQuestion : longueur maximale d'une question.
 const MaxQuestion = 20000
 
-func cleanQuestion(text string) (string, error) {
+// cleanQuestion : une question vide n'est acceptée qu'avec des fichiers
+// joints (attachments), elle devient DefaultAttachmentQuestion.
+func cleanQuestion(text string, attachments int) (string, error) {
 	text = strings.TrimSpace(text)
+	if text == "" && attachments > 0 {
+		text = DefaultAttachmentQuestion
+	}
 	if text == "" {
 		return "", errors.New("la question est vide")
+	}
+	if attachments > MaxAttachments {
+		return "", fmt.Errorf("%d fichiers au plus par question", MaxAttachments)
 	}
 	if len([]rune(text)) > MaxQuestion {
 		return "", fmt.Errorf("la question dépasse %d caractères", MaxQuestion)
@@ -258,6 +323,7 @@ func titleOf(text string) string {
 
 // Start ouvre une conversation sur une première question.
 func (s *Service) Start(ctx context.Context, text string) (Conversation, error) {
+<<<<<<< HEAD
 	return s.StartInProject(ctx, "", text)
 }
 
@@ -279,17 +345,48 @@ func (s *Service) StartInProject(ctx context.Context, projectID, text string) (C
 		} else if !ok {
 			return Conversation{}, fmt.Errorf("%w : projet %s", projects.ErrNotFound, projectID)
 		}
+=======
+	return s.StartWith(ctx, text, nil)
+}
+
+// StartWith ouvre une conversation sur une première question accompagnée
+// de fichiers joints (déjà importés dans Documents). Sans texte, le titre
+// est le nom du premier fichier.
+func (s *Service) StartWith(ctx context.Context, text string, att []Attachment) (Conversation, error) {
+	return s.StartQuestion(ctx, Question{Text: text, Attachments: att})
+}
+
+// StartQuestion ouvre une conversation sur une question. Le web demandé
+// alors que le modèle ne peut pas le lire : ErrWebUnavailable, rien n'est
+// créé.
+func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, error) {
+	text, att := q.Text, q.Attachments
+	if q.Web && !s.WebAvailable(ctx) {
+		return Conversation{}, ErrWebUnavailable
+	}
+	title := text
+	text, err := cleanQuestion(text, len(att))
+	if err != nil {
+		return Conversation{}, err
+	}
+	if strings.TrimSpace(title) == "" && len(att) > 0 {
+		title = att[0].Filename
+>>>>>>> main
 	}
 	id, err := newID()
 	if err != nil {
 		return Conversation{}, err
 	}
 	now := s.now()
+<<<<<<< HEAD
 	c := Conversation{ID: id, Title: titleOf(text), ProjectID: projectID, CreatedAt: now, UpdatedAt: now}
+=======
+	c := Conversation{ID: id, Title: titleOf(title), CreatedAt: now, UpdatedAt: now}
+>>>>>>> main
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
-	if err := s.Ask(ctx, c.ID, text); err != nil {
+	if err := s.AskQuestion(ctx, c.ID, Question{Text: text, Attachments: att, Web: q.Web}); err != nil {
 		return Conversation{}, err
 	}
 	return c, nil
@@ -298,24 +395,212 @@ func (s *Service) StartInProject(ctx context.Context, projectID, text string) (C
 // Ask enregistre une question et prépare la réponse en arrière-plan.
 // ErrBusy si une réponse est déjà en préparation dans cette conversation.
 func (s *Service) Ask(ctx context.Context, id, text string) error {
-	text, err := cleanQuestion(text)
+	return s.AskWith(ctx, id, text, nil)
+}
+
+// AskWith : Ask, avec des fichiers joints. Un document encore en
+// traitement est surveillé : la conversation sera relancée une fois quand
+// il sera prêt (DocumentFinished).
+func (s *Service) AskWith(ctx context.Context, id, text string, att []Attachment) error {
+	return s.AskQuestion(ctx, id, Question{Text: text, Attachments: att})
+}
+
+// AskQuestion : AskWith, avec l'autorisation du web pour cette question
+// seulement (ErrWebUnavailable si le modèle ne peut pas le lire : rien
+// n'est ajouté).
+func (s *Service) AskQuestion(ctx context.Context, id string, q Question) error {
+	text, att := q.Text, q.Attachments
+	text, err := cleanQuestion(text, len(att))
 	if err != nil {
 		return err
 	}
 	if s.Runner == nil && len(s.Models) == 0 {
 		return errors.New("assistant: aucun modèle configuré")
 	}
+	if q.Web && !s.WebAvailable(ctx) {
+		return ErrWebUnavailable
+	}
 	scope := s.scope(ctx)
 	now := s.now()
-	if err := s.Store.For(scope).Begin(ctx, id, Message{Role: RoleUser, Text: text, At: now}, now.Add(-s.BusyLimit())); err != nil {
+	msg := Message{Role: RoleUser, Text: text, At: now, Attachments: att, Web: q.Web}
+	if err := s.Store.For(scope).Begin(ctx, id, msg, now.Add(-s.BusyLimit())); err != nil {
 		return err
 	}
-	s.wg.Add(1)
+	s.watch(scope, id, att)
+	s.wg.Add()
 	go func() {
 		defer s.wg.Done()
 		s.answer(scope, id)
 	}()
 	return nil
+}
+
+func (s *Service) resumeRetry() time.Duration {
+	if s.ResumeRetry > 0 {
+		return s.ResumeRetry
+	}
+	return 30 * time.Second
+}
+
+// watch inscrit l'attente des documents joints encore en traitement, puis
+// relit chacun : celui qui a fini entre-temps (avant que l'attente soit
+// inscrite, donc sans DocumentFinished à venir) relance aussitôt.
+func (s *Service) watch(scope tenancy.Scope, convID string, att []Attachment) {
+	if s.Documents == nil {
+		return
+	}
+	for _, a := range att {
+		if !processing(a.Status) {
+			continue
+		}
+		w := waiter{scope: scope, convID: convID, filename: a.Filename}
+		if !s.addWaiter(a.DocID, w) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(tenancy.WithScope(context.Background(), scope), 15*time.Second)
+		j, ok, err := s.Documents.Get(ctx, a.DocID)
+		cancel()
+		switch {
+		case err != nil:
+			s.logf("assistant: document joint %s illisible : %v", a.DocID, err)
+		case !ok:
+			s.takeWaiter(a.DocID, w)
+		case !processing(string(j.Status)) && s.takeWaiter(a.DocID, w):
+			s.wg.Add()
+			go func() {
+				defer s.wg.Done()
+				s.resume(w, j)
+			}()
+		}
+	}
+}
+
+// addWaiter inscrit w, sauf si la même conversation attend déjà ce document.
+func (s *Service) addWaiter(docID string, w waiter) bool {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	for _, o := range s.waiting[docID] {
+		if o.convID == w.convID && o.scope.Env == w.scope.Env {
+			return false
+		}
+	}
+	if s.waiting == nil {
+		s.waiting = map[string][]waiter{}
+	}
+	s.waiting[docID] = append(s.waiting[docID], w)
+	return true
+}
+
+// takeWaiter retire w ; false : il n'attendait plus (déjà relancé).
+func (s *Service) takeWaiter(docID string, w waiter) bool {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	list := s.waiting[docID]
+	for i, o := range list {
+		if o.convID == w.convID && o.scope.Env == w.scope.Env {
+			s.waiting[docID] = append(list[:i:i], list[i+1:]...)
+			if len(s.waiting[docID]) == 0 {
+				delete(s.waiting, docID)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// DocumentFinished : un document a fini son traitement (JobManager.OnFinish).
+// Chaque conversation qui l'attendait — dans son environnement — est
+// relancée une fois.
+func (s *Service) DocumentFinished(job webapp.Job) {
+	s.waitMu.Lock()
+	var ready, keep []waiter
+	for _, w := range s.waiting[job.ID] {
+		if job.Env == "" || w.scope.Env == job.Env {
+			ready = append(ready, w)
+		} else {
+			keep = append(keep, w)
+		}
+	}
+	if len(keep) > 0 {
+		s.waiting[job.ID] = keep
+	} else {
+		delete(s.waiting, job.ID)
+	}
+	s.waitMu.Unlock()
+	for _, w := range ready {
+		s.wg.Add()
+		go func() {
+			defer s.wg.Done()
+			s.resume(w, job)
+		}()
+	}
+}
+
+// resume relance la conversation de w : un message de Jarvis (Auto) dit que
+// le document est prêt, et l'assistant complète sa réponse. Une réponse en
+// préparation est attendue ; une question posée après la fin du traitement
+// rend la relance inutile.
+func (s *Service) resume(w waiter, job webapp.Job) {
+	store := s.Store.For(w.scope)
+	base := tenancy.WithScope(context.Background(), w.scope)
+	deadline := time.Now().Add(s.BusyLimit())
+	for {
+		ctx, cancel := context.WithTimeout(base, 15*time.Second)
+		conv, ok, err := store.Get(ctx, w.convID)
+		cancel()
+		if err != nil {
+			s.logf("assistant: relance de %s : %v", w.convID, err)
+			return
+		}
+		if !ok {
+			s.logf("assistant: relance de %s : conversation supprimée", w.convID)
+			return
+		}
+		if last, found := lastQuestion(conv); found && !job.FinishedAt.IsZero() && !last.At.Before(job.FinishedAt) {
+			return
+		}
+		name := job.Filename
+		if name == "" {
+			name = w.filename
+		}
+		now := s.now()
+		msg := Message{Role: RoleUser, Auto: true, At: now,
+			Text:        fmt.Sprintf("(relance automatique) Le traitement de « %s » est terminé (%s). Relis-le avec read_document et complète ta réponse précédente.", name, StatusLabel(string(job.Status))),
+			Attachments: []Attachment{{DocID: job.ID, Filename: name, Format: job.Format, Status: string(job.Status)}}}
+		ctx, cancel = context.WithTimeout(base, 15*time.Second)
+		err = store.Begin(ctx, w.convID, msg, now.Add(-s.BusyLimit()))
+		cancel()
+		switch {
+		case err == nil:
+			s.answer(w.scope, w.convID)
+			return
+		case errors.Is(err, ErrBusy) && time.Now().Before(deadline):
+			time.Sleep(s.resumeRetry())
+		default:
+			s.logf("assistant: relance de %s : %v", w.convID, err)
+			return
+		}
+	}
+}
+
+// lastQuestion : la dernière question de l'utilisateur.
+func lastQuestion(c Conversation) (Message, bool) {
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		if c.Messages[i].Role == RoleUser {
+			return c.Messages[i], true
+		}
+	}
+	return Message{}, false
+}
+
+// hasAttachments : un message de la conversation porte des fichiers joints.
+func hasAttachments(c Conversation) bool {
+	for _, m := range c.Messages {
+		if len(m.Attachments) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // StartFor ouvre une conversation vide dans la portée donnée, liée à une
@@ -339,7 +624,7 @@ func (s *Service) StartFor(ctx context.Context, scope tenancy.Scope, title, sche
 // *DeferredError si l'exécution est à reporter. ErrBusy si une réponse est
 // déjà en préparation.
 func (s *Service) AskAndWait(ctx context.Context, scope tenancy.Scope, id, text string) (Message, error) {
-	text, err := cleanQuestion(text)
+	text, err := cleanQuestion(text, 0)
 	if err != nil {
 		return Message{}, err
 	}
@@ -368,6 +653,26 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 		system = s.Instructions()
 	}
 	system = Instructions(system, s.now())
+	// Fichiers joints dans la conversation : comment les lire, et quoi
+	// faire d'un document encore en traitement.
+	gctx, gcancel := context.WithTimeout(base, 15*time.Second)
+	conv, convOK, convErr := store.Get(gctx, id)
+	gcancel()
+	convOK = convOK && convErr == nil
+	if convOK && hasAttachments(conv) {
+		if s.Documents != nil {
+			system += "\n\n" + AttachmentNotice
+		} else {
+			system += "\n\n" + AttachmentNoticeNoResume
+		}
+	}
+	// Le web : seulement si l'utilisateur l'a autorisé pour la dernière
+	// question — jamais pour une relance automatique (ni, sans case, pour
+	// une consigne planifiée).
+	wantWeb := false
+	if last, found := lastQuestion(conv); convOK && found {
+		wantWeb = last.Web && !last.Auto
+	}
 
 	// L'origine des modifications de cette réponse : l'assistant, cette
 	// réponse, et — en mode validation — à valider explicitement.
@@ -382,6 +687,10 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
 	opt, optErr := s.modelFor(mctx, scope)
 	mcancel()
+	web := wantWeb && optErr == nil && opt.Web
+	if web {
+		system += "\n\n" + WebNotice
+	}
 
 	// Le projet de la conversation : ses consignes, et la limite des
 	// recherches.
@@ -411,13 +720,21 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	var reply Reply
 	err := optErr
 	if err == nil {
+<<<<<<< HEAD
 		reply, err = s.run(base, scope, origin, ps, store, opt.Runner, id, system, record)
+=======
+		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, web, record)
+>>>>>>> main
 	}
 
 	mu.Lock()
-	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label}
+	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label, Web: web}
 	mu.Unlock()
+	le, limited := usagelimit.As(err)
 	switch {
+	case limited:
+		msg.Error, msg.Limited = usagelimit.Message(le, s.now()), true
+		s.Limits.Pause(usagelimit.ResumeAt(le, s.now()))
 	case err != nil:
 		msg.Error = err.Error()
 	case strings.TrimSpace(reply.Text) == "":
@@ -463,7 +780,11 @@ func (s *Service) projectContext(ctx context.Context, store Store, id string, lo
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
+<<<<<<< HEAD
 func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, ps *ProjectScope, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
+=======
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, web bool, record func(Step)) (reply Reply, err error) {
+>>>>>>> main
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -497,7 +818,7 @@ func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.
 			return call(ctx, raw)
 		}
 	}
-	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
+	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools, Web: web, OnStep: record})
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return Reply{}, fmt.Errorf("réponse arrêtée après %s", s.timeout())
 	}

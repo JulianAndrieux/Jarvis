@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/filegen"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
@@ -22,15 +24,30 @@ import (
 //
 // Ce qui n'y est pas, délibérément : supprimer quoi que ce soit, créer un
 // ticket (un ticket fait écrire du code et le déploie — un email piégé lu
-// par l'assistant ne doit jamais pouvoir en créer un), envoyer un email,
-// payer, et tout accès au réseau. Chaque action offerte se défait depuis
-// l'interface.
+// par l'assistant ne doit jamais pouvoir en créer un), envoyer un email
+// (préparer un brouillon de réponse à l'expéditeur : oui ; l'envoyer :
+// jamais — Jarvis n'a pas de SMTP), payer, et tout accès au réseau. Chaque
+// action offerte se défait depuis l'interface (un brouillon se supprime
+// depuis la messagerie ; un fichier créé, depuis Documents). Créer un
+// fichier (create_file) est fait localement : rien ne sort de la machine.
 type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
 	Jobs  *webapp.JobManager
+	// Calendar : les agendas lus en mémoire (internal/calendar) ; nil :
+	// pas d'outil d'agenda. Réservé au propriétaire de l'instance.
+	Calendar CalendarReader
+	// Files fabrique les fichiers créés par l'assistant (tableur,
+	// document) ; nil, ou sans Jobs : pas d'outil create_file.
+	Files *filegen.Maker
 	// Now : horloge (nil : time.Now).
 	Now func() time.Time
+}
+
+// CalendarReader : ce que l'assistant lit d'un agenda (calendar.Service).
+type CalendarReader interface {
+	Between(from, to time.Time) []calendar.Event
+	Configured() bool
 }
 
 const (
@@ -52,6 +69,8 @@ func (t *Toolbox) now() time.Time {
 type outcome struct {
 	summary string
 	link    string
+	// download : l'adresse de téléchargement d'un fichier créé.
+	download string
 }
 
 type toolDef struct {
@@ -97,7 +116,7 @@ func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
 				record(step)
 				return "", err
 			}
-			step.Summary, step.Link = oc.summary, oc.link
+			step.Summary, step.Link, step.Download = oc.summary, oc.link, oc.download
 			if org, _ := changes.OriginFrom(ctx); d.action && org.Hold {
 				if d.direct {
 					res = map[string]any{"applied_now": true, "result": res}
@@ -132,13 +151,19 @@ func (t *Toolbox) defs() []toolDef {
 		defs = append(defs, t.taskTools()...)
 		defs = append(defs, t.noteTools()...)
 	}
+	if t.Files != nil && t.Jobs != nil {
+		defs = append(defs, t.fileTools()...)
+	}
+	if t.Calendar != nil {
+		defs = append(defs, t.calendarTools()...)
+	}
 	return defs
 }
 
 // ToolNames : les noms de tous les outils (pour décrire l'assistant dans
 // l'onglet Agents).
 func ToolNames() []string {
-	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}}
+	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}, Files: &filegen.Maker{}}
 	var out []string
 	for _, tool := range all.Tools(func(Step) {}) {
 		out = append(out, tool.Name)
@@ -347,7 +372,7 @@ func (t *Toolbox) documentTools() []toolDef {
 		},
 		{
 			name: "read_document",
-			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset).",
+			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset). Un document encore en traitement rend processing: true et le texte déjà lu (text_partial).",
 			props: map[string]any{
 				"id":     str("Identifiant du document."),
 				"offset": integer("Caractère où commencer le texte (0 par défaut)."),
@@ -382,6 +407,22 @@ func (t *Toolbox) documentTools() []toolDef {
 					if text == "" {
 						text = j.Result.SearchText
 					}
+				}
+				// Encore en traitement (un fichier tout juste joint) : le
+				// texte déjà lu — natif dès le triage, OCR au fil de l'eau.
+				if j.Status == webapp.StatusPending || j.Status == webapp.StatusRunning {
+					out["processing"] = true
+					if j.Progress != nil {
+						out["processing_stage"] = string(j.Progress.Stage)
+					}
+				}
+				if text == "" && j.Result == nil && j.Progress != nil && len(j.Progress.Pages) > 0 {
+					pages := make([]string, 0, len(j.Progress.Pages))
+					for _, p := range j.Progress.Pages {
+						pages = append(pages, p.Text)
+					}
+					text = strings.Join(pages, "\n\n")
+					out["text_partial"] = true
 				}
 				part, total, more := window(text, in.Offset)
 				out["text"], out["text_chars"], out["more_text"] = part, total, more
@@ -731,6 +772,45 @@ func (t *Toolbox) mailTools() []toolDef {
 				return map[string]any{"ok": true}, outcome{summary: "Marqué payé : " + clip(m.Subject, 80), link: "/emails/" + m.ID}, nil
 			},
 		},
+		{
+			// Le destinataire n'est pas un argument : c'est toujours
+			// l'expéditeur d'origine. Rien n'est envoyé (pas de SMTP).
+			name: "draft_email_reply", action: true, direct: true,
+			desc: "Prépare un brouillon de réponse à un email : Jarvis le dépose dans le dossier Brouillons de la boîte de l'utilisateur, en réponse à l'expéditeur, et le garde dans Jarvis. Rien n'est jamais envoyé : l'utilisateur relit et envoie lui-même. text : le corps de la réponse seulement (sans objet, sans en-têtes, sans citer l'email : Jarvis ajoute la citation).",
+			props: map[string]any{
+				"id":   str("Identifiant de l'email auquel répondre."),
+				"text": str("Le texte complet de la réponse."),
+			},
+			required: []string{"id", "text"},
+			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
+				var in struct {
+					ID   string `json:"id"`
+					Text string `json:"text"`
+				}
+				if err := args(raw, &in); err != nil {
+					return nil, outcome{}, err
+				}
+				m, err := t.mailOf(ctx, in.ID)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				meta := mail.Draft{By: changes.ByAssistant}
+				if org, ok := changes.OriginFrom(ctx); ok {
+					meta.Ref = org.Ref
+				}
+				d, err := t.Mail.PrepareReply(ctx, m.ID, in.Text, meta)
+				if err != nil {
+					if d.ID != "" {
+						return nil, outcome{}, fmt.Errorf("brouillon gardé dans Jarvis mais pas déposé dans la boîte : %w", err)
+					}
+					return nil, outcome{}, err
+				}
+				return map[string]any{"draft_id": d.ID, "to": d.To.Email, "subject": d.Subject, "mailbox": d.Mailbox,
+						"in_mailbox": d.InMailbox, "sent": false,
+						"note": "Brouillon déposé, pas envoyé : l'utilisateur le relit et l'envoie lui-même."},
+					outcome{summary: "Brouillon de réponse préparé : " + clip(m.Subject, 80), link: "/emails/" + m.ID}, nil
+			},
+		},
 	}
 }
 
@@ -807,11 +887,15 @@ func (t *Toolbox) taskTools() []toolDef {
 				if truncated {
 					out = out[:200]
 				}
+<<<<<<< HEAD
 				res := map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}
 				if limited {
 					res["project"] = ps.Name
 				}
 				return res, outcome{summary: fmt.Sprintf("Tâches : %d%s", len(out), inProject(ps, limited)), link: "/tasks"}, nil
+=======
+				return map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}, outcome{summary: fmt.Sprintf("Tâches : %d", len(out)), link: "/notes#a-faire"}, nil
+>>>>>>> main
 			},
 		},
 		{
@@ -849,7 +933,7 @@ func (t *Toolbox) taskTools() []toolDef {
 				if task.Due != "" {
 					summary += " (" + task.Due + ")"
 				}
-				return map[string]any{"task": taskOf(task)}, outcome{summary: summary, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(task)}, outcome{summary: summary, link: "/notes#a-faire"}, nil
 			},
 		},
 		{
@@ -890,7 +974,7 @@ func (t *Toolbox) taskTools() []toolDef {
 				if err != nil {
 					return nil, outcome{}, err
 				}
-				return map[string]any{"task": taskOf(saved)}, outcome{summary: "Tâche modifiée : " + saved.Title, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(saved)}, outcome{summary: "Tâche modifiée : " + saved.Title, link: "/notes#a-faire"}, nil
 			},
 		},
 		{
@@ -914,7 +998,7 @@ func (t *Toolbox) taskTools() []toolDef {
 						return nil, outcome{}, err
 					}
 				}
-				return map[string]any{"task": taskOf(task)}, outcome{summary: "Tâche faite : " + task.Title, link: "/tasks"}, nil
+				return map[string]any{"task": taskOf(task)}, outcome{summary: "Tâche faite : " + task.Title, link: "/notes#a-faire"}, nil
 			},
 		},
 	}

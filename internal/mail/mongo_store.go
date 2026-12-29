@@ -242,6 +242,20 @@ func (s *MongoStore) SetPaid(ctx context.Context, id string, paid bool, at time.
 	return s.set(ctx, id, "paiement", bson.M{"paid": paid, "paid_at": at})
 }
 
+func (s *MongoStore) AddDraft(ctx context.Context, id string, d Draft) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	res, err := s.Mails.UpdateOne(ctx, s.key(id), bson.M{"$push": bson.M{"drafts": d}})
+	if err != nil {
+		return fmt.Errorf("mail: brouillon de %s: %w", id, err)
+	}
+	if res.MatchedCount == 0 {
+		return fmt.Errorf("mail: email %s introuvable", id)
+	}
+	return nil
+}
+
 // set : $set de fields sur un email de cet environnement ; inconnu :
 // erreur.
 func (s *MongoStore) set(ctx context.Context, id, what string, fields bson.M) error {

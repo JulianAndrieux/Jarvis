@@ -128,6 +128,10 @@ type Job struct {
 	// OCRPages : nombre de pages sans texte natif (scans) que seul le
 	// traitement IA (VLM) saurait lire. 0 après un traitement complet.
 	OCRPages int
+	// Generated : le fichier a été produit par Jarvis (créé par
+	// l'assistant, CreateGenerated) — stocké seulement, ni classification
+	// ni extraction. Fixé à la création, jamais écrit par Update.
+	Generated bool
 }
 
 // ErrNoThumbnail : le fichier n'a pas de miniature (fichier seulement

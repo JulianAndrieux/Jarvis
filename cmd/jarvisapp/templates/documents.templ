@@ -27,6 +27,8 @@ type DocumentRow struct {
 	// grille mêle plusieurs dossiers (recherche) ; vide sinon.
 	FolderPath string
 	FolderID   string
+	// Generated : fichier créé par l'assistant (pastille 🤖).
+	Generated bool
 }
 
 // FolderOption : un dossier proposé dans une liste de choix (déplacer).
@@ -73,6 +75,18 @@ type DocumentsView struct {
 	// FolderAICount : documents indexés du dossier courant (sous-dossiers
 	// compris), que le bouton « Traiter avec l'IA » mettrait en file.
 	FolderAICount int
+	// Assistant : l'assistant est actif (lien « Demander à l'assistant »,
+	// dont les fichiers joints iront dans le dossier courant).
+	Assistant bool
+}
+
+// assistantHref : l'assistant, avec le dossier courant comme destination
+// des fichiers joints.
+func assistantHref(path string) string {
+	if path == "" || path == "/" {
+		return "/assistant"
+	}
+	return "/assistant?folder=" + url.QueryEscape(path)
 }
 
 // FolderAIConfirm : la confirmation avant de traiter tout un dossier.
@@ -213,7 +227,12 @@ templ DocumentsPage(v DocumentsView) {
 		<div class="page-wide">
 			<div class="page-title">
 				<h2>Documents</h2>
-				<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
+				<span>
+					if v.Assistant {
+						<a class="button" href={ templ.SafeURL(assistantHref(currentPath(v))) }>🤖 Demander à l'assistant</a>
+					}
+					<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
+				</span>
 			</div>
 			if v.Folders {
 				<div class="library">
@@ -450,6 +469,9 @@ templ documentCard(d DocumentRow, deletable bool) {
 		<div class="doc-card-body">
 			<div class="doc-name" title={ d.Filename }>{ d.Filename }</div>
 			<div class="doc-meta">
+				if d.Generated {
+					<span class="chip" title="Créé par l'assistant">🤖 créé</span>
+				}
 				if d.DocType != "" {
 					<span class="chip chip-type">{ d.DocType }</span>
 				}
@@ -626,6 +648,12 @@ templ DocumentPanel(job webapp.Job, view ResultView, docTypes []string) {
 					<p class="muted">Priorité basse : passe après les imports normaux et le tri des emails.</p>
 				</div>
 			}
+			if job.Generated {
+				<div class="card generated-notice">
+					<p>🤖 <strong>Créé par l'assistant</strong> : fichier produit par Jarvis, sans extraction de données.</p>
+					<a class="button" href={ templ.SafeURL("/documents/" + job.ID + "/original") }>⬇ Télécharger { job.Filename }</a>
+				</div>
+			}
 			// Hors des onglets : visible dès l'ouverture du document.
 			<div class="card" id="comment-section">
 				@CommentForm(job.ID, job.Comment, false)
@@ -699,6 +727,8 @@ templ panelHeader(job webapp.Job, view ResultView) {
 templ dataTab(job webapp.Job, view ResultView) {
 	if fileFamily(job) == formats.Other && job.Status == webapp.StatusDone {
 		<p class="muted">Fichier stocké tel quel : pas d'aperçu ni d'extraction de données pour ce type de fichier. Il reste téléchargeable et retrouvable par son nom et ses tags.</p>
+	} else if job.Generated {
+		<p class="muted">Fichier créé par l'assistant : pas d'extraction de données. Son texte est cherchable depuis Documents.</p>
 	} else if job.Status == webapp.StatusFailed {
 		<div class="error-box">{ job.Err }</div>
 	} else if job.Status == webapp.StatusIndexed {

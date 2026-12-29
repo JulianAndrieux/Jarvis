@@ -104,6 +104,31 @@ func TestChangeset_InvisibleJusquAuCommit(t *testing.T) {
 	}
 }
 
+// Archiver une note est une modification comme une autre : archivée pour
+// moi tout de suite (elle quitte ma page), pour les autres au commit.
+func TestChangeset_ArchivageEnAttente(t *testing.T) {
+	f := newCS(t)
+	n, err := f.autre.NewNote(f.ctxAutr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.moi.ArchiveNote(f.ctxMoi, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := f.moi.DB(f.ctxMoi).ListNotes(f.ctxMoi, NoteQuery{HideArchived: true}); len(active) != 0 {
+		t.Errorf("mes notes actives = %+v, veut aucune", active)
+	}
+	if theirs, _, _ := f.base.For(scopeOf(f.ctxAutr)).GetNote(f.ctxAutr, n.ID); theirs.Archived {
+		t.Error("l'archivage en attente est déjà visible des autres")
+	}
+	if res, err := f.commit.Commit(f.ctxMoi, scopeOf(f.ctxMoi)); err != nil || len(res.Conflicts) != 0 {
+		t.Fatalf("commit = %+v, %v", res, err)
+	}
+	if theirs, _, _ := f.base.For(scopeOf(f.ctxAutr)).GetNote(f.ctxAutr, n.ID); !theirs.Archived || theirs.ArchivedAt.IsZero() {
+		t.Errorf("après commit = %+v, veut archivée", theirs)
+	}
+}
+
 // Une note créée en attente n'existe que pour moi, y compris dans les
 // listes et la recherche.
 func TestChangeset_CreationEnAttente(t *testing.T) {
