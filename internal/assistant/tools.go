@@ -887,15 +887,11 @@ func (t *Toolbox) taskTools() []toolDef {
 				if truncated {
 					out = out[:200]
 				}
-<<<<<<< HEAD
 				res := map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}
 				if limited {
 					res["project"] = ps.Name
 				}
-				return res, outcome{summary: fmt.Sprintf("Tâches : %d%s", len(out), inProject(ps, limited)), link: "/tasks"}, nil
-=======
-				return map[string]any{"today": notes.DateOf(t.now()), "tasks": out, "truncated": truncated}, outcome{summary: fmt.Sprintf("Tâches : %d", len(out)), link: "/notes#a-faire"}, nil
->>>>>>> main
+				return res, outcome{summary: fmt.Sprintf("Tâches : %d%s", len(out), inProject(ps, limited)), link: "/notes#a-faire"}, nil
 			},
 		},
 		{

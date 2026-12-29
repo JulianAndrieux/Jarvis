@@ -116,6 +116,7 @@ jetables.
 |--------|------|-------------------------|
 | `internal/webapp` | Documents (jobs) : `JobManager`, file de traitement, indexation, dossiers, miniatures, doublons, overlay du changeset | `Store`, `FolderStore` : fake, Mongo + GridFS |
 | `internal/notes` | Notes en boîtes Markdown, tâches (échéance, priorité, lignes `^`), saisie rapide | `Store` : fake, Mongo |
+| `internal/projects` | Projets : dossiers, emails, notes et tâches rattachés, consignes de l'assistant ; rattachements par le changeset | `Store` : fake, Mongo ; `Overlay`, `Applier` |
 | `internal/mail` | Relève, tri, réponses attendues, paiements, brouillons | `Store` : fake, Mongo |
 | `internal/imap` | Client IMAP4rev1 minimal (EXAMINE, FETCH en PEEK, LIST, APPEND) | — |
 | `internal/calendar` | Agendas ICS en lecture seule (RFC 5545, récurrences, fuseaux), adresses chiffrées, événements gardés en mémoire, visibles du seul propriétaire | `http.Client` (GET https) ; configuration `~/.jarvis/calendar.json` |

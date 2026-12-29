@@ -48,6 +48,8 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      MongoDB Atlas, comme les documents.** Décision explicite de
      l'utilisateur (question posée : Atlas ou disque local), pour la même
      raison de simplicité et un accès futur depuis une app hébergée.
+     **Les projets (`internal/projects`, ticket « Projets ») sont stockés
+     de la même façon** (nom, description, consignes, éléments rattachés).
   4. **Emails (`internal/mail`, jalon 39) : copiés dans MongoDB Atlas**
      (corps en texte, pièces jointes jusqu'à 15 Mo), comme les documents.
      Décision explicite de l'utilisateur (question posée : lus à la
@@ -122,7 +124,9 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      only with Claude »), qui élargit l'exception 5 : celle-ci ne donnait à
      Claude que du code. **Les événements de l'agenda qu'il lit
      (`read_calendar`, ticket « Agenda ») en font partie** (titre, heures,
-     lieu, description). Seul ce que l'assistant va chercher part, pas la
+     lieu, description). **Dans une conversation ouverte dans un projet,
+     le nom, la description et les consignes du projet partent aussi**,
+     avec les consignes de l'assistant (ticket « Projets »). Seul ce que l'assistant va chercher part, pas la
      base entière ; rien ne part tant qu'aucune question n'est posée **ni
      aucune consigne planifiée active** (jalon 58) — une consigne planifiée
      envoie, à son heure et sans geste de l'utilisateur, la même chose
@@ -401,7 +405,7 @@ anciens binaires `cmd/jarvisweb` (upload/suivi) et `cmd/codebrowser`
 Documents · Tickets · Classes · Modèle · Tests · Architecture — renommée au jalon 22,
 Modèle ajouté au jalon 24, Tickets au jalon 26, Architecture au jalon 29 ; depuis
 le jalon 33, deux espaces : l'application — Importer, Documents, Emails (jalon 39), Notes, Tâches,
-Tickets — et l'Admin sous /admin — Agents, Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
+Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
 fusion, et "Atelier de code" pour le détail du navigateur de code/tests
 lui-même (moteurs inchangés par la fusion).
 
@@ -3272,7 +3276,8 @@ décisions : `docs/plan-multi-environnement.md`.
     absent). **Non fait** : répondre aux emails (la boîte est en lecture
     seule), questions sur une base de connaissances au-delà de la recherche
     littérale (le non-goal « pas de RAG » tient toujours), regroupement par
-    projet, comptabilité — les morceaux suivants.
+    projet (fait depuis : ticket « Projets »), comptabilité — les morceaux
+    suivants.
 
 - **Ticket « historique des prix migré vers data-api v2 » : fait.** Le CLOB
   répond désormais 410 à `/prices-history` ; courbes et collecte lisent
@@ -4285,6 +4290,76 @@ décisions : `docs/plan-multi-environnement.md`.
     (un outil de plus aggrave le risque de saturer 8k de contexte).
     CSV : la virgule et le point décimal peuvent mal s'ouvrir dans un
     Excel français (choix assumé, RFC 4180).
+
+- **Ticket « Projets : regrouper documents, emails, notes et tâches avec
+  un contexte pour l'assistant » : fait, testé (contrats Mongo passés sur
+  Atlas), en attente de validation utilisateur.** Inspiré des projets
+  d'Atelier : un projet devient un contexte durable de l'assistant.
+  - **`internal/projects`** (nouveau) : `Project` (nom, description,
+    consignes — 200 / 2 000 / 8 000 caractères —, `Version`), cloisonné
+    par environnement (partagé par ses membres, comme les notes), et
+    `Link` : un élément rattaché (`folder`, `email`, `note`, `task`), une
+    entité à part d'identifiant fixe `<projet>/<genre>/<cible>` (deux users
+    qui rattachent deux éléments ne se gênent jamais au commit) ; un
+    élément peut être dans plusieurs projets ; 1 000 rattachements au plus
+    par projet. Le libellé de l'élément est gardé au rattachement (affiché
+    « supprimé » s'il disparaît). `FakeStore` et `MongoStore` (collections
+    `--projects-collection`, défaut `projects`, et
+    `--project-links-collection`, défaut `project_links` ; `_id` préfixé
+    par l'environnement, index `{env_id, project_id}` et
+    `{env_id, kind, target}`) sous le même contrat, le contrat d'isolation
+    et la norme « aucune méthode sans portée ».
+  - **Ce qui est immédiat** : créer et supprimer un projet (des actions,
+    comme créer un dossier ; supprimer retire ses rattachements, jamais
+    les éléments). **Ce qui passe par le journal et le changeset** :
+    rattacher, détacher (`changes.KindProjectLink`, Create/Delete) et
+    modifier nom, description, consignes (`changes.KindProject`, par
+    champ). `Overlay` rejoue les opérations dans l'ordre (détacher puis
+    rattacher reste juste) ; `Applier` : conflits « projet supprimé
+    entre-temps », « déjà rattaché », « déjà détaché », champ modifié
+    entre-temps — jamais appliqué par-dessus. Onglet Activité : lien vers
+    le projet, « rattaché » / « détaché ».
+  - **Assistant** : `Conversation.ProjectID` (aucune migration). Une
+    conversation ouverte dans un projet reçoit une section « Projet » dans
+    ses consignes (nom, description, consignes de l'utilisateur, ce que le
+    projet regroupe, règle de recherche ; rappel que ces consignes ne
+    lèvent aucune règle de sécurité) ; avec un modèle local, les consignes
+    du projet sont tronquées à 2 000 caractères (contexte de 8k).
+    `search_documents` (dossiers rattachés et leurs sous-dossiers),
+    `search_emails`, `search_notes` et `list_tasks` (tâches rattachées et
+    tâches des notes rattachées) ne cherchent **par défaut que dans le
+    projet** (200 éléments au plus par genre, relus un par un) ; l'argument
+    `everywhere: true` élargit à toute la base. Lectures par identifiant et
+    actions inchangées ; aucun nouvel outil. Un projet supprimé depuis :
+    plus de limite, le modèle en est prévenu. `mail.Query.Matches` exporté
+    (le prédicat de la `FakeStore`, surveillé par le contrat Fake/Mongo)
+    pour filtrer les emails du projet en Go.
+  - **Interface** : onglet **🗂 Projets** (liste avec ce que chaque projet
+    regroupe, création) ; fiche d'un projet (consignes, dossiers avec lien
+    vers Documents, tâches ouvertes dans l'ordre de la todo, derniers
+    emails — 10 —, notes, conversations du projet, « Demander à
+    l'assistant dans ce projet », modification, suppression). Bloc
+    « Projets » (rattacher / détacher) sur la fiche d'un email et la vue
+    d'un dossier ; replié (🗂, chargé à l'ouverture) sous chaque note et
+    chaque tâche de la page Notes. Page Assistant : choix du projet de la
+    nouvelle conversation ; pastille « 🗂 Projet » sur la conversation. Un
+    projet inconnu ou d'un autre environnement : 404, avant tout import de
+    fichier joint. Retour après une action : chemin local seulement.
+  - L'essai à blanc du déploiement et la relecture visuelle écrivent dans
+    `projects_check` / `project_links_check` (test de garde).
+  - **Hors périmètre** : rattacher un document isolé, rattachement
+    automatique de ce que l'assistant crée, outil d'assistant qui rattache,
+    projets pour les consignes planifiées.
+  - Testé : contrats Fake/Mongo et isolation (**Atlas : passés**,
+    `-tags=integration`), changeset (invisible jusqu'au commit, détacher,
+    détacher puis rattacher, conflits, consignes par champ, commit
+    automatique et `Hold`), service et journal, `mail.Query.Matches`,
+    assistant (consignes du projet dans le prompt, recherches limitées et
+    `everywhere`, projet supprimé ou d'un autre environnement), pages et
+    actions (404 entre environnements, rattachement par le changeset
+    jusqu'au commit, fragment, inclusions, échappement, activité).
+    **Non validé** : le vrai Claude face à `everywhere`, et un modèle local
+    avec la section Projet en plus.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

@@ -14,6 +14,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
@@ -77,6 +78,16 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 	if err := s.withSchedules(r, &v); err != nil {
 		return templates.AssistantView{}, err
 	}
+	if s.Projects != nil {
+		list, err := s.Projects.List(r.Context())
+		if err != nil {
+			return templates.AssistantView{}, err
+		}
+		for _, p := range list {
+			v.Projects = append(v.Projects, templates.ProjectOption{ID: p.ID, Label: p.Name})
+		}
+		v.ProjectID = r.URL.Query().Get("project")
+	}
 	return v, nil
 }
 
@@ -105,10 +116,38 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 	if !s.assistantEnabled(w, r) {
 		return
 	}
+	// Un projet inconnu (ou d'un autre environnement) : 404 avant tout
+	// import de fichier joint. Un formulaire multipart est lu ici, borné
+	// comme dans parseAsk (qui ne le relit pas).
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, maxUploadTotal)
+		if perr := r.ParseMultipartForm(32 << 20); perr != nil {
+			http.Error(w, "formulaire invalide : "+perr.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	projectID := strings.TrimSpace(r.FormValue("project_id"))
+	if projectID != "" {
+		if s.Projects == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if _, ok, perr := s.Projects.Get(r.Context(), projectID); perr != nil {
+			serverError(w, perr)
+			return
+		} else if !ok {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	in, status, err := s.parseAsk(w, r)
 	var conv assistant.Conversation
 	if err == nil {
-		conv, err = s.Assistant.StartQuestion(r.Context(), assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web})
+		conv, err = s.Assistant.StartQuestion(r.Context(), assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web, ProjectID: projectID})
+		if errors.Is(err, projects.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	if err != nil {
 		// Refusée (vide, trop longue, fichier refusé, web indisponible) : la
@@ -118,7 +157,7 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 			serverError(w, lerr)
 			return
 		}
-		v.Folder = in.Folder
+		v.Folder, v.ProjectID = in.Folder, projectID
 		renderPage(w, r, status, templates.AssistantPage(v), "assistant")
 		return
 	}
@@ -239,6 +278,14 @@ func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv 
 	t.ClaudePause = s.claudePause()
 	t.Folder = s.currentFolder(r)
 	t.WebAvailable = s.Assistant.WebAvailable(r.Context())
+	if conv.ProjectID != "" {
+		t.ProjectID, t.ProjectName = conv.ProjectID, "(projet supprimé)"
+		if s.Projects != nil {
+			if p, ok, perr := s.Projects.Get(r.Context(), conv.ProjectID); perr == nil && ok {
+				t.ProjectName = p.Name
+			}
+		}
+	}
 	return t, true
 }
 

@@ -80,6 +80,9 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"
+	// Projets : une instance de contrôle ne lit ni n'écrit les vrais.
+	overrides["projects-collection"] = "projects_check"
+	overrides["project-links-collection"] = "project_links_check"
 	overrides["auth-config"] = ""
 	// Adresse publique (ticket « Version iPhone ») : une instance de
 	// contrôle n'est jamais exposée — et l'option exige l'authentification,

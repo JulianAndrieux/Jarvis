@@ -42,6 +42,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
+	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
@@ -71,6 +72,9 @@ type Server struct {
 	Agents *agents.Registry
 	// Notes : prise de notes et todo (jalon 32) ; nil désactive les onglets.
 	Notes *notes.Service
+	// Projects : les projets (dossiers, emails, notes et tâches regroupés,
+	// consignes de l'assistant) ; nil désactive l'onglet.
+	Projects *projects.Service
 	// Mail : la boîte de réception relevée et triée (jalon 39) ; nil
 	// désactive l'onglet.
 	Mail *mail.Service
@@ -250,6 +254,7 @@ func (s *Server) Routes() chi.Router {
 	s.ticketRoutes(r)
 	s.agentRoutes(r)
 	s.notesRoutes(r)
+	s.projectRoutes(r)
 	s.emailRoutes(r)
 	s.calendarRoutes(r)
 	s.marketRoutes(r)

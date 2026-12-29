@@ -141,7 +141,7 @@ func TestProjects_PageShowsWhatIsAttached(t *testing.T) {
 		"Maison", "Travaux de la toiture", "Cite toujours l&#39;artisan.",
 		"/Maison/Toiture", `href="/documents?folder=` + folder + `"`,
 		"Couvreur Dubois", `href="/notes/n1"`,
-		"Rappeler le couvreur", `href="/tasks/t-open"`,
+		"Rappeler le couvreur", `href="/notes#a-faire"`,
 		"Votre facture n° 42", "Dîner samedi ?", `href="/emails/m-facture"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -256,17 +256,17 @@ func TestProjects_ForFragmentAndInclusions(t *testing.T) {
 		t.Errorf("genre inconnu : %d", rec.Code)
 	}
 
-	for path, want := range map[string]string{
-		"/notes/n1":          "/projects/for?kind=note&amp;target=n1",
-		"/tasks/t-open":      "/projects/for?kind=task&amp;target=t-open",
-		"/emails/m-facture":  "/projects/for?kind=email&amp;target=m-facture",
-		"/documents?folder=": "",
+	// Notes et tâches n'ont plus de fiche : le bloc est sur la page des
+	// notes, replié, chargé à l'ouverture.
+	for path, wants := range map[string][]string{
+		"/notes":            {"/projects/for?kind=note&amp;target=n1", "/projects/for?kind=task&amp;target=t-open"},
+		"/emails/m-facture": {"/projects/for?kind=email&amp;target=m-facture"},
 	} {
-		if want == "" {
-			continue
-		}
-		if body := do(f.s, http.MethodGet, path, nil).Body.String(); !strings.Contains(body, want) {
-			t.Errorf("%s ne charge pas le bloc Projets (%s)", path, want)
+		body := do(f.s, http.MethodGet, path, nil).Body.String()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s ne charge pas le bloc Projets (%s)", path, want)
+			}
 		}
 	}
 	folder, _ := f.s.Jobs.EnsureFolderPath(f.ctx, "/Maison")
@@ -379,5 +379,41 @@ func TestActivity_ProjectLinkHref(t *testing.T) {
 	}
 	if got := describeOp(changes.Op{Kind: changes.KindProjectLink, Action: changes.Create}); got != "rattaché" {
 		t.Errorf("description : %q", got)
+	}
+}
+
+// Le bloc « Projets » d'une fiche rattache par /projects/links (projet
+// dans le formulaire) et revient à la fiche.
+func TestProjects_AttachFromItemBlock(t *testing.T) {
+	f := newProjectsServer(t, false)
+	rec := do(f.s, http.MethodPost, "/projects/links", url.Values{"project_id": {f.project.ID}, "kind": {"email"}, "target": {"m-facture"}, "back": {"/emails/m-facture"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/emails/m-facture" {
+		t.Fatalf("rattacher depuis la fiche : %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if l := f.baseLinks(t); len(l) != 1 || l[0].Kind != projects.KindEmail || l[0].Label != "Votre facture n° 42" {
+		t.Errorf("rattachements = %+v", l)
+	}
+	// Rattacher deux fois : sans erreur, sans doublon.
+	do(f.s, http.MethodPost, "/projects/links", url.Values{"project_id": {f.project.ID}, "kind": {"email"}, "target": {"m-facture"}})
+	if l := f.baseLinks(t); len(l) != 1 {
+		t.Errorf("doublon : %+v", l)
+	}
+	if rec := do(f.s, http.MethodPost, "/projects/links", url.Values{"project_id": {"absent"}, "kind": {"email"}, "target": {"m-facture"}}); rec.Code != http.StatusNotFound {
+		t.Errorf("projet inconnu : %d", rec.Code)
+	}
+}
+
+// Un projet inconnu avec un fichier joint : 404 avant tout import.
+func TestProjects_AssistantUnknownProjectImportsNothing(t *testing.T) {
+	s, _, store := newAttachServer(t, &blockingRunner{}, func(ctx context.Context, req assistant.Request) (assistant.Reply, error) {
+		return assistant.Reply{Text: "ok"}, nil
+	})
+	s.Projects = &projects.Service{Store: projects.NewFakeStore(), DefaultScope: tenancy.LocalScope()}
+	rec := serveReq(s, multipartRequest(t, "/assistant", [][2]string{{"text", "?"}, {"project_id", "absent"}}, []upload{{"file", "x.pdf", "%PDF x"}}))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("projet inconnu = %d, veut 404", rec.Code)
+	}
+	if n := countJobs(t, store); n != 0 {
+		t.Errorf("%d documents créés, veut 0", n)
 	}
 }

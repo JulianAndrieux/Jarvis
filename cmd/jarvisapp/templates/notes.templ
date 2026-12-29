@@ -144,6 +144,7 @@ templ noteMeta(it NoteItemView) {
 			<a class="chip" href={ templ.SafeURL("/documents/" + d.ID) }>📄 { d.Name }</a>
 		}
 		<span class="muted">modifiée le { it.Updated }</span>
+		@ProjectsDisclosure("note", it.ID, "/notes#"+noteAnchorID(it.ID))
 	</div>
 }
 
@@ -291,6 +292,7 @@ templ taskRow(t TaskView, back string) {
 		if t.MailID != "" {
 			<a class="chip" href={ templ.SafeURL("/emails/" + t.MailID) }>📧 { t.MailSubject }</a>
 		}
+		@ProjectsDisclosure("task", t.ID, back)
 		<form class="inline-form task-delete" method="post" action={ templ.SafeURL("/tasks/" + t.ID + "/delete") } onsubmit="return confirm('Supprimer cette tâche ?')">
 			<input type="hidden" name="back" value={ back }/>
 			<button type="submit" class="button-ghost" title="Supprimer la tâche">✕</button>

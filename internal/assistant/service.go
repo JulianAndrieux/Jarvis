@@ -44,6 +44,9 @@ type Question struct {
 	Text        string
 	Attachments []Attachment
 	Web         bool
+	// ProjectID : le projet de la conversation, à son ouverture seulement
+	// ("" : aucun ; ignoré pour une question suivante).
+	ProjectID string
 }
 
 // WebAvailable : le modèle en vigueur pour la portée du contexte peut lire
@@ -97,18 +100,15 @@ type Service struct {
 	// sans choix). DefaultModel : celui d'un user qui n'a rien choisi.
 	Models       []ModelOption
 	DefaultModel string
-<<<<<<< HEAD
 	// Projects, s'il est donné, permet d'ouvrir une conversation dans un
 	// projet (consignes du projet, recherches limitées au projet).
 	Projects *projects.Service
-=======
 	// Documents : de quoi relire un document joint (nil : pas de relance
 	// automatique à la fin d'un traitement). ResumeRetry : l'attente entre
 	// deux essais de relance pendant qu'une réponse est en préparation (0 :
 	// 30 s).
 	Documents   DocumentLookup
 	ResumeRetry time.Duration
->>>>>>> main
 
 	wg inflight
 	// waiting : les conversations à relancer quand un document joint aura
@@ -323,29 +323,6 @@ func titleOf(text string) string {
 
 // Start ouvre une conversation sur une première question.
 func (s *Service) Start(ctx context.Context, text string) (Conversation, error) {
-<<<<<<< HEAD
-	return s.StartInProject(ctx, "", text)
-}
-
-// StartInProject ouvre une conversation dans le projet projectID ("" :
-// aucun). Un projet introuvable dans la portée du contexte est refusé
-// (projects.ErrNotFound), sans conversation créée.
-func (s *Service) StartInProject(ctx context.Context, projectID, text string) (Conversation, error) {
-	text, err := cleanQuestion(text)
-	if err != nil {
-		return Conversation{}, err
-	}
-	if projectID != "" {
-		if s.Projects == nil {
-			return Conversation{}, errors.New("assistant: les projets ne sont pas disponibles")
-		}
-		pctx := tenancy.WithScope(ctx, s.scope(ctx))
-		if _, ok, err := s.Projects.DB(pctx).GetProject(pctx, projectID); err != nil {
-			return Conversation{}, err
-		} else if !ok {
-			return Conversation{}, fmt.Errorf("%w : projet %s", projects.ErrNotFound, projectID)
-		}
-=======
 	return s.StartWith(ctx, text, nil)
 }
 
@@ -356,9 +333,17 @@ func (s *Service) StartWith(ctx context.Context, text string, att []Attachment) 
 	return s.StartQuestion(ctx, Question{Text: text, Attachments: att})
 }
 
+// StartInProject ouvre une conversation dans le projet projectID ("" :
+// aucun). Un projet introuvable dans la portée du contexte est refusé
+// (projects.ErrNotFound), sans conversation créée.
+func (s *Service) StartInProject(ctx context.Context, projectID, text string) (Conversation, error) {
+	return s.StartQuestion(ctx, Question{Text: text, ProjectID: projectID})
+}
+
 // StartQuestion ouvre une conversation sur une question. Le web demandé
 // alors que le modèle ne peut pas le lire : ErrWebUnavailable, rien n'est
-// créé.
+// créé. Un projet (Question.ProjectID) introuvable dans la portée du
+// contexte : projects.ErrNotFound, rien n'est créé.
 func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, error) {
 	text, att := q.Text, q.Attachments
 	if q.Web && !s.WebAvailable(ctx) {
@@ -371,18 +356,24 @@ func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, 
 	}
 	if strings.TrimSpace(title) == "" && len(att) > 0 {
 		title = att[0].Filename
->>>>>>> main
+	}
+	if q.ProjectID != "" {
+		if s.Projects == nil {
+			return Conversation{}, errors.New("assistant: les projets ne sont pas disponibles")
+		}
+		pctx := tenancy.WithScope(ctx, s.scope(ctx))
+		if _, ok, err := s.Projects.DB(pctx).GetProject(pctx, q.ProjectID); err != nil {
+			return Conversation{}, err
+		} else if !ok {
+			return Conversation{}, fmt.Errorf("%w : projet %s", projects.ErrNotFound, q.ProjectID)
+		}
 	}
 	id, err := newID()
 	if err != nil {
 		return Conversation{}, err
 	}
 	now := s.now()
-<<<<<<< HEAD
-	c := Conversation{ID: id, Title: titleOf(text), ProjectID: projectID, CreatedAt: now, UpdatedAt: now}
-=======
-	c := Conversation{ID: id, Title: titleOf(title), CreatedAt: now, UpdatedAt: now}
->>>>>>> main
+	c := Conversation{ID: id, Title: titleOf(title), ProjectID: q.ProjectID, CreatedAt: now, UpdatedAt: now}
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
@@ -720,11 +711,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	var reply Reply
 	err := optErr
 	if err == nil {
-<<<<<<< HEAD
-		reply, err = s.run(base, scope, origin, ps, store, opt.Runner, id, system, record)
-=======
-		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, web, record)
->>>>>>> main
+		reply, err = s.run(base, scope, origin, ps, store, opt.Runner, id, system, web, record)
 	}
 
 	mu.Lock()
@@ -780,11 +767,7 @@ func (s *Service) projectContext(ctx context.Context, store Store, id string, lo
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-<<<<<<< HEAD
-func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, ps *ProjectScope, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
-=======
-func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, web bool, record func(Step)) (reply Reply, err error) {
->>>>>>> main
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, ps *ProjectScope, store Store, runner Runner, id, system string, web bool, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)

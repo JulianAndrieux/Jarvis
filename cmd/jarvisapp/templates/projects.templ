@@ -209,6 +209,15 @@ templ ProjectLinksBlock(v ProjectLinksView) {
 	</div>
 }
 
+// ProjectsDisclosure : le bloc « Projets » replié, chargé à la première
+// ouverture (une page de notes en compte un par note et par tâche).
+templ ProjectsDisclosure(kind, target, back string) {
+	<details class="projects-disclosure" hx-get={ ProjectsSlotURL(kind, target, back) } hx-trigger="toggle once" hx-target="find .projects-slot" hx-swap="innerHTML">
+		<summary class="chip" title="Projets de cet élément">🗂</summary>
+		<div class="projects-slot"></div>
+	</details>
+}
+
 // ProjectsSlot : le bloc « Projets » d'un élément, chargé à part.
 templ ProjectsSlot(kind, target, back string) {
 	<div class="projects-slot" hx-get={ ProjectsSlotURL(kind, target, back) } hx-trigger="load" hx-swap="innerHTML"></div>

@@ -100,6 +100,14 @@ func (s *Server) userNames(ctx context.Context, ops []changes.Op) map[tenancy.Us
 // affichées telles quelles pour un texte court, résumées au-delà — une
 // note entière n'a rien à faire dans une ligne de tableau.
 func describeOp(o changes.Op) string {
+	if o.Kind == changes.KindProjectLink {
+		switch o.Action {
+		case changes.Create:
+			return "rattaché"
+		case changes.Delete:
+			return "détaché"
+		}
+	}
 	switch o.Action {
 	case changes.Create:
 		return "créé"
@@ -128,10 +136,21 @@ func shortJSON(v string) string {
 // entityHref : le lien vers l'entité modifiée. Une entité supprimée n'a
 // plus de page : pas de lien plutôt qu'un lien mort.
 func entityHref(o changes.Op) string {
+	if o.Kind == changes.KindProjectLink {
+		// Un rattachement (même retiré) mène au projet, qui existe
+		// toujours tant qu'il n'a pas été supprimé lui-même.
+		project, _, _ := strings.Cut(o.Target, "/")
+		if project == "" {
+			return ""
+		}
+		return "/projects/" + project
+	}
 	if o.Action == changes.Delete {
 		return ""
 	}
 	switch o.Kind {
+	case changes.KindProject:
+		return "/projects/" + o.Target
 	case changes.KindDocument:
 		return "/documents/" + o.Target
 	case changes.KindNote:

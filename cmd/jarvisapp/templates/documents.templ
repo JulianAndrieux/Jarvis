@@ -287,6 +287,9 @@ templ libraryContent(v DocumentsView) {
 				<a href={ templ.SafeURL(folderHref(c.ID)) }>{ c.Path[strings.LastIndex(c.Path, "/")+1:] }</a>
 			}
 		</div>
+		if v.FolderID != "" {
+			@ProjectsSlot("folder", v.FolderID, folderHref(v.FolderID))
+		}
 		@folderActions(v)
 		<div id="folder-message"></div>
 		if v.FolderID != "" && v.FolderAICount > 0 {

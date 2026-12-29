@@ -82,6 +82,9 @@ type AssistantThread struct {
 	Folder string
 	// WebAvailable : la case « autoriser le web » est proposée.
 	WebAvailable bool
+	// ProjectID, ProjectName : le projet de la conversation ("" : aucun).
+	ProjectID   string
+	ProjectName string
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -120,6 +123,10 @@ type AssistantView struct {
 	Folder string
 	// WebAvailable : la case « autoriser le web » est proposée.
 	WebAvailable bool
+	// Projects : les projets où ouvrir la conversation (vide : pas de
+	// choix) ; ProjectID : celui présélectionné.
+	Projects  []ProjectOption
+	ProjectID string
 }
 
 // assistantWebOption : la case « autoriser le web pour cette question »,
@@ -672,6 +679,17 @@ templ AssistantPage(v AssistantView) {
 					<p class="error">{ v.Error }</p>
 				}
 				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
+				if len(v.Projects) > 0 {
+					<label class="assistant-project">
+						🗂 Projet :
+						<select name="project_id">
+							<option value="">aucun (toute la base)</option>
+							for _, p := range v.Projects {
+								<option value={ p.ID } selected?={ p.ID == v.ProjectID }>{ p.Label }</option>
+							}
+						</select>
+					</label>
+				}
 				@assistantWebOption(v.WebAvailable)
 				<div class="row">
 					<span class="muted">
@@ -726,6 +744,11 @@ templ AssistantConversationPage(t AssistantThread) {
 				<h2>{ t.Title }</h2>
 				<a href="/assistant">← Toutes les conversations</a>
 			</div>
+			if t.ProjectID != "" {
+				<p>
+					<a class="chip" href={ templ.SafeURL("/projects/" + t.ProjectID) } title="Les recherches de l'assistant portent d'abord sur ce projet">🗂 Projet : { t.ProjectName }</a>
+				</p>
+			}
 			@claudePauseBanner(t.ClaudePause)
 			@AssistantThreadFragment(t)
 		</div>

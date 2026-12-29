@@ -151,6 +151,7 @@ templ EmailPage(v MailView) {
 				<dt>Date</dt>
 				<dd>{ v.Date }</dd>
 			</dl>
+			@ProjectsSlot("email", v.Mail.ID, "/emails/"+v.Mail.ID)
 			<div class="card mail-triage">
 				<div class="agent-card-head">
 					<span class={ categoryChip(v.Mail.Triage.Category) }>{ mail.CategoryLabel(v.Mail.Triage.Category) }</span>

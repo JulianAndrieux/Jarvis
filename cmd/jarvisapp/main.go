@@ -55,6 +55,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/parsing"
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
+	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/secretbox"
 	"github.com/JulianAndrieux/Jarvis/internal/store"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
@@ -111,6 +112,8 @@ func main() {
 	agentsCollection := flag.String("agents-collection", "agents", "Collection MongoDB des prompts des agents (onglet Agents)")
 	notesCollection := flag.String("notes-collection", "notes", "Collection MongoDB des notes (onglet Notes)")
 	tasksCollection := flag.String("tasks-collection", "tasks", "Collection MongoDB des tâches (section À faire de la page Notes)")
+	projectsCollection := flag.String("projects-collection", "projects", "Collection MongoDB des projets (onglet Projets)")
+	projectLinksCollection := flag.String("project-links-collection", "project_links", "Collection MongoDB des éléments rattachés aux projets")
 	marketsCollection := flag.String("markets-collection", "market_watches", "Collection MongoDB des marchés Polymarket suivis (onglet Marchés)")
 	tailnet := flag.Bool("tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
 	camerasURL := flag.String("cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")
@@ -287,6 +290,18 @@ func main() {
 	cancelNotes()
 	if err != nil {
 		log.Fatalf("jarvisapp: notes : %v", err)
+	}
+	// Projets (ticket « Projets »), stockés comme les notes.
+	projCtx, cancelProj := context.WithTimeout(context.Background(), 10*time.Second)
+	projectStore, err := projects.NewMongoStore(projCtx, mongoConn, *mongoDB, *projectsCollection, *projectLinksCollection)
+	if err == nil {
+		if ierr := projectStore.EnsureIndexes(projCtx); ierr != nil {
+			log.Printf("jarvisapp: projets : index : %v", ierr)
+		}
+	}
+	cancelProj()
+	if err != nil {
+		log.Fatalf("jarvisapp: projets : %v", err)
 	}
 	// Marchés suivis (jalon 53), dans Atlas par environnement (décision de
 	// l'utilisateur).
@@ -733,7 +748,8 @@ func main() {
 		log.Printf("jarvisapp: relance automatique des tickets inactive : elle passe par la relève (--ticket-pickup=0)")
 	}
 
-	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService}
+	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService,
+		Projects: &projects.Service{Store: projectStore, Changes: recorder, Staged: changeset, Stager: stager, DefaultScope: tenancy.LocalScope()}}
 	if *camerasURL != "" {
 		cams, err := cameras.New(*camerasURL)
 		if err != nil {
@@ -853,6 +869,8 @@ func main() {
 			// Fichiers joints : relire un document, relancer la
 			// conversation quand son traitement est fini.
 			Documents: jobs,
+			// Projets : consignes du projet et recherches limitées.
+			Projects: srv.Projects,
 		}
 		jobHooks.Add(srv.Assistant.DocumentFinished)
 		labels := make([]string, 0, len(asstModels))
@@ -877,6 +895,7 @@ func main() {
 			notes.Applier{Base: notesStore},
 			webapp.Applier{Base: jobStore, Folders: folderStore},
 			webapp.FolderApplier{Base: folderStore},
+			projects.Applier{Base: projectStore},
 		}}
 		if *changesetAutoCommit {
 			// Même Committer que le bouton : les conflits par champ restent
