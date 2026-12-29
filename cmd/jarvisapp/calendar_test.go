@@ -272,18 +272,18 @@ func TestTaskEdit_ShowsAgendaOfDueDay(t *testing.T) {
 	if err := store.CreateTask(ctx, notes.Task{ID: "t1", Title: "Préparer les papiers", Due: "2026-09-25", CreatedAt: notesNow}); err != nil {
 		t.Fatal(err)
 	}
-	page := do(s, http.MethodGet, "/tasks/t1", nil).Body.String()
-	if !strings.Contains(page, "Ce jour-là dans ton agenda") || !strings.Contains(page, "Rendez-vous banque") || strings.Contains(page, "Autre jour") {
-		t.Errorf("agenda du jour d'échéance :\n%s", page)
-	}
-	other := asScope(s.handleTaskEdit, member, http.MethodGet, "/tasks/t1", nil, "id", "t1")
-	if other.Code != http.StatusOK || strings.Contains(other.Body.String(), "Rendez-vous banque") {
-		t.Errorf("hors propriétaire : %d\n%s", other.Code, other.Body.String())
-	}
 	if err := store.CreateTask(ctx, notes.Task{ID: "t2", Title: "Sans échéance", CreatedAt: notesNow}); err != nil {
 		t.Fatal(err)
 	}
-	if page := do(s, http.MethodGet, "/tasks/t2", nil).Body.String(); strings.Contains(page, "Ce jour-là dans ton agenda") {
-		t.Error("bloc d'agenda sans échéance")
+	page := do(s, http.MethodGet, "/notes", nil).Body.String()
+	if !strings.Contains(page, "Ce jour-là dans ton agenda") || !strings.Contains(page, "Rendez-vous banque") || strings.Contains(page, "Autre jour") {
+		t.Errorf("agenda du jour d'échéance :\n%s", page)
+	}
+	if n := strings.Count(page, `class="task-agenda"`); n != 1 {
+		t.Errorf("agenda affiché %d fois (une seule tâche à échéance)", n)
+	}
+	other := asScope(s.handleNotes, member, http.MethodGet, "/notes", nil)
+	if other.Code != http.StatusOK || strings.Contains(other.Body.String(), "Rendez-vous banque") {
+		t.Errorf("hors propriétaire : %d\n%s", other.Code, other.Body.String())
 	}
 }

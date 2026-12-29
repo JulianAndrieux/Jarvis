@@ -72,6 +72,7 @@ des **exceptions décidées explicitement** par l'utilisateur (CLAUDE.md,
 | 9 | question, conversation, contenus lus par l'assistant ; web sur autorisation | API Anthropic | `--assistant=false`, modèle local |
 | 10 | archive de toute la base | service cloud choisi | `--backup-upload-cmd` vide |
 | 11 | pages vers les appareils du tailnet | Tailscale Serve | `--public-url` vide |
+| 12 | rien (GET des agendas ICS configurés) | serveur de l'agenda (Google…) | `--calendar-config ""` |
 
 Les instances de contrôle (essai à blanc d'un déploiement, relecture
 visuelle) coupent toutes ces sorties et écrivent dans des collections
@@ -116,6 +117,7 @@ jetables.
 | `internal/notes` | Notes en boîtes Markdown, tâches (échéance, priorité, lignes `^`), saisie rapide | `Store` : fake, Mongo |
 | `internal/mail` | Relève, tri, réponses attendues, paiements, brouillons | `Store` : fake, Mongo |
 | `internal/imap` | Client IMAP4rev1 minimal (EXAMINE, FETCH en PEEK, LIST, APPEND) | — |
+| `internal/calendar` | Agendas ICS en lecture seule (RFC 5545, récurrences, fuseaux), adresses chiffrées, événements gardés en mémoire, visibles du seul propriétaire | `http.Client` (GET https) ; configuration `~/.jarvis/calendar.json` |
 | `internal/changes` | Journal des modifications, changeset, commit et conflits par champ | journal et changeset : fake, Mongo |
 | `internal/tenancy` | Portée (environnement, user, session, rôle) transportée par le contexte | — |
 | `internal/accounts` | Users, environnements, appartenances, sessions | `Store` : fake, Mongo |
@@ -301,6 +303,7 @@ stockage sur disque (`internal/store`), sans base.
 | Relève des emails | 5 min | `--mail-interval`, `--mail-days` |
 | Tri des emails puis analyse des paiements | après chaque relève, dans la file des modèles | — |
 | Collecte : prix, flux, GDELT | prix à la minute, flux 2 min, GDELT 15 min | `--collect` |
+| Lecture des agendas ICS | 15 min | `--calendar-config`, `--calendar-interval` |
 | Consignes planifiées de l'assistant | chaque minute | `--assistant-schedules` |
 | Relève des tickets (reprises, file, relances, brouillons) | 5 min | `--ticket-pickup` |
 | Réplication local → Atlas | continue (change stream) | `--db-sync` |

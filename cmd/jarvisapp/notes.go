@@ -415,33 +415,24 @@ func (s *Server) taskGroups(ctx context.Context, tasks []notes.Task, here taskCo
 			if here.mailID != "" && t.MailID == here.mailID {
 				t.MailID = ""
 			}
-			gv.Tasks = append(gv.Tasks, templates.TaskView{
+			tv := templates.TaskView{
 				ID: t.ID, Title: t.Title, Done: t.Done, Due: t.Due,
 				DueLabel: notes.DueLabel(t.Due, now), Overdue: notes.BucketOf(t, now) == notes.Overdue,
 				Priority: t.Priority,
 				NoteID:   t.NoteID, NoteTitle: noteTitles[t.NoteID],
 				DocID: t.DocID, DocName: docNames[t.DocID],
 				MailID: t.MailID, MailSubject: mailSubjects[t.MailID],
-			})
+			}
+			if !t.Done {
+				tv.Agenda = s.taskAgenda(ctx, t.Due)
+			}
+			gv.Tasks = append(gv.Tasks, tv)
 		}
 		out = append(out, gv)
 	}
 	return out
 }
 
-<<<<<<< HEAD
-func (s *Server) taskEditView(ctx context.Context, t notes.Task, errMsg string) templates.TaskEditView {
-	v := templates.TaskEditView{Task: t, Docs: s.recentDocs(ctx), Error: errMsg, Agenda: s.taskAgenda(ctx, t.Due)}
-	if all, err := s.Notes.DB(ctx).ListNotes(ctx, notes.NoteQuery{}); err == nil {
-		for _, n := range all {
-			v.Notes = append(v.Notes, templates.DocLink{ID: n.ID, Name: n.Title})
-		}
-	}
-	return v
-}
-
-=======
->>>>>>> main
 // noteTitles : le titre de chaque note demandée (vide si introuvable).
 func (s *Server) noteTitles(ctx context.Context, ids []string) map[string]string {
 	out := map[string]string{}

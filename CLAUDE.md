@@ -181,7 +181,7 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      `internal/secretbox`) et jamais réaffichées ; les événements sont
      gardés **en mémoire seulement**, ni dans Atlas ni sur disque. Un agenda
      par instance, **visible du seul propriétaire** (barre latérale,
-     réglages, fiche d'une tâche, outil de l'assistant).
+     réglages, tâches à échéance, outil de l'assistant).
      `--calendar-config ""` coupe tout.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
@@ -3829,8 +3829,9 @@ décisions : `docs/plan-multi-environnement.md`.
     + adresse (champ masqué, **jamais renvoyée à la page**, même refusée).
     Barre latérale : **« 📅 Aujourd'hui / demain »** (événements pas encore
     finis d'aujourd'hui puis ceux de demain, journées entières d'abord, 8
-    au plus, lieu au survol). Fiche d'une tâche à échéance : **« Ce
-    jour-là dans ton agenda »**.
+    au plus, lieu au survol). Tâche à échéance, non faite, dans « À faire »
+    (page Notes — la fiche d'une tâche a disparu avec main) : pastille
+    **📅 N** qui déplie « Ce jour-là dans ton agenda ».
   - **Assistant** : outil en lecture `read_calendar` (`from`/`to` en
     `AAAA-MM-JJ`, `to` inclus, 31 jours au plus, défaut aujourd'hui + 7 j),
     lu dans la mémoire du service — aucun accès réseau, pas une action
@@ -3850,7 +3851,7 @@ décisions : `docs/plan-multi-environnement.md`.
     configuration, taille, fenêtre, intervalle et déclenchement) ; outil de
     l'assistant (lecture, plages invalides, refus hors propriétaire, absent
     sans agenda) ; pages (barre latérale réservée au propriétaire et
-    échappée, réglages, fiche de tâche). **Non validé** : un vrai agenda
+    échappée, réglages, tâches de « À faire »). **Non validé** : un vrai agenda
     Google.
 
 - **Ticket « Assistant : déposer un fichier dans la conversation » : fait,

@@ -271,6 +271,17 @@ templ taskRow(t TaskView, back string) {
 		if t.DueLabel != "" {
 			<span class={ "chip", templ.KV("chip-failed", t.Overdue), templ.KV("chip-review", !t.Overdue) }>{ t.DueLabel }</span>
 		}
+		if len(t.Agenda) > 0 {
+			<details class="task-agenda">
+				<summary class="chip" title="Ce jour-là dans ton agenda">📅 { fmt.Sprint(len(t.Agenda)) }</summary>
+				<div class="muted">Ce jour-là dans ton agenda :</div>
+				<ul class="link-list">
+					for _, e := range t.Agenda {
+						<li title={ e.Full }><span class="muted">{ e.Detail }</span> { e.Title }</li>
+					}
+				</ul>
+			</details>
+		}
 		if t.NoteID != "" {
 			<a class="chip" href={ templ.SafeURL("/notes#" + noteAnchorID(t.NoteID)) }>📝 { t.NoteTitle }</a>
 		}
@@ -287,67 +298,6 @@ templ taskRow(t TaskView, back string) {
 	</li>
 }
 
-<<<<<<< HEAD
-// TaskEditPage : modifier une tâche.
-templ TaskEditPage(v TaskEditView) {
-	@Layout("Jarvis — tâche", "tasks") {
-		<div class="page-wide note-page">
-			<a class="panel-back" href="/tasks">← Tâches</a>
-			<form class="card note-editor" method="post" action={ templ.SafeURL("/tasks/" + v.Task.ID) }>
-				if v.Error != "" {
-					<p class="form-error" role="alert">{ v.Error }</p>
-				}
-				<label for="title">Tâche</label>
-				<input type="text" id="title" name="title" value={ v.Task.Title }/>
-				<div class="task-fields">
-					<label>Échéance <input type="date" name="due" value={ v.Task.Due }/></label>
-					<label>
-						Priorité
-						<select name="priority">
-							<option value="" selected?={ v.Task.Priority == notes.Normal }>normale</option>
-							<option value="haute" selected?={ v.Task.Priority == notes.High }>haute</option>
-							<option value="basse" selected?={ v.Task.Priority == notes.Low }>basse</option>
-						</select>
-					</label>
-				</div>
-				<label for="note">Note liée</label>
-				<select id="note" name="note">
-					<option value="">— aucune —</option>
-					for _, n := range v.Notes {
-						<option value={ n.ID } selected?={ n.ID == v.Task.NoteID }>{ n.Name }</option>
-					}
-				</select>
-				<label for="doc">Document lié</label>
-				<select id="doc" name="doc">
-					<option value="">— aucun —</option>
-					for _, d := range v.Docs {
-						<option value={ d.ID } selected?={ d.ID == v.Task.DocID }>{ d.Name }</option>
-					}
-				</select>
-				<div class="field-row">
-					<button type="submit" class="button-primary">Enregistrer</button>
-					<a class="button button-ghost" href="/tasks">Annuler</a>
-				</div>
-			</form>
-			if len(v.Agenda) > 0 {
-				<div class="card">
-					<div class="section-title">📅 Ce jour-là dans ton agenda</div>
-					<ul class="link-list">
-						for _, e := range v.Agenda {
-							<li title={ e.Full }><span class="muted">{ e.Detail }</span> { e.Title }</li>
-						}
-					</ul>
-				</div>
-			}
-			<form method="post" action={ templ.SafeURL("/tasks/" + v.Task.ID + "/delete") } onsubmit="return confirm('Supprimer cette tâche ?')">
-				<button type="submit" class="button-danger">Supprimer la tâche</button>
-			</form>
-		</div>
-	}
-}
-
-=======
->>>>>>> main
 // DocumentLinks : notes et tâches liées à un document (fiche du document,
 // chargé à part).
 templ DocumentLinks(v DocumentLinksView) {

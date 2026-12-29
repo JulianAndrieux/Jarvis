@@ -122,6 +122,9 @@ type TaskView struct {
 	// MailID, MailSubject : l'email d'où vient la tâche (jalon 39).
 	MailID      string
 	MailSubject string
+	// Agenda : les événements de l'agenda le jour de l'échéance (ticket
+	// « Agenda » ; vide sans échéance, tâche faite ou agenda non visible).
+	Agenda []SideItem
 }
 
 // TaskGroupView : un groupe de la todo.
@@ -131,37 +134,6 @@ type TaskGroupView struct {
 	Tasks  []TaskView
 }
 
-<<<<<<< HEAD
-// NoteView : une note ouverte.
-type NoteView struct {
-	Note   notes.Note
-	Blocks NoteBlocksView
-	Docs   []DocLink
-	Tasks  []TaskGroupView
-	// Choices : documents proposés pour un nouveau lien.
-	Choices []DocLink
-	// MailSubject : l'objet de l'email d'où vient la note (Note.MailID).
-	MailSubject string
-	// Conflict : quelqu'un a modifié la note pendant la saisie. Note porte
-	// alors ce que l'utilisateur venait d'écrire (sa saisie n'est jamais
-	// perdue), et Conflict l'état enregistré entre-temps — les deux côtés,
-	// pour qu'il choisisse.
-	Conflict *notes.Note
-}
-
-// TaskEditView : le formulaire d'une tâche.
-type TaskEditView struct {
-	Task  notes.Task
-	Notes []DocLink // notes proposées (même forme : identifiant + titre)
-	Docs  []DocLink
-	Error string
-	// Agenda : les événements de l'agenda le jour de l'échéance (ticket
-	// « Agenda » ; vide sans échéance ou sans agenda visible).
-	Agenda []SideItem
-}
-
-=======
->>>>>>> main
 // DocumentLinksView : notes et tâches liées à un document.
 type DocumentLinksView struct {
 	DocID string
