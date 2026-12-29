@@ -281,7 +281,7 @@ func (t *Toolbox) documentTools() []toolDef {
 		},
 		{
 			name: "read_document",
-			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset).",
+			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset). Un document encore en traitement rend processing: true et le texte déjà lu (text_partial).",
 			props: map[string]any{
 				"id":     str("Identifiant du document."),
 				"offset": integer("Caractère où commencer le texte (0 par défaut)."),
@@ -316,6 +316,22 @@ func (t *Toolbox) documentTools() []toolDef {
 					if text == "" {
 						text = j.Result.SearchText
 					}
+				}
+				// Encore en traitement (un fichier tout juste joint) : le
+				// texte déjà lu — natif dès le triage, OCR au fil de l'eau.
+				if j.Status == webapp.StatusPending || j.Status == webapp.StatusRunning {
+					out["processing"] = true
+					if j.Progress != nil {
+						out["processing_stage"] = string(j.Progress.Stage)
+					}
+				}
+				if text == "" && j.Result == nil && j.Progress != nil && len(j.Progress.Pages) > 0 {
+					pages := make([]string, 0, len(j.Progress.Pages))
+					for _, p := range j.Progress.Pages {
+						pages = append(pages, p.Text)
+					}
+					text = strings.Join(pages, "\n\n")
+					out["text_partial"] = true
 				}
 				part, total, more := window(text, in.Offset)
 				out["text"], out["text_chars"], out["more_text"] = part, total, more
