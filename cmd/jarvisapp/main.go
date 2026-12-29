@@ -110,6 +110,7 @@ func main() {
 	notesCollection := flag.String("notes-collection", "notes", "Collection MongoDB des notes (onglet Notes)")
 	tasksCollection := flag.String("tasks-collection", "tasks", "Collection MongoDB des tâches (onglet Tâches)")
 	marketsCollection := flag.String("markets-collection", "market_watches", "Collection MongoDB des marchés Polymarket suivis (onglet Marchés)")
+	tailnet := flag.Bool("tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
 	camerasURL := flag.String("cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")
 	polymarketOn := flag.Bool("polymarket", true, "Onglet Marchés : lecture de l'API publique de Polymarket (jalon 53, exception réseau n° 7) ; false = aucune requête vers Polymarket")
 	polymarketGamma := flag.String("polymarket-gamma-url", polymarket.DefaultGammaURL, "API Gamma de Polymarket (marchés, recherche)")
@@ -1015,7 +1016,13 @@ func main() {
 		// même seuls.
 		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
-	if err := http.Serve(ln, mux); err != nil {
+	var handler http.Handler = mux
+	if *tailnet {
+		handler = tailnetOnly(mux, srv.authEnabled())
+	} else {
+		log.Printf("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
+	}
+	if err := http.Serve(ln, handler); err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
 }

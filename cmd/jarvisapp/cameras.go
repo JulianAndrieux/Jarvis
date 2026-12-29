@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"net/http"
-	"net/netip"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,28 +19,16 @@ func (s *Server) cameraRoutes(r chi.Router) {
 	})
 }
 
-// tailnets : les plages d'adresses de Tailscale.
-var tailnets = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
-
 // camerasAllowed : avec l'authentification, la session suffit (withScope l'a
-// déjà exigée). Sans elle, l'application répond à tout le réseau local : les
-// caméras, elles, ne répondent qu'à Tailscale et à la machine elle-même, et
-// jamais à une requête relayée, dont l'origine réelle est inconnue.
+// déjà exigée). Sans elle, Tailscale et la machine elle-même seulement, même
+// si --tailnet-only est coupé pour le reste de l'application.
 func (s *Server) camerasAllowed(w http.ResponseWriter, r *http.Request) bool {
 	if s.Cameras == nil {
 		http.NotFound(w, r)
 		return false
 	}
-	if s.authEnabled() {
+	if s.authEnabled() || fromTailnet(r, false) {
 		return true
-	}
-	if r.Header.Get("X-Forwarded-For") == "" {
-		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-			ip := ap.Addr().Unmap()
-			if ip.IsLoopback() || tailnets[0].Contains(ip) || tailnets[1].Contains(ip) {
-				return true
-			}
-		}
 	}
 	http.Error(w, "Les caméras ne sont accessibles que par Tailscale.", http.StatusForbidden)
 	return false
