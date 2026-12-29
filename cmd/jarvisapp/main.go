@@ -36,11 +36,8 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/bbox"
-<<<<<<< HEAD
 	"github.com/JulianAndrieux/Jarvis/internal/calendar"
-=======
 	"github.com/JulianAndrieux/Jarvis/internal/cameras"
->>>>>>> main
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/classify"
 	"github.com/JulianAndrieux/Jarvis/internal/claudecode"
@@ -735,10 +732,7 @@ func main() {
 		log.Printf("jarvisapp: relance automatique des tickets inactive : elle passe par la relève (--ticket-pickup=0)")
 	}
 
-<<<<<<< HEAD
 	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService}
-=======
-	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
 	if *camerasURL != "" {
 		cams, err := cameras.New(*camerasURL)
 		if err != nil {
@@ -746,7 +740,6 @@ func main() {
 		}
 		srv.Cameras = cams
 	}
->>>>>>> main
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
 			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
