@@ -3841,6 +3841,46 @@ décisions : `docs/plan-multi-environnement.md`.
     reprise immédiate et annulation) ; assistant ; pages (bandeau, barre
     latérale, fiche et route de reprise, normes de routes).
 
+- **Ticket « Relancer automatiquement les tickets en échec » : fait,
+  testé sans modèle.** Un ticket en échec (analyse, développement,
+  interruption par un redémarrage, modèle indisponible, limite d'usage)
+  est relancé tout seul.
+  - **Par la relève** (`Manager.PickUp`, `--ticket-pickup`) : ni boucle ni
+    goroutine de plus, toujours un ticket à la fois. Les échecs passent
+    avant les brouillons, le plus ancien d'abord, un seul lancement par
+    passage.
+  - **Budget** : `--ticket-auto-retry` relances (défaut 2, 0 = désactivé)
+    **sans progrès**. Le compte se lit dans le fil (`EventStatus` de
+    l'agent commençant par `autoRetryPrefix`, « Relance automatique »)
+    depuis le dernier `EventPlan` (plan proposé ou diff prêt). Une étape
+    franchie redonne le budget, ce qui évite tout nouveau champ et toute
+    migration.
+  - **Délai croissant** : `--ticket-retry-delay` (10 min) × 2^n depuis le
+    dernier `EventError` du fil (sinon `UpdatedAt`). Un commentaire ne
+    repousse donc pas la relance.
+  - **Étape relancée**, avec la règle de l'interface : branche présente et
+    plan → développement, avec en retour l'erreur précédente ; sinon
+    analyse, ou révision si des commentaires suivent le dernier plan.
+    Inéligible et ignoré en silence : pas d'agent pour le ticket (Claude
+    non configuré), ou branche présente sans développement configuré.
+  - Le fil dit « Relance automatique (n/max) : analyse|développement » avec
+    la raison de l'échec. La fiche d'un ticket en échec dit quand aura lieu
+    la prochaine relance (`Manager.NextAutoRetry`), ou que les relances
+    sont épuisées. Une relance qui ne peut pas démarrer est notée en
+    erreur : elle a consommé le budget et repousse la suivante.
+  - Indépendante du pilote automatique : la suite du cycle suit les
+    réglages existants. L'essai à blanc et la relecture visuelle tournent
+    avec `--ticket-auto-retry=0` (test de garde).
+  - **Limites assumées** :
+    - Chaque relance d'un ticket Claude est payante. Le coût est borné par
+      le budget, le délai et la règle d'un ticket à la fois, mais un ticket
+      qui progresse puis échoue à chaque étape peut consommer 2 relances
+      par étape.
+    - Les tickets déjà en échec avant cette mise à jour seront relancés
+      eux aussi, au plus 2 fois.
+    - Un échec survenu avant la création de la copie de travail relance
+      l'analyse plutôt que le développement : c'est plus coûteux, mais sûr.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

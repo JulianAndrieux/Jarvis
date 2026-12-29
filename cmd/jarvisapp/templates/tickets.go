@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -162,6 +163,17 @@ type TicketActions struct {
 	PushKnown   bool
 	Unpushed    []string
 	UnpushedErr string
+	// AutoRetryMax : relances automatiques permises (0 : désactivées, rien
+	// n'est affiché) ; AutoRetryAt et AutoRetryN : la prochaine relance
+	// d'un ticket en échec (date nulle : épuisées ou impossibles).
+	AutoRetryMax int
+	AutoRetryN   int
+	AutoRetryAt  time.Time
+}
+
+// autoRetryLine : la prochaine relance automatique d'un ticket en échec.
+func autoRetryLine(a TicketActions) string {
+	return fmt.Sprintf("↻ Relance automatique %d/%d prévue vers %s — ou relance-la toi-même.", a.AutoRetryN, a.AutoRetryMax, a.AutoRetryAt.Local().Format("15:04"))
 }
 
 func shortHash(h string) string {

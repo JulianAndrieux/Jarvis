@@ -204,5 +204,11 @@ func (s *Server) ticketActions(ctx context.Context, t tickets.Ticket) templates.
 		}
 		a.Unpushed = pending
 	}
+	if t.Status == tickets.Failed && s.Tickets.AutoRetry > 0 {
+		a.AutoRetryMax = s.Tickets.AutoRetry
+		if at, n, ok := s.Tickets.NextAutoRetry(t); ok {
+			a.AutoRetryAt, a.AutoRetryN = at, n
+		}
+	}
 	return a
 }
