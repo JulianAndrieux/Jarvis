@@ -36,12 +36,21 @@ func storeContract(t *testing.T, root Store, stamp string) {
 
 	// Une question : le message est ajouté et la conversation occupée.
 	stale := at(1).Add(-time.Hour)
-	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Qu'ai-je à payer ?", At: at(1)}, stale); err != nil {
+	// Avec des fichiers joints (ticket « déposer un fichier ») : gardés tels
+	// quels, comme la marque de relance automatique.
+	atts := []Attachment{
+		{DocID: "doc-1", Filename: "facture.pdf", Format: "pdf", Status: "running"},
+		{DocID: "doc-2", Filename: "devis.docx", Format: "word", Status: "done", Duplicate: true},
+	}
+	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Qu'ai-je à payer ?", At: at(1), Attachments: atts, Auto: true}, stale); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = s.Get(ctx, id)
 	if len(got.Messages) != 1 || got.Messages[0].Text != "Qu'ai-je à payer ?" || !got.Running || !got.RunStartedAt.Equal(at(1)) || !got.UpdatedAt.Equal(at(1)) {
 		t.Fatalf("après Begin = %+v", got)
+	}
+	if m := got.Messages[0]; !m.Auto || len(m.Attachments) != 2 || m.Attachments[0] != atts[0] || m.Attachments[1] != atts[1] {
+		t.Errorf("pièces jointes = %+v, auto = %v", m.Attachments, m.Auto)
 	}
 	// Une seconde question pendant la réponse : refusée, rien n'est ajouté.
 	if err := s.Begin(ctx, id, Message{Role: RoleUser, Text: "Et demain ?", At: at(2)}, at(2).Add(-time.Hour)); !errors.Is(err, ErrBusy) {
