@@ -12,14 +12,14 @@ func TestVisualArgs_Isolated(t *testing.T) {
 	current := []string{"--addr", "127.0.0.1:8090", "--mongo-collection", "jobs", "--tickets-collection", "tickets",
 		"--models-file", "/home/x/.jarvis/models.json", "--watch-dir", "/home/x/Inbox", "--out-dir", "/data",
 		"--mail-config", "/home/x/.jarvis/mail.json", "--mail-collection", "emails",
-		"--notes-collection", "notes", "--tasks-collection", "tasks"}
+		"--notes-collection", "notes", "--tasks-collection", "tasks", "--calendar-config", "/home/x/.jarvis/calendar.json"}
 	got := strings.Join(visualArgs(current, "127.0.0.1:9999", "jobs", "tickets"), " ")
-	for _, want := range []string{"127.0.0.1:9999", "jobs_visualcheck", "tickets_visualcheck", "--models-file=", "--watch-dir=", "--out-dir=", "--agent-dev=false", "--deploy=false", "--mail-config=", "--mail-collection=emails_check", "--ticket-pickup=0", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--folders-collection=folders_check"} {
+	for _, want := range []string{"127.0.0.1:9999", "--calendar-config=", "jobs_visualcheck", "tickets_visualcheck", "--models-file=", "--watch-dir=", "--out-dir=", "--agent-dev=false", "--deploy=false", "--mail-config=", "--mail-collection=emails_check", "--ticket-pickup=0", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--folders-collection=folders_check"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args lack %q: %s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"8090", "models.json", "Inbox", "/data", "mail.json", "--mail-collection emails", "--notes-collection notes", "--tasks-collection tasks"} {
+	for _, unwanted := range []string{"8090", "models.json", "Inbox", "/data", "mail.json", "calendar.json", "--mail-collection emails", "--notes-collection notes", "--tasks-collection tasks"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("args keep %q: %s", unwanted, got)
 		}
@@ -33,14 +33,14 @@ func TestVisualArgs_Isolated(t *testing.T) {
 func TestSmokeArgs_Isolated(t *testing.T) {
 	current := []string{"--addr", "127.0.0.1:8090", "--mongo-collection", "jobs", "--tickets-collection", "tickets",
 		"--models-file", "/home/x/.jarvis/models.json", "--mail-config", "/home/x/.jarvis/mail.json", "--mail-collection", "emails",
-		"--notes-collection", "notes", "--tasks-collection", "tasks"}
+		"--notes-collection", "notes", "--tasks-collection", "tasks", "--calendar-config", "/home/x/.jarvis/calendar.json"}
 	got := strings.Join(smokeArgs(current, "127.0.0.1:9999", "jobs", "tickets"), " ")
-	for _, want := range []string{"127.0.0.1:9999", "jobs_deploycheck", "tickets_deploycheck", "--models-file=", "--mail-config=", "--mail-collection=emails_check", "--watch-dir=", "--ticket-pickup=0", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--folders-collection=folders_check"} {
+	for _, want := range []string{"127.0.0.1:9999", "--calendar-config=", "jobs_deploycheck", "tickets_deploycheck", "--models-file=", "--mail-config=", "--mail-collection=emails_check", "--watch-dir=", "--ticket-pickup=0", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--folders-collection=folders_check"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args lack %q: %s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"8090", "models.json", "mail.json", "--mail-collection emails", "--notes-collection notes", "--tasks-collection tasks"} {
+	for _, unwanted := range []string{"8090", "models.json", "mail.json", "calendar.json", "--mail-collection emails", "--notes-collection notes", "--tasks-collection tasks"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("args keep %q: %s", unwanted, got)
 		}
@@ -65,11 +65,13 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				"--changeset-collection", "changeset",
 				"--accounts-prefix", "accounts_",
 				"--mail-config", "/Users/julian/.jarvis/mail.json",
+				"--calendar-config", "/Users/julian/.jarvis/calendar.json",
 			}, "127.0.0.1:9999", "jobs", "tickets")
 			joined := strings.Join(got, " ")
 			for _, forbidden := range []string{
 				"/Users/julian/.jarvis/oauth.json",
 				"/Users/julian/.jarvis/mail.json",
+				"/Users/julian/.jarvis/calendar.json",
 			} {
 				if strings.Contains(joined, forbidden) {
 					t.Errorf("les options contiennent encore %q :\n%s", forbidden, joined)
@@ -81,6 +83,7 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				"changeset_check",
 				"accounts_check_",
 				"emails_check",
+				"--calendar-config=", // vidé : aucun agenda téléchargé
 			} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("les options doivent contenir %q :\n%s", want, joined)

@@ -466,6 +466,16 @@ templ TaskEditPage(v TaskEditView) {
 					<a class="button button-ghost" href="/tasks">Annuler</a>
 				</div>
 			</form>
+			if len(v.Agenda) > 0 {
+				<div class="card">
+					<div class="section-title">📅 Ce jour-là dans ton agenda</div>
+					<ul class="link-list">
+						for _, e := range v.Agenda {
+							<li title={ e.Full }><span class="muted">{ e.Detail }</span> { e.Title }</li>
+						}
+					</ul>
+				</div>
+			}
 			<form method="post" action={ templ.SafeURL("/tasks/" + v.Task.ID + "/delete") } onsubmit="return confirm('Supprimer cette tâche ?')">
 				<button type="submit" class="button-danger">Supprimer la tâche</button>
 			</form>

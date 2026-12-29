@@ -48,6 +48,15 @@ templ Sidebar(v SidebarView) {
 			@sideItems(v.Briefs, false)
 		</section>
 	}
+	if v.CalendarOn {
+		<section class="side-block">
+			<div class="side-title">📅 Aujourd'hui / demain <span class="count">{ fmt.Sprint(len(v.Calendar)) }</span></div>
+			if len(v.Calendar) == 0 {
+				<p class="side-empty">Rien à l'agenda aujourd'hui ni demain.</p>
+			}
+			@sideItems(v.Calendar, false)
+		</section>
+	}
 	<section class="side-block">
 		<div class="side-title">🗓 Cette semaine <span class="count">{ fmt.Sprint(len(v.Week) + v.WeekMore) }</span></div>
 		if len(v.Week) == 0 {

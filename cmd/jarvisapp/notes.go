@@ -491,7 +491,7 @@ func (s *Server) taskGroups(ctx context.Context, tasks []notes.Task, here taskCo
 }
 
 func (s *Server) taskEditView(ctx context.Context, t notes.Task, errMsg string) templates.TaskEditView {
-	v := templates.TaskEditView{Task: t, Docs: s.recentDocs(ctx), Error: errMsg}
+	v := templates.TaskEditView{Task: t, Docs: s.recentDocs(ctx), Error: errMsg, Agenda: s.taskAgenda(ctx, t.Due)}
 	if all, err := s.Notes.DB(ctx).ListNotes(ctx, notes.NoteQuery{}); err == nil {
 		for _, n := range all {
 			v.Notes = append(v.Notes, templates.DocLink{ID: n.ID, Name: n.Title})

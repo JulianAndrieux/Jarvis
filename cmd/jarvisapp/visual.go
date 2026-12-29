@@ -48,6 +48,9 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 // systématiquement — plus aucun ticket ne pourrait être déployé.
 func withCheckIsolation(overrides map[string]string) map[string]string {
 	overrides["mail-config"] = ""
+	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
+	// de contrôle.
+	overrides["calendar-config"] = ""
 	overrides["mail-collection"] = "emails_check"
 	overrides["mail-files-collection"] = "email_files_check"
 	overrides["notes-collection"] = "notes_check"

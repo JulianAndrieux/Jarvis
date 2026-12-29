@@ -1,0 +1,72 @@
+package templates
+
+import "fmt"
+
+// CalendarSettingsPage : les agendas ICS lus par Jarvis.
+templ CalendarSettingsPage(v CalendarSettingsView) {
+	@Layout("Jarvis — agenda", "emails") {
+		<div class="page-narrow">
+			<a class="panel-back" href="/emails/settings">← Boîte mail</a>
+			<div class="page-title">
+				<h2>📅 Agenda</h2>
+			</div>
+			if v.ConfigError != "" {
+				<p class="form-error" role="alert">Configuration illisible : { v.ConfigError }</p>
+			}
+			<div class="card">
+				if len(v.Sources) == 0 {
+					<p class="muted">Aucun agenda configuré.</p>
+				}
+				<ul class="link-list">
+					for i, src := range v.Sources {
+						<li>
+							<strong>{ src.Name }</strong>
+							<span class="muted">{ src.Masked }</span>
+							<br/>
+							if src.Error != "" {
+								<span class="form-error">{ src.Error }</span>
+								<br/>
+							}
+							<span class="muted">
+								{ plural(src.Events, "événement", "événements") } en mémoire
+								if src.LastOK != "" {
+									— lu le { src.LastOK }
+								} else {
+									— pas encore lu
+								}
+								if src.Skipped > 0 {
+									— { fmt.Sprint(src.Skipped) } illisible(s) ignoré(s)
+								}
+								if src.Unsupported > 0 {
+									— { fmt.Sprint(src.Unsupported) } récurrence(s) non prise(s) en charge (première occurrence seule)
+								}
+							</span>
+							<form class="inline-form" method="post" action="/calendar/settings" onsubmit="return confirm('Retirer cet agenda ?')">
+								<input type="hidden" name="action" value="remove"/>
+								<input type="hidden" name="index" value={ fmt.Sprint(i) }/>
+								<button type="submit" class="button-danger">Retirer</button>
+							</form>
+						</li>
+					}
+				</ul>
+			</div>
+			<form class="card note-editor" method="post" action="/calendar/settings">
+				if v.Error != "" {
+					<p class="form-error" role="alert">Agenda refusé : { v.Error }</p>
+				}
+				<input type="hidden" name="action" value="add"/>
+				<label for="cal-name">Nom</label>
+				<input type="text" id="cal-name" name="name" value={ v.Name } placeholder="Perso"/>
+				<label for="cal-url">Adresse secrète au format iCal (https)</label>
+				<input type="password" id="cal-url" name="url" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"/>
+				<div class="field-row agent-actions">
+					<button type="submit" class="button-primary">Ajouter</button>
+				</div>
+			</form>
+			<div class="card">
+				<p><strong>Google Agenda</strong> : Paramètres › (ton agenda) › Intégrer l'agenda › <em>Adresse secrète au format iCal</em>. Cette adresse suffit à lire l'agenda : garde-la pour toi.</p>
+				<p class="muted">Jarvis télécharge l'agenda toutes les 15 minutes, en lecture seule, et garde ses événements en mémoire (de 7 jours avant à 60 jours après aujourd'hui) — ni dans Atlas, ni sur disque. L'adresse est chiffrée sur ce serveur (~/.jarvis/calendar.json, lisible par toi seul) et n'est plus jamais affichée. L'assistant peut lire l'agenda (read_calendar) : avec Claude, ce qu'il lit part à Anthropic.</p>
+			</div>
+		</div>
+	}
+}

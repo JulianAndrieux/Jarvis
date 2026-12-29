@@ -68,6 +68,7 @@ func (s *Server) handleSidebar(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Payments, v.PaymentsMore = buildPayments(now, toPay)
 	v.Briefs = s.sidebarBriefs(r)
+	v.Calendar, v.CalendarOn = s.sidebarCalendar(r, now)
 	v.Markets = s.sidebarMarkets(r)
 	v.Pending, v.ToValidate = s.pendingCount(r)
 	v.AutoCommit = s.AutoCommit

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
@@ -27,8 +28,17 @@ type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
 	Jobs  *webapp.JobManager
+	// Calendar : les agendas lus en mémoire (internal/calendar) ; nil :
+	// pas d'outil d'agenda. Réservé au propriétaire de l'instance.
+	Calendar CalendarReader
 	// Now : horloge (nil : time.Now).
 	Now func() time.Time
+}
+
+// CalendarReader : ce que l'assistant lit d'un agenda (calendar.Service).
+type CalendarReader interface {
+	Between(from, to time.Time) []calendar.Event
+	Configured() bool
 }
 
 const (
@@ -130,13 +140,16 @@ func (t *Toolbox) defs() []toolDef {
 		defs = append(defs, t.taskTools()...)
 		defs = append(defs, t.noteTools()...)
 	}
+	if t.Calendar != nil {
+		defs = append(defs, t.calendarTools()...)
+	}
 	return defs
 }
 
 // ToolNames : les noms de tous les outils (pour décrire l'assistant dans
 // l'onglet Agents).
 func ToolNames() []string {
-	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}}
+	all := &Toolbox{Notes: &notes.Service{}, Mail: &mail.Service{}, Jobs: &webapp.JobManager{}, Calendar: &calendar.Service{}}
 	var out []string
 	for _, tool := range all.Tools(func(Step) {}) {
 		out = append(out, tool.Name)

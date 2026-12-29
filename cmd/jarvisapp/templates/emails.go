@@ -176,6 +176,9 @@ type MailSettingsView struct {
 	User       string
 	Configured bool
 	Error      string
+	// Calendar : lien vers les réglages de l'agenda (agenda activé et
+	// portée du propriétaire).
+	Calendar bool
 }
 
 func categoryChip(c mail.Category) string { return "chip chip-cat-" + string(c) }

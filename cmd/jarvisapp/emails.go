@@ -178,7 +178,7 @@ func (s *Server) handleEmailSettings(w http.ResponseWriter, r *http.Request) {
 		c.Host = mail.DefaultHost
 	}
 	// Le mot de passe enregistré n'est jamais renvoyé à la page.
-	renderPage(w, r, http.StatusOK, templates.EmailSettingsPage(templates.MailSettingsView{Host: c.Host, User: c.User, Configured: ok}), "email settings")
+	renderPage(w, r, http.StatusOK, templates.EmailSettingsPage(templates.MailSettingsView{Host: c.Host, User: c.User, Configured: ok, Calendar: s.calendarLink(r)}), "email settings")
 }
 
 func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +192,7 @@ func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request)
 		c.Password = saved.Password
 	}
 	if err := s.Mail.Configure(r.Context(), c); err != nil {
-		v := templates.MailSettingsView{Host: c.Normalize().Host, User: c.User, Configured: ok, Error: err.Error()}
+		v := templates.MailSettingsView{Host: c.Normalize().Host, User: c.User, Configured: ok, Error: err.Error(), Calendar: s.calendarLink(r)}
 		renderPage(w, r, http.StatusUnprocessableEntity, templates.EmailSettingsPage(v), "email settings")
 		return
 	}

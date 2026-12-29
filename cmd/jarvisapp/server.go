@@ -30,6 +30,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
+	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/codemap"
 	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
@@ -67,6 +68,9 @@ type Server struct {
 	// Mail : la boîte de réception relevée et triée (jalon 39) ; nil
 	// désactive l'onglet.
 	Mail *mail.Service
+	// Calendar : les agendas ICS lus en mémoire (ticket « Agenda ») ; nil :
+	// pas d'agenda. Visible du seul propriétaire de l'instance.
+	Calendar *calendar.Service
 	// Assistant : la conversation avec Claude, qui cherche et agit dans les
 	// données de Jarvis (jalon 55) ; nil désactive l'onglet.
 	Assistant *assistant.Service
@@ -231,6 +235,7 @@ func (s *Server) Routes() chi.Router {
 	s.agentRoutes(r)
 	s.notesRoutes(r)
 	s.emailRoutes(r)
+	s.calendarRoutes(r)
 	s.marketRoutes(r)
 	s.assistantRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)

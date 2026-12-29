@@ -191,6 +191,9 @@ type TaskEditView struct {
 	Notes []DocLink // notes proposées (même forme : identifiant + titre)
 	Docs  []DocLink
 	Error string
+	// Agenda : les événements de l'agenda le jour de l'échéance (ticket
+	// « Agenda » ; vide sans échéance ou sans agenda visible).
+	Agenda []SideItem
 }
 
 // DocumentLinksView : notes et tâches liées à un document.

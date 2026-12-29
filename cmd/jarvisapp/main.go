@@ -36,6 +36,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/bbox"
+	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/classify"
 	"github.com/JulianAndrieux/Jarvis/internal/claudecode"
@@ -124,6 +125,8 @@ func main() {
 	changesetAutoCommit := flag.Bool("changeset-auto-commit", true, "Applique les modifications en attente dès qu'elles sont enregistrées (les conflits restent sur l'onglet Changements) ; faux = commit manuel")
 	mailCollection := flag.String("mail-collection", "emails", "Collection MongoDB des emails relevés (onglet Emails)")
 	mailFilesCollection := flag.String("mail-files-collection", "email_files", "Collection MongoDB du contenu des pièces jointes")
+	calendarConfig := flag.String("calendar-config", defaultCalendarConfig(), "Agendas ICS à lire (adresses secrètes chiffrées — fichier local 0600, rempli depuis Emails › Agenda) ; vide = aucun agenda téléchargé")
+	calendarInterval := flag.Duration("calendar-interval", calendar.DefaultInterval, "Intervalle de rafraîchissement des agendas")
 	mailConfig := flag.String("mail-config", defaultMailConfig(), "Configuration de la boîte mail (serveur, adresse, mot de passe d'application — fichier local 0600, jamais dans Atlas, rempli depuis l'onglet Emails) ; vide = pas de relève ni de tri")
 	mailInterval := flag.Duration("mail-interval", 5*time.Minute, "Intervalle entre deux relèves de la boîte mail")
 	mailDays := flag.Int("mail-days", 30, "Première relève : les emails des N derniers jours")
@@ -558,6 +561,15 @@ func main() {
 	} else {
 		log.Printf("jarvisapp: emails : relève désactivée (--mail-config vide)")
 	}
+	// Agendas ICS : téléchargés (GET https) et gardés en mémoire seulement.
+	var calendarService *calendar.Service
+	if *calendarConfig != "" {
+		calendarService = &calendar.Service{ConfigPath: *calendarConfig, Key: secretKey, Interval: *calendarInterval, Log: log.Printf}
+		go calendarService.Run(context.Background())
+		log.Printf("jarvisapp: agenda : rafraîchi toutes les %s (configuration %s)", *calendarInterval, *calendarConfig)
+	} else {
+		log.Printf("jarvisapp: agenda : désactivé (--calendar-config vide)")
+	}
 	ticketsCtx, cancelTickets := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelTickets()
 	ticketStore, err := tickets.NewMongoStore(ticketsCtx, mongoConn, *mongoDB, *ticketsCollection)
@@ -692,7 +704,7 @@ func main() {
 		log.Printf("jarvisapp: pilote automatique des tickets activé (déploiement si vérification et relecture réussies)")
 	}
 
-	srv := &Server{Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
+	srv := &Server{Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService}
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
 			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
@@ -788,7 +800,7 @@ func main() {
 			Store:        convStore,
 			Models:       asstModels,
 			DefaultModel: *assistantDefaultModel,
-			Tools:        &assistant.Toolbox{Notes: srv.Notes, Mail: mailService, Jobs: jobs},
+			Tools:        assistantToolbox(srv.Notes, mailService, jobs, calendarService),
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,
 			Log:          log.Printf,
@@ -1005,6 +1017,27 @@ func persistJobLocally(outDir string) func(webapp.Job) {
 			fmt.Fprintf(os.Stderr, "jarvisapp: append run log for %s: %v\n", job.Filename, err)
 		}
 	}
+}
+
+// defaultCalendarConfig : ~/.jarvis/calendar.json ("" si le dossier
+// personnel est inconnu : aucun agenda).
+func defaultCalendarConfig() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".jarvis", "calendar.json")
+}
+
+// assistantToolbox : les outils de l'assistant. Un agenda absent (nil) ne
+// doit pas devenir une interface non nil : read_calendar serait offert sans
+// agenda.
+func assistantToolbox(n *notes.Service, m *mail.Service, jobs *webapp.JobManager, cal *calendar.Service) *assistant.Toolbox {
+	box := &assistant.Toolbox{Notes: n, Mail: m, Jobs: jobs}
+	if cal != nil {
+		box.Calendar = cal
+	}
+	return box
 }
 
 // defaultMailConfig : ~/.jarvis/mail.json ("" si le dossier personnel est

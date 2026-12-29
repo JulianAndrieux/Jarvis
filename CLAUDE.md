@@ -113,7 +113,9 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      Décision explicite de l'utilisateur (question posée : modèle local,
      modèle cloud, ou partage par sensibilité — réponse : « Let's start
      only with Claude »), qui élargit l'exception 5 : celle-ci ne donnait à
-     Claude que du code. Seul ce que l'assistant va chercher part, pas la
+     Claude que du code. **Les événements de l'agenda qu'il lit
+     (`read_calendar`, ticket « Agenda ») en font partie** (titre, heures,
+     lieu, description). Seul ce que l'assistant va chercher part, pas la
      base entière ; rien ne part tant qu'aucune question n'est posée **ni
      aucune consigne planifiée active** (jalon 58) — une consigne planifiée
      envoie, à son heure et sans geste de l'utilisateur, la même chose
@@ -140,6 +142,18 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      si la base locale est injoignable au démarrage — les exceptions 2 à 4
      restent donc vraies (les mêmes données sont dans Atlas).
      Installation et restauration : `docs/base-locale.md`.
+  11. **Agendas (`internal/calendar`, ticket « Agenda ») : Jarvis télécharge
+     les agendas ICS dont l'adresse a été configurée** (GET https seulement,
+     toutes les 15 min — par exemple l'« adresse secrète au format iCal »
+     d'un agenda Google). Décision explicite de l'utilisateur (ticket
+     « Agenda : lire mon agenda (ICS) »). **Rien de Jarvis n'y part** : la
+     requête elle-même, sans plus. Les adresses (elles suffisent à lire
+     l'agenda) sont chiffrées dans `~/.jarvis/calendar.json` (0600,
+     `internal/secretbox`) et jamais réaffichées ; les événements sont
+     gardés **en mémoire seulement**, ni dans Atlas ni sur disque. Un agenda
+     par instance, **visible du seul propriétaire** (barre latérale,
+     réglages, fiche d'une tâche, outil de l'assistant).
+     `--calendar-config ""` coupe tout.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -407,7 +421,10 @@ jalon 56, `--watch-max-backlog` borne les documents en attente),
 traitées en parallèle par document, VLM et extraction — défaut 4, aligné
 sur les slots par défaut de `llama-server` ; 1 = séquentiel, jalon 21),
 `--index-concurrency` (imports « stocker et indexer » simultanés, sans
-modèle, 1 ou 2 — ticket « Import en masse »).
+modèle, 1 ou 2 — ticket « Import en masse »), `--calendar-config`
+(`~/.jarvis/calendar.json` par défaut : agendas ICS, adresses chiffrées ;
+vide = aucun agenda téléchargé) et `--calendar-interval` (15 min — ticket
+« Agenda »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -3725,6 +3742,83 @@ décisions : `docs/plan-multi-environnement.md`.
     size has been exceeded », rendu tel quel) ; piste si c'est le cas :
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
+
+- **Ticket « Agenda : lire mon agenda (ICS) pour l'assistant et la barre
+  latérale » : fait, testé sans réseau, en attente de validation
+  utilisateur avec un vrai agenda Google.** Lecture seule, sans OAuth
+  (cf. contraintes, exception 11).
+  - **`internal/calendar`** (nouveau, bibliothèque standard ; `time/tzdata`
+    embarqué pour que les fuseaux se résolvent sans tzdata système) :
+    lecture RFC 5545 — lignes repliées (recollées octet par octet : un
+    caractère UTF-8 coupé par le repli est reconstitué), échappements,
+    paramètres entre guillemets, VEVENT (VALARM/VTIMEZONE imbriqués
+    ignorés), DTSTART/DTEND/DURATION en date (journée entière, DTEND
+    exclusif), date-heure UTC, `TZID` (préfixes du type
+    `/mozilla.org/…/Europe/Paris` compris) ou flottante ; un TZID inconnu
+    (« Customized Time Zone » d'Outlook, noms Windows) et l'heure flottante
+    tombent sur l'heure locale — les VTIMEZONE ne sont pas interprétés.
+    RRULE : DAILY, WEEKLY (BYDAY, WKST), MONTHLY (BYMONTHDAY positif ou
+    négatif, BYDAY avec rang : `-1FR`), YEARLY (BYMONTH, BYMONTHDAY, BYDAY
+    avec BYMONTH), INTERVAL, COUNT (compté depuis DTSTART), UNTIL (inclus,
+    date ou UTC) ; EXDATE (listes), RECURRENCE-ID (occurrence déplacée),
+    STATUS:CANCELLED. **Occurrences en heure murale du fuseau de
+    l'événement** : un rendez-vous à 10:00 reste à 10:00 après un changement
+    d'heure ; une heure qui n'existe pas (02:30 le jour du passage à l'heure
+    d'été) est normalisée par `time.Date` (03:30). Un « 31 » saute les mois
+    plus courts, un 29 février ne revient que les années bissextiles (RFC
+    5545, pas de report). **Non géré** : BYSETPOS, BYWEEKNO, BYYEARDAY,
+    BYHOUR et en dessous, HOURLY et en dessous — l'événement garde sa
+    seule première occurrence, compté « non pris en charge » dans l'état.
+    Un VEVENT illisible est ignoré et compté, il ne fait pas échouer
+    l'agenda ; un document qui n'est pas un VCALENDAR (page HTML) est une
+    erreur. Série infinie : développée seulement sur la fenêtre (saut
+    direct à la fenêtre, garde-fou de 50 000 périodes).
+  - **`Service`** : rafraîchi toutes les 15 min (`--calendar-interval`), à
+    l'ajout d'un agenda aussi ; événements développés de −7 j à +60 j,
+    **gardés en mémoire seulement** ; un agenda en erreur garde ses
+    derniers événements, l'erreur dans l'état. Téléchargement : GET, délai
+    de 30 s, 10 Mo au plus (au-delà : erreur, jamais une troncature),
+    `User-Agent: Jarvis-calendar/1.0`, redirection hors https refusée.
+    **L'adresse n'apparaît dans aucune erreur ni aucun journal** (un
+    `*url.Error` la cite en entier : elle est réduite à `https://serveur/…`).
+    Configuration (`~/.jarvis/calendar.json`, 0600, écriture atomique) :
+    noms en clair, adresses chiffrées (`internal/secretbox`) ; sans clé ou
+    avec une adresse non https, rien n'est écrit.
+  - **Visibilité** : l'agenda est celui de l'instance ; il n'est montré
+    qu'à une portée propriétaire (`tenancy.Scope.IsOwner()`, vrai en mode
+    mono-utilisateur). Réglages : 403 sinon ; barre latérale et fiche de
+    tâche : rien ; outil de l'assistant : « agenda non disponible » (et
+    aussi sans portée). Un agenda par user reste à faire, comme la boîte
+    mail (jalon 50).
+  - **UI** : page **Agenda** (`/calendar/settings`, lien depuis les
+    réglages de la boîte mail ; pas de nouvel onglet) — nom, serveur,
+    nombre d'événements, dernière lecture, erreur, retirer ; ajout par nom
+    + adresse (champ masqué, **jamais renvoyée à la page**, même refusée).
+    Barre latérale : **« 📅 Aujourd'hui / demain »** (événements pas encore
+    finis d'aujourd'hui puis ceux de demain, journées entières d'abord, 8
+    au plus, lieu au survol). Fiche d'une tâche à échéance : **« Ce
+    jour-là dans ton agenda »**.
+  - **Assistant** : outil en lecture `read_calendar` (`from`/`to` en
+    `AAAA-MM-JJ`, `to` inclus, 31 jours au plus, défaut aujourd'hui + 7 j),
+    lu dans la mémoire du service — aucun accès réseau, pas une action
+    (hors changeset). Offert seulement si un agenda est activé
+    (`--calendar-config` non vide). Consignes par défaut : une ligne pour
+    s'en servir et donner l'heure locale.
+  - L'essai à blanc du déploiement et la relecture visuelle tournent avec
+    `--calendar-config=` : aucun agenda téléchargé (test de garde).
+  - Testé : fichiers ICS de `internal/calendar/testdata/` écrits à la main
+    au format Google (anonymisés) — export de base, récurrences,
+    exceptions, journées entières, changements d'heure (29/03 et 25/10/2026),
+    fuseaux ; RRULE contre l'exemple WKST de la RFC ; configuration
+    chiffrée (le fichier ne contient ni l'adresse ni son jeton, 0600,
+    mauvaise clé, refus sans clé, refus non https) ; service contre un
+    serveur `httptest` TLS (mémoire, erreur qui garde les événements,
+    adresse jamais dans l'état ni le journal, aucune requête sans
+    configuration, taille, fenêtre, intervalle et déclenchement) ; outil de
+    l'assistant (lecture, plages invalides, refus hors propriétaire, absent
+    sans agenda) ; pages (barre latérale réservée au propriétaire et
+    échappée, réglages, fiche de tâche). **Non validé** : un vrai agenda
+    Google.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
