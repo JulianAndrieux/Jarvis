@@ -48,6 +48,9 @@ func (s *Server) ticketRoutes(r chi.Router) {
 	r.Post("/tickets/{id}/cancel", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Cancel(ctx, id)
 	}))
+	r.Post("/tickets/{id}/resume", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
+		return s.Tickets.Resume(ctx, id)
+	}))
 	r.Post("/tickets/{id}/resurrect", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Resurrect(ctx, id)
 	}))
@@ -200,6 +203,12 @@ func (s *Server) ticketActions(ctx context.Context, t tickets.Ticket) templates.
 			a.UnpushedErr = err.Error()
 		}
 		a.Unpushed = pending
+	}
+	if t.Status == tickets.Failed && s.Tickets.AutoRetry > 0 {
+		a.AutoRetryMax = s.Tickets.AutoRetry
+		if at, n, ok := s.Tickets.NextAutoRetry(t); ok {
+			a.AutoRetryAt, a.AutoRetryN = at, n
+		}
 	}
 	return a
 }

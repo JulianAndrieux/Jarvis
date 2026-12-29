@@ -140,6 +140,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      si la base locale est injoignable au démarrage — les exceptions 2 à 4
      restent donc vraies (les mêmes données sont dans Atlas).
      Installation et restauration : `docs/base-locale.md`.
+  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
+     iPhone ») : les pages transitent de la machine vers les appareils du
+     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
+     L'application écoute toujours sur `127.0.0.1`. Le serveur de
+     coordination de Tailscale ne voit que des métadonnées (appareils,
+     clés). **Rien ne change tant que l'option est vide** ; elle est
+     refusée sans authentification. Mise en place : `docs/iphone.md`.
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -388,7 +395,10 @@ environnement et aucun écran de connexion), `--accounts-prefix`
 modifications, onglet Activité), `--changeset-collection` (modifications
 en attente de commit, onglet Changements ; vide = écritures directes),
 `--watch-env` (environnement auquel appartiennent les fichiers déposés
-dans `--watch-dir`). La clé qui chiffre les identifiants de services tiers
+dans `--watch-dir`), `--public-url` (adresse HTTPS d'un proxy TLS local —
+Tailscale Serve — par laquelle l'application est aussi atteinte, depuis
+l'iPhone ; vide = désactivé, exige l'authentification ; `public_url` dans
+`launcher.json`). La clé qui chiffre les identifiants de services tiers
 est `~/.jarvis/secret.key` (créée au premier démarrage, 0600) — la perdre
 rend le mot de passe de la boîte mail illisible, il faudra le ressaisir.
 
@@ -3725,6 +3735,176 @@ décisions : `docs/plan-multi-environnement.md`.
     size has been exceeded », rendu tel quel) ; piste si c'est le cas :
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
+
+- **Ticket « Version iPhone » : fait, testé sans iPhone, en attente de
+  validation utilisateur.** Une application web installable (PWA), pas une
+  app native : même code Go, mêmes pages (une app Swift serait une seconde
+  base de code, sans test Go, impossible à construire sur l'hôte Linux).
+  - **Accès** : Tailscale Serve sur la machine termine le TLS et relaie
+    vers `127.0.0.1:8090` (exception 11). `internal/publicurl` valide
+    `--public-url` (https, sans chemin, requête, fragment ni identifiants).
+    Trois endroits cassaient derrière un proxy TLS, corrigés : contrôle
+    d'origine (`webguard.Allow` accepte des origines en plus,
+    `Guard.ExtraOrigins` ; `Sec-Fetch-Site` décide toujours seul quand il
+    est là), cookies (`Server.secureCookie` : TLS ou hôte public), et
+    connexion Google (`Server.oauthFor` : adresse de retour publique si la
+    connexion a commencé par l'hôte public — Google exige la même au départ
+    et à l'échange). Se fier à `r.Host` n'est sûr que parce que l'écoute
+    reste sur `127.0.0.1`. Refusé sans authentification ; vidé dans les
+    instances de contrôle (test de garde) ; `public_url` dans le lanceur.
+  - **Installation** : balises PWA (`templates.PWAHead`, partagé avec la
+    connexion), manifeste `/manifest.webmanifest` et icônes
+    `/app-icon/{180,192,512}.png` publics (iOS va chercher l'icône sans
+    cookie ; liste blanche des tailles), dessinées par `internal/appicon`
+    (dégradé de la marque et « J » en rectangles, bibliothèque standard).
+    **Aucun service worker** : les pages portent des données privées.
+  - **Écran de téléphone** (tout sous 700 px, le bureau ne change pas) :
+    barre d'onglets en bas (Accueil, Assistant, Tâches, Emails, Documents,
+    « ⋯ Plus » vers la barre des sections), marges de sécurité de l'iPhone,
+    champs à 16 px (sinon iOS zoome) ; sous 1000 px, la barre latérale
+    devient un tiroir ouvert par ☰ (elle disparaissait sans recours).
+  - Testé : `publicurl`, `webguard`, `appicon`, `launcher`,
+    `cmd/jarvisapp` (cookies, adresse de retour au départ et à l'échange,
+    origine publique acceptée et autres refusées, norme inter-site
+    rejouée avec l'adresse publique, routes publiques, manifeste, icônes,
+    balises, barre du bas, tiroir). **Non validé** : un vrai iPhone, un vrai
+    Tailscale Serve, la connexion Google par l'adresse publique (l'URI est à
+    ajouter dans la console Google), et un rendu visuel en largeur de
+    téléphone. Limites (pas de mode hors ligne, pas de notifications) :
+    `docs/iphone.md`.
+
+- **Ticket « Tickets et assistant : reprise automatique après la limite
+  d'usage de Claude » : fait.** Vu le 20/12/2026 : une analyse a échoué sur
+  « You've hit your 5-hour limit · resets 6:40pm (Europe/Luxembourg) · out
+  of usage credits » ; le ticket est resté en échec jusqu'à une relance à
+  la main (la relève ne prend que les brouillons), et l'assistant
+  affichait l'erreur brute.
+  - **`internal/usagelimit`** (nouveau, paquet feuille) : `Error{ResetAt,
+    Text}` (`ResetAt` zéro = heure inconnue), `As`, `ResumeAt` (remise à
+    zéro + 2 min ; inconnue ou passée : maintenant + 30 min), `Clock`
+    (heure locale « 15:04 »), `Message`, et `Tracker` (la pause en cours,
+    en mémoire, la plus tardive gardée, sûr sur nil). Paquet à part parce
+    que `claudecode` importe déjà `tickets` et `assistant` : y déclarer
+    l'erreur ferait un cycle.
+  - **`claudecode.ParseUsageLimit`** (`limit.go`, alias `ErrUsageLimit`) :
+    « hit your … limit », « out of (usage) credits », « usage limit
+    reached », sans casse ; heure « resets 6:40pm (Fuseau) » (12am/12pm,
+    format 24 h), calculée dans le fuseau du message (`time/tzdata`
+    embarqué : `Europe/Luxembourg` partout), le lendemain si déjà passée ;
+    heure illisible : reconnue quand même, `ResetAt` nul. Appliqué dans
+    `CLI.Run` aux seuls chemins d'erreur (flux `result` en échec, stderr),
+    qui note aussi la pause dans le `Tracker`. Un `result` en échec sans
+    texte reprend le dernier texte de Claude.
+  - **Tickets** : statut **`pause_claude`** (`Paused`, pas `Active()` : il
+    ne bloque ni un déploiement ni un brouillon local), persisté avec
+    `PausedStage`, `ResumeAt`, `PausedFeedback` (Mongo : `$set` de
+    `Update`). Analyse, développement ou relecture interrompus par la
+    limite → pause, événement « Limite d'usage de Claude atteinte —
+    reprise vers 18:40 » (+ « nouvel essai toutes les 30 min » si l'heure
+    est inconnue), jamais un échec ni « Relecture impossible »
+    (`MultiReviewer` propage la limite). Une relecture interrompue reprend
+    le **développement** dans la même copie de travail, avec une consigne
+    (un tour de plus, mais la vérification est refaite par Jarvis). La
+    relève reprend d'abord un ticket en pause arrivé à son heure, et ne
+    lance **aucun brouillon Claude** tant qu'une pause court ; son sommeil
+    est raccourci jusqu'à la prochaine reprise. `RunResumes` assure les
+    reprises quand `--ticket-pickup 0`. `RecoverOrphaned` laisse les
+    tickets en pause intacts et réalimente le `Tracker` : un redémarrage
+    garde l'heure de reprise. La boucle ne se raccourcit que vers une
+    reprise **future** (une reprise passée mais bloquée par un ticket actif
+    attend l'intervalle normal, au lieu d'interroger Atlas chaque seconde) ;
+    une reprise impossible pour de bon (développement plus configuré) passe
+    le ticket en échec avec la raison, une erreur passagère la repousse de
+    30 min. `resume` est sérialisé (bouton et relève ne lancent jamais deux
+    agents sur la même copie) et recalcule la pause affichée depuis les
+    tickets encore en pause au lieu de l'effacer. Fiche : heure de reprise, « ▶ Reprendre
+    maintenant » (`POST /tickets/{id}/resume`), annulation possible.
+  - **Assistant** : une réponse interrompue dit « Limite d'usage de Claude
+    atteinte, de nouveau disponible vers 18:40 » (`Message.Limited`) ; la
+    page Assistant affiche le bandeau tant que la limite court.
+    **Barre latérale** : « ⏸ Claude en pause jusqu'à 18:40 » ; un ticket
+    en pause est « En cours » (« En pause — reprise vers HH:MM »), pas en
+    erreur ; idem pour le tableau de bord.
+  - **Limites assumées** : le blocage ne vaut que pour la relève — un
+    lancement manuel ou par le pilote automatique reste permis (s'il
+    touche la limite, il se met en pause à son tour) ; la pause vue par
+    l'assistant est en mémoire (après un redémarrage, le bandeau revient
+    au prochain refus, ou par les tickets en pause) ; seul le texte réel
+    du 20/12 est garanti par les tests, un autre format retombe sur un
+    essai toutes les 30 min.
+  - Testé : `usagelimit` ; reconnaissance sur le texte réel (avec et sans
+    heure, déjà passée, autre fuseau, midi/minuit/24 h, autres erreurs non
+    reconnues) et faux binaire (flux et stderr) ; transitions et contrat
+    Fake/Mongo des champs de pause ; Manager à horloge injectée (pause au
+    lieu d'échec, 30 min répétées, reprise à l'heure, aucun autre ticket
+    Claude avant, développement et relecture interrompus, redémarrage,
+    reprise immédiate et annulation) ; assistant ; pages (bandeau, barre
+    latérale, fiche et route de reprise, normes de routes).
+
+- **Ticket « Relancer automatiquement les tickets en échec » : fait,
+  testé sans modèle.** Un ticket en échec (analyse, développement,
+  interruption par un redémarrage, modèle indisponible, limite d'usage)
+  est relancé tout seul.
+  - **Par la relève** (`Manager.PickUp`, `--ticket-pickup`) : ni boucle ni
+    goroutine de plus, toujours un ticket à la fois. Les échecs passent
+    avant les brouillons, le plus ancien d'abord, un seul lancement par
+    passage.
+  - **Budget** : `--ticket-auto-retry` relances (défaut 2, 0 = désactivé)
+    **sans progrès**. Le compte se lit dans le fil (`EventStatus` de
+    l'agent commençant par `autoRetryPrefix`, « Relance automatique »)
+    depuis le dernier `EventPlan` (plan proposé ou diff prêt). Une étape
+    franchie redonne le budget, ce qui évite tout nouveau champ et toute
+    migration.
+  - **Délai croissant** : `--ticket-retry-delay` (10 min) × 2^n depuis le
+    dernier `EventError` du fil (sinon `UpdatedAt`). Un commentaire ne
+    repousse donc pas la relance.
+  - **Étape relancée**, avec la règle de l'interface : branche présente et
+    plan → développement, avec en retour l'erreur précédente ; sinon
+    analyse, ou révision si des commentaires suivent le dernier plan.
+    Inéligible et ignoré en silence : pas d'agent pour le ticket (Claude
+    non configuré), ou branche présente sans développement configuré.
+  - Le fil dit « Relance automatique (n/max) : analyse|développement » avec
+    la raison de l'échec. La fiche d'un ticket en échec dit quand aura lieu
+    la prochaine relance (`Manager.NextAutoRetry`), ou que les relances
+    sont épuisées. Une relance qui ne peut pas démarrer est notée en
+    erreur : elle a consommé le budget et repousse la suivante.
+  - Indépendante du pilote automatique : la suite du cycle suit les
+    réglages existants. L'essai à blanc et la relecture visuelle tournent
+    avec `--ticket-auto-retry=0` (test de garde).
+  - **Limites assumées** :
+    - Chaque relance d'un ticket Claude est payante. Le coût est borné par
+      le budget, le délai et la règle d'un ticket à la fois, mais un ticket
+      qui progresse puis échoue à chaque étape peut consommer 2 relances
+      par étape.
+    - Les tickets déjà en échec avant cette mise à jour seront relancés
+      eux aussi, au plus 2 fois.
+    - Un échec survenu avant la création de la copie de travail relance
+      l'analyse plutôt que le développement : c'est plus coûteux, mais sûr.
+
+- **Un ticket à la fois, tout est commité : fait.** Décision de
+  l'utilisateur (29/12/2026). Constat : la relève prenait bien un ticket à
+  la fois, mais les clics (« Lancer l'analyse », « Relancer ») en lançaient
+  cinq ensemble ; ils épuisaient ensemble la limite de Claude, laissaient
+  du travail non commité et se retrouvaient en conflit au déploiement.
+  - **File** : un ticket entamé tient la file jusqu'à être déployé, en
+    échec ou annulé (`Status.Holds` : analyse, développement, déploiement,
+    pause, et **plan ou diff à valider**). Un lancement demandé pendant ce
+    temps passe en **`en_file`** (`Queued`, étape et retour gardés dans
+    `PausedStage`/`PausedFeedback`) et démarre seul à son tour.
+    `Manager.begin`/`resume` décident sous `workMu`. Ordre de `PickUp` :
+    reprise après la limite, tickets en file, échecs à relancer,
+    brouillons. Remplace la règle précédente : une pause retient aussi les
+    brouillons du modèle local. Limite assumée : un diff que la relecture
+    refuse bloque la file jusqu'à ta décision (la page Tickets le dit).
+  - **Rien ne reste non commité** : un développement interrompu (échec,
+    limite) est commité sur la branche du ticket (« WIP ticket … », non
+    vérifié) ; après un arrêt brutal, à la reprise. Un ticket terminé est
+    commité et avance main au déploiement, comme avant. Le push vers GitHub
+    reste un clic.
+  - **main intégré au début de chaque développement**
+    (`workspace.MergeBase`) : les conflits sont commités avec leurs
+    marqueurs et confiés au développeur ; un marqueur oublié est refusé
+    avant la relecture.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

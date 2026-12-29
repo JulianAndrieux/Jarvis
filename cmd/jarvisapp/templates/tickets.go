@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
 
 // renderPlan met en forme le plan de l'agent : sortie d'un modèle, donc
@@ -36,8 +38,35 @@ func renderPlan(plan string) templ.Component {
 	return templ.Raw(b.String())
 }
 
+// pauseClock : l'heure de reprise d'un ticket en pause (limite d'usage de
+// Claude).
+func pauseClock(t tickets.Ticket) string { return usagelimit.Clock(t.ResumeAt) }
+
+// queueLine : ce qui occupe la file ("" : rien).
+func queueLine(list []tickets.Ticket) string {
+	cur, ok := tickets.Current(list)
+	if !ok {
+		return ""
+	}
+	line := "Un ticket à la fois — en ce moment : « " + cur.Title + " » (" + cur.Status.Label() + ")."
+	if cur.Status == tickets.PlanReady || cur.Status == tickets.Review {
+		line += " La file attend ta décision : valide-le, demande des changements ou annule-le."
+	}
+	return line
+}
+
+// pausedStageLabel : ce qui reprendra.
+func pausedStageLabel(t tickets.Ticket) string {
+	if t.PausedStage == tickets.Developing {
+		return "développement"
+	}
+	return "analyse"
+}
+
 func ticketChipClass(s tickets.Status) string {
 	switch s {
+	case tickets.Paused, tickets.Queued:
+		return "chip chip-review"
 	case tickets.Analyzing, tickets.Developing, tickets.Deploying:
 		return "chip chip-running"
 	case tickets.PlanReady, tickets.Review:
@@ -147,6 +176,17 @@ type TicketActions struct {
 	PushKnown   bool
 	Unpushed    []string
 	UnpushedErr string
+	// AutoRetryMax : relances automatiques permises (0 : désactivées, rien
+	// n'est affiché) ; AutoRetryAt et AutoRetryN : la prochaine relance
+	// d'un ticket en échec (date nulle : épuisées ou impossibles).
+	AutoRetryMax int
+	AutoRetryN   int
+	AutoRetryAt  time.Time
+}
+
+// autoRetryLine : la prochaine relance automatique d'un ticket en échec.
+func autoRetryLine(a TicketActions) string {
+	return fmt.Sprintf("↻ Relance automatique %d/%d prévue vers %s — ou relance-la toi-même.", a.AutoRetryN, a.AutoRetryMax, a.AutoRetryAt.Local().Format("15:04"))
 }
 
 func shortHash(h string) string {

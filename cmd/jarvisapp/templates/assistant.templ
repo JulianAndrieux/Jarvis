@@ -23,6 +23,8 @@ type AssistantMessage struct {
 	User  bool
 	Text  string
 	Error string
+	// Limited : Error est le message lisible de la limite d'usage de Claude.
+	Limited bool
 	Steps []AssistantStep
 	When  string
 	// Cost : coût rapporté par Claude Code pour cette réponse ("" : inconnu).
@@ -49,6 +51,8 @@ type AssistantThread struct {
 	// Error : la dernière question a été refusée ; Draft : sa saisie, rendue.
 	Error string
 	Draft string
+	// ClaudePause : fin de la limite d'usage de Claude en cours ("" : aucune).
+	ClaudePause string
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -64,6 +68,7 @@ type AssistantView struct {
 	Conversations []AssistantConvRow
 	Error         string
 	Draft         string
+	ClaudePause   string
 	// SchedulesOn : les consignes planifiées sont disponibles ; Schedules :
 	// les miennes ; ScheduleForm : le formulaire de création (saisie rendue
 	// après un refus).
@@ -82,6 +87,13 @@ type AssistantView struct {
 	Model      string
 	ModelLabel string
 	ModelLocal bool
+}
+
+// claudePauseBanner : tant que la limite d'usage de Claude court.
+templ claudePauseBanner(until string) {
+	if until != "" {
+		<p class="warn-box assistant-limit">⏸ Limite d'usage de Claude atteinte, de nouveau disponible vers { until }.</p>
+	}
 }
 
 // AssistantModelOption : un modèle que l'utilisateur peut choisir.
@@ -486,6 +498,7 @@ templ AssistantPage(v AssistantView) {
 		@assistantStyle()
 		<div class="page-wide">
 			<div class="page-title"><h2>Assistant</h2></div>
+			@claudePauseBanner(v.ClaudePause)
 			<p class="muted">
 				Pose une question sur tes documents, tes emails, tes notes et tes tâches, ou demande une action :
 				créer une tâche ou une note, taguer un document, archiver un email.
@@ -544,6 +557,7 @@ templ AssistantConversationPage(t AssistantThread) {
 				<h2>{ t.Title }</h2>
 				<a href="/assistant">← Toutes les conversations</a>
 			</div>
+			@claudePauseBanner(t.ClaudePause)
 			@AssistantThreadFragment(t)
 		</div>
 	}
@@ -566,7 +580,9 @@ templ AssistantThreadFragment(t AssistantThread) {
 				<div class="assistant-msg user">{ m.Text }</div>
 			} else {
 				<div class="assistant-msg reply">
-					if m.Error != "" {
+					if m.Limited {
+						<p class="warn-box">{ m.Error }</p>
+					} else if m.Error != "" {
 						<p class="error">La réponse n'a pas abouti : { m.Error }</p>
 					} else {
 						@markdown(m.Text)

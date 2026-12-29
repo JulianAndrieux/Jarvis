@@ -14,7 +14,11 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
+<<<<<<< HEAD
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
+=======
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
+>>>>>>> main
 )
 
 // Request : une réponse à préparer — les consignes, la conversation et les
@@ -56,6 +60,9 @@ type Service struct {
 	// DefaultScope : la portée quand le contexte n'en porte pas (choix de
 	// câblage, comme pour les autres services).
 	DefaultScope tenancy.Scope
+	// Limits, si non-nil, note la pause quand Claude atteint sa limite
+	// d'usage (bandeau de la page Assistant, barre latérale).
+	Limits *usagelimit.Tracker
 	// Settings : les réglages par user et par environnement (nil : toujours
 	// ModeImmediate).
 	Settings SettingsStore
@@ -617,7 +624,11 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	mu.Lock()
 	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label}
 	mu.Unlock()
+	le, limited := usagelimit.As(err)
 	switch {
+	case limited:
+		msg.Error, msg.Limited = usagelimit.Message(le, s.now()), true
+		s.Limits.Pause(usagelimit.ResumeAt(le, s.now()))
 	case err != nil:
 		msg.Error = err.Error()
 	case strings.TrimSpace(reply.Text) == "":

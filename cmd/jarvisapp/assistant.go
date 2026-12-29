@@ -49,7 +49,7 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation}
+	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, ClaudePause: s.claudePause()}
 	mode, err := s.Assistant.Mode(r.Context())
 	if err != nil {
 		return templates.AssistantView{}, err
@@ -138,7 +138,9 @@ func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv 
 	if len(pending) > 0 {
 		tree = s.folderTree(r)
 	}
-	return threadView(conv, time.Now(), s.Assistant.BusyLimit(), pending, tree, conflicts), true
+	t := threadView(conv, time.Now(), s.Assistant.BusyLimit(), pending, tree, conflicts)
+	t.ClaudePause = s.claudePause()
+	return t, true
 }
 
 // assistantPendingOps : mes opérations en attente produites par cette
@@ -308,7 +310,7 @@ func stepViews(steps []assistant.Step) []templates.AssistantStep {
 func threadView(c assistant.Conversation, now time.Time, busyLimit time.Duration, pending []changes.Op, tree *webapp.FolderTree, conflicts map[string]changes.Conflict) templates.AssistantThread {
 	t := templates.AssistantThread{ID: c.ID, Title: c.Title, Running: c.Active(now, busyLimit)}
 	for _, m := range c.Messages {
-		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error,
+		v := templates.AssistantMessage{User: m.Role == assistant.RoleUser, Text: m.Text, Error: m.Error, Limited: m.Limited,
 			Steps: stepViews(m.Steps), When: m.At.Local().Format("02/01 15:04"), ReplyID: m.ReplyID, Model: m.Model}
 		if m.ReplyID != "" {
 			ref := c.ID + "/" + m.ReplyID

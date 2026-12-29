@@ -31,6 +31,7 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 		"deploy":             "false",
 		"deploy-marker":      filepath.Join(os.TempDir(), "jarvis-visualcheck.json"),
 		"ticket-pickup":      "0",
+		"ticket-auto-retry":  "0",
 	}))
 }
 
@@ -75,6 +76,10 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"
 	overrides["auth-config"] = ""
+	// Adresse publique (ticket « Version iPhone ») : une instance de
+	// contrôle n'est jamais exposée — et l'option exige l'authentification,
+	// vidée juste au-dessus : la garder ferait refuser le démarrage.
+	overrides["public-url"] = ""
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"

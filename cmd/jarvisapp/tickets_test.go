@@ -240,10 +240,11 @@ func (stubDeveloper) Develop(ctx context.Context, req tickets.DevRequest, onStep
 
 type stubWorkspace struct{ diff string }
 
-func (w stubWorkspace) Prepare(ctx context.Context, id string) (string, error) { return "/ws", nil }
-func (w stubWorkspace) Diff(ctx context.Context, dir string) (string, error)   { return w.diff, nil }
-func (stubWorkspace) Commit(ctx context.Context, dir, msg string) error        { return nil }
-func (stubWorkspace) Discard(ctx context.Context, id string) error             { return nil }
+func (w stubWorkspace) Prepare(ctx context.Context, id string) (string, error)    { return "/ws", nil }
+func (w stubWorkspace) Diff(ctx context.Context, dir string) (string, error)      { return w.diff, nil }
+func (stubWorkspace) MergeBase(ctx context.Context, dir string) ([]string, error) { return nil, nil }
+func (stubWorkspace) Commit(ctx context.Context, dir, msg string) error           { return nil }
+func (stubWorkspace) Discard(ctx context.Context, id string) error                { return nil }
 
 type stubVerifier struct{ ok bool }
 
@@ -333,6 +334,57 @@ func TestTickets_FailedDevelopmentOffersRetry(t *testing.T) {
 	}
 	if rec := postForm(t, s, "/tickets/"+tk.ID+"/develop", nil); rec.Code != http.StatusOK {
 		t.Errorf("retry develop = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// --- Relance automatique des tickets en échec ---
+
+func seedFailedTicket(store *tickets.FakeStore, id string, failedAt time.Time, retries int) {
+	ctx := context.Background()
+	store.Create(ctx, tickets.Ticket{ID: id, Title: "T", Status: tickets.Failed, CreatedAt: failedAt.Add(-time.Hour), UpdatedAt: failedAt})
+	for i := 1; i <= retries; i++ {
+		store.AppendEvent(ctx, id, tickets.Event{At: failedAt.Add(-time.Minute), Kind: tickets.EventStatus, Author: tickets.AuthorAgent, Text: "Relance automatique (n/2) : analyse"})
+	}
+	store.AppendEvent(ctx, id, tickets.Event{At: failedAt, Kind: tickets.EventError, Author: tickets.AuthorAgent, Text: "L'analyse a échoué : llm down"})
+}
+
+func TestTickets_FailedPanelShowsNextAutoRetry(t *testing.T) {
+	// time.Local n'est pas modifié ici : une goroutine d'un test précédent
+	// peut encore le lire. L'heure attendue est l'heure locale.
+	s, store := newTicketServer(t, "p")
+	s.Tickets.AutoRetry = 2
+	failedAt := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	s.Tickets.Now = func() time.Time { return failedAt.Add(time.Minute) }
+	seedFailedTicket(store, "f1", failedAt, 0)
+
+	want := "Relance automatique 1/2 prévue vers " + failedAt.Add(10*time.Minute).Local().Format("15:04")
+	body := get(t, s, "/tickets/f1").Body.String()
+	if !strings.Contains(body, want) {
+		t.Errorf("failed panel lacks the next automatic retry:\n%s", body)
+	}
+	if !strings.Contains(body, `hx-post="/tickets/f1/analyze"`) {
+		t.Error("the manual retry button disappeared")
+	}
+}
+
+func TestTickets_FailedPanelShowsRetriesExhausted(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	s.Tickets.AutoRetry = 2
+	seedFailedTicket(store, "f2", time.Now(), 2)
+	if body := get(t, s, "/tickets/f2").Body.String(); !strings.Contains(body, "Relances automatiques épuisées") {
+		t.Error("failed panel should say the automatic retries are exhausted")
+	}
+}
+
+func TestTickets_FailedPanelWithoutAutoRetryUnchanged(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	seedFailedTicket(store, "f3", time.Now(), 0)
+	body := get(t, s, "/tickets/f3").Body.String()
+	if strings.Contains(body, "Relance automatique 1") || strings.Contains(body, "Relances automatiques épuisées") {
+		t.Error("automatic retries disabled: nothing should be said about them")
+	}
+	if !strings.Contains(body, `hx-post="/tickets/f3/analyze"`) {
+		t.Error("the manual retry button disappeared")
 	}
 }
 
