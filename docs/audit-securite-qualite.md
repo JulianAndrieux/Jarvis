@@ -1,0 +1,654 @@
+# Audit sécurité et qualité de Jarvis
+
+Audit du code de Jarvis (ticket « Audit sécurité et qualité », 29/12/2026).
+Document de travail : chaque constat est rédigé pour devenir un ticket.
+**Aucune correction n'est appliquée par ce ticket** — elles méritent
+chacune leur TDD et leur relecture.
+
+Ce document est gardé par une norme
+(`internal/projectinfo/docs_norm_test.go`) : chaque constat a une gravité,
+un emplacement qui existe, un constat et une recommandation, et figure dans
+la synthèse. Les numéros de ligne cités sont ceux du commit audité ; ils
+dériveront, seul le fichier est vérifié par le test. Quand un constat est
+corrigé, le retirer (ou le marquer « corrigé » dans son titre et sa
+synthèse) dans le même ticket que la correction.
+
+Par prudence (le dépôt est poussé sur GitHub), les faiblesses sont décrites
+sans recette d'exploitation, et ce document ne contient ni secret, ni
+adresse, ni URI.
+
+## Résumé
+
+Jarvis est un code sain sur l'essentiel : ports et fakes partout, contrats
+Fake/Mongo partagés, normes réflexives (portée obligatoire, contrôle
+d'origine sur toutes les routes modifiantes, isolation des instances de
+contrôle), échappement systématique des contenus de tiers, secrets de la
+boîte mail chiffrés. La suite de tests passe (après correction d'un test
+intermittent, cf. QUA-11), `gofmt` et `go vet` sont propres.
+
+Le risque principal tient à une **combinaison** : authentification
+désactivée par défaut, pilote automatique des tickets actif par défaut, et
+un agent (Claude Code) qui exécute du code écrit par un modèle avec tout
+l'environnement de l'application. Un attaquant qui obtient d'une manière ou
+d'une autre une requête « de même origine » vers Jarvis peut lire les
+données et faire écrire puis déployer du code.
+
+Les trois priorités :
+
+1. **Contrôler l'en-tête `Host`** (SEC-01) et poser les en-têtes
+   anti-encadrement (SEC-02) — ferme les deux façons connues de faire
+   passer une page web hostile pour Jarvis lui-même.
+2. **Vider l'environnement du CLI de Claude** et retirer `go mod tidy` de
+   ses outils (SEC-03, SEC-04).
+3. **Pas de déploiement automatique sans authentification** (SEC-05).
+
+## Périmètre et méthode
+
+- **Commit audité** : `20e9750` (branche `main`, 29/12/2026).
+- **Périmètre** : tout `cmd/` et `internal/` (3 binaires, 52 paquets
+  internes), `scripts/`, `Makefile`, `go.mod`. Les fichiers générés
+  (`*_templ.go`) ne sont pas relus, leurs sources `.templ` le sont.
+- **Méthode** :
+  - lecture ciblée des points d'entrée (routeur, middlewares, authentification,
+    sous-processus, clients HTTP, écriture de fichiers sensibles, outils des
+    agents) ;
+  - inventaires par recherche dans le code (annexes) : `exec.Command`,
+    `templ.Raw`, permissions des fichiers, clients HTTP et bornes de taille,
+    routes `GET` ;
+  - outils : `gofmt -l .`, `go vet ./...`, `go build ./...`,
+    `go test -cover ./...` (sans `-tags=integration`, sans secret) ;
+  - chaque constat a été vérifié dans le code avant d'être écrit ; en cas de
+    doute, il est marqué « à confirmer ».
+- **Non exécuté** :
+  - `govulncheck` et `staticcheck` : absents de la machine, et ce ticket
+    n'ajoute pas de dépendance (cf. SEC-15, QUA-07) ;
+  - tests d'intégration (Atlas, base locale, `mongodump`), tests `claude`,
+    `polymarket`, `news` : secrets et réseau non fournis à l'audit ;
+  - aucun essai d'exploitation réel (navigateur, rebinding, encadrement) :
+    les constats SEC-01 et SEC-02 sont déduits du code.
+
+## Synthèse des constats
+
+Effort : S (moins d'une demi-journée), M (une à deux journées), L (plus).
+Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
+
+| ID | Titre | Gravité | Effort | Priorité |
+|----|-------|---------|--------|----------|
+| SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) | haute | S | 1 |
+| SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents | moyenne | S | 1 |
+| SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application | haute | S | 1 |
+| SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
+| SEC-05 | Pilote automatique actif sans authentification | haute | S | 1 |
+| SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
+| SEC-07 | Serveur HTTP sans délais ni arrêt propre | faible | S | 2 |
+| SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
+| SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
+| SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué | faible | M | 2 |
+| SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans | moyenne | S | 1 |
+| SEC-12 | Actions directes de l'assistant hors mode validation | moyenne | S | 2 |
+| SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
+| SEC-14 | Réponses HTTP lues sans borne de taille | faible | S | 2 |
+| SEC-15 | Vulnérabilités des dépendances jamais vérifiées | faible | S | 2 |
+| SEC-16 | Routes GET à effet de bord | info | S | 3 |
+| SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
+| QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) | moyenne | M | 2 |
+| QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
+| QUA-03 | Goroutines de fond sans arrêt coordonné | faible | M | 2 |
+| QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
+| QUA-05 | Validations réelles manquantes | moyenne | M | 2 |
+| QUA-06 | CLAUDE.md surdimensionné | faible | M | 3 |
+| QUA-07 | Pas d'analyse statique au-delà de `go vet` | faible | S | 2 |
+| QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
+| QUA-09 | Journalisation non structurée | faible | L | 3 |
+| QUA-10 | Stores sans contrat Fake/Mongo partagé | faible | M | 3 |
+| QUA-11 | Test intermittent dans `internal/notes` (corrigé) | info | S | 1 |
+
+## Sécurité
+
+### SEC-01 — Aucun contrôle de l'en-tête Host (rebinding DNS)
+**Gravité** : haute
+**Emplacement** : `cmd/jarvisapp/server.go:185`, `internal/webguard/webguard.go:96`, `cmd/jarvisapp/tailnet.go`, `cmd/jarvisapp/main.go:1031`
+**Constat** : aucun middleware ne vérifie que l'hôte demandé (`r.Host`) est
+bien celui de Jarvis. Le contrôle d'origine (`webguard`) compare l'origine à
+`r.Host` lui-même, et le filtre « Tailscale seulement » (`tailnet.go`) ne
+regarde que l'adresse de l'appelant — or un navigateur de la machine se
+connecte bien depuis 127.0.0.1. Une page web dont le nom de domaine se
+met à résoudre vers la machine (technique dite de « rebinding DNS ») devient
+alors, pour le navigateur, de même origine que Jarvis : `Sec-Fetch-Site`
+vaut `same-origin` et toutes les protections laissent passer. Sans
+authentification (défaut, cf. SEC-06), elle peut lire documents et emails et
+créer un ticket, que la relève et le pilote automatique feraient développer
+et déployer (SEC-05). Avec l'authentification, le cookie de session est lié
+au nom d'hôte et n'est pas envoyé : le risque tombe fortement.
+**Recommandation** : middleware `webguard.Host`, monté **avant** tous les
+autres, avec une liste blanche : `127.0.0.1:<port>`, `localhost:<port>`,
+`[::1]:<port>`, l'hôte de `--public-url`, et le nom/adresse Tailscale de la
+machine (nouvelle option `--allowed-hosts`, ou dérivé de `--addr`) ; tout
+autre hôte → 421. Norme `chi.Walk` comme au jalon 42 (chaque route, `GET`
+compris, refuse un hôte inconnu), y compris les fichiers statiques et les
+caméras. Le serveur MCP de l'assistant (`internal/mcp/mcp.go`) est déjà
+protégé par un jeton par session : le noter dans le test. Effort S.
+
+### SEC-02 — Pages encadrables (clickjacking), en-têtes de sécurité absents
+**Gravité** : moyenne
+**Emplacement** : `cmd/jarvisapp/server.go:185`, `cmd/jarvisapp/files.go:221`, `cmd/jarvisapp/templates/upload.templ:80`
+**Constat** : seules les pages d'aperçu posent une CSP et `nosniff`. Les
+autres pages n'ont ni `X-Frame-Options`, ni `frame-ancestors`, ni
+`Referrer-Policy`. Une page tierce peut encadrer Jarvis et faire cliquer
+l'utilisateur sur un bouton (commiter un changeset, relancer, supprimer…).
+Le contrôle d'origine ne l'empêche pas : un clic dans le cadre est une
+requête de même origine.
+**Recommandation** : middleware global posant
+`Content-Security-Policy: frame-ancestors 'self'` (les aperçus sont
+encadrés par Jarvis lui-même), `X-Frame-Options: SAMEORIGIN`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` ; test
+qui vérifie ces en-têtes sur chaque route `GET` (`chi.Walk`). Plus tard :
+CSP complète (`script-src 'self'`), qui demande de sortir le script inline
+d'`upload.templ` et le zoom inline du diagramme dans des fichiers
+statiques. Effort S (puis M pour la CSP complète).
+
+### SEC-03 — Le CLI de Claude hérite de tout l'environnement de l'application
+**Gravité** : haute
+**Emplacement** : `internal/claudecode/cli.go:150`, `internal/claudecode/agents.go:23`
+**Constat** : `CLI.Run` lance `claude` sans `cmd.Env` : le processus hérite
+de tout l'environnement de `jarvisapp`, dont les URI MongoDB (avec leurs
+identifiants). L'agent de développement a le droit de lancer `go test`,
+donc d'exécuter du code qu'il vient d'écrire ; ce code peut lire
+l'environnement et les fichiers de `~/.jarvis` (clé de chiffrement,
+configuration OAuth, configuration du lanceur) et les envoyer sur le
+réseau. Le texte d'un ticket (ou d'un contenu qu'il cite) peut orienter ce
+que le modèle écrit. À comparer avec `internal/workspace/checker.go` et
+`internal/backup/dumper.go`, qui vident l'environnement.
+**Recommandation** : `cmd.Env` sur liste blanche (`PATH`, `HOME`, `LANG`,
+`TMPDIR`, `USER`, les variables propres à l'authentification du CLI, comme
+`ANTHROPIC_*`/`CLAUDE_*`), plus `GOFLAGS=-mod=readonly` et `GOPROXY=off`
+pour les sessions de développement. Test : un faux binaire `claude` qui
+écrit son environnement, et une assertion qu'aucune variable `MONGO_*` n'y
+figure. Effort S. Le fond du problème (fichiers de `~/.jarvis` lisibles)
+relève de SEC-17.
+
+### SEC-04 — `go mod tidy` autorisé à l'agent de développement Claude
+**Gravité** : moyenne
+**Emplacement** : `internal/claudecode/agents.go:23`, `internal/deploy/deployer.go`
+**Constat** : l'agent Claude peut lancer `go mod tidy`, qui télécharge des
+modules et peut modifier `go.mod`/`go.sum`. L'agent local, lui, n'a pas le
+droit de toucher ces fichiers (cf. jalon 28). Une dépendance nouvelle peut
+donc entrer dans `main` par le pilote automatique, sans regard humain —
+contraire à « éviter les dépendances qu'on ne pourrait pas remplacer en une
+journée ».
+**Recommandation** : retirer `Bash(go mod tidy:*)` de la liste ; refuser
+dans `deploy.Deployer` (ou dans la vérification finale des tickets) un diff
+qui modifie `go.mod`/`go.sum`, sauf validation humaine explicite. Test :
+un diff touchant `go.mod` n'est pas déployé automatiquement. Effort S.
+
+### SEC-05 — Pilote automatique actif sans authentification
+**Gravité** : haute
+**Emplacement** : `cmd/jarvisapp/main.go:149`, `cmd/jarvisapp/main.go:151`, `internal/tickets/manager.go`
+**Constat** : `--ticket-autopilot` et `--ticket-pickup` sont actifs par
+défaut, y compris quand l'authentification est désactivée. Toute requête
+qui parvient à créer un ticket (SEC-01, SEC-02, un processus local) mène à
+du code écrit, vérifié, déployé dans `main` puis poussé sur GitHub
+(`--ticket-auto-push`), sans qu'un humain voie le ticket. Le contrôle
+d'origine du jalon 42 ferme le cas le plus simple, pas les deux autres.
+**Recommandation** : sans authentification, désactiver le déploiement et le
+push automatiques (le diff attend une validation), ou n'appliquer le pilote
+qu'aux tickets créés par une session authentifiée ; le dire au démarrage
+et sur la page Tickets. Test : sans `oauth.json`, un ticket arrivé au diff
+n'est pas déployé. Effort S.
+
+### SEC-06 — Authentification désactivée par défaut, sans avertissement visible
+**Gravité** : moyenne
+**Emplacement** : `cmd/jarvisapp/auth.go`, `cmd/jarvisapp/main.go:908`
+**Constat** : sans `~/.jarvis/oauth.json`, l'application n'a aucun écran de
+connexion : tout processus de la machine, et tout appareil du tailnet, a
+les droits du propriétaire. C'est un choix documenté (CLAUDE.md, jalon 45),
+mais rien dans l'interface ne le rappelle.
+**Recommandation** : bandeau discret « Authentification désactivée » dans
+la barre latérale et l'Admin, avec un lien vers la marche à suivre ; page
+de documentation de la mise en place d'`oauth.json`. Effort S.
+
+### SEC-07 — Serveur HTTP sans délais ni arrêt propre
+**Gravité** : faible
+**Emplacement** : `cmd/jarvisapp/main.go:1031`
+**Constat** : `http.Serve(ln, handler)` utilise un serveur sans
+`ReadHeaderTimeout`, `ReadTimeout` ni `IdleTimeout` : un client lent peut
+garder des connexions ouvertes indéfiniment. Pas de `Shutdown` sur
+SIGTERM (cf. QUA-03).
+**Recommandation** : `http.Server{ReadHeaderTimeout: 10 * time.Second,
+IdleTimeout: 2 * time.Minute}` (pas de `WriteTimeout` global : les
+téléchargements de fichiers et l'import en masse sont longs), `Shutdown`
+borné sur signal. Effort S.
+
+### SEC-08 — Requête sans `Sec-Fetch-Site` ni `Origin` acceptée
+**Gravité** : info
+**Emplacement** : `internal/webguard/webguard.go`
+**Constat** : choix assumé du jalon 42 — une requête sans aucun de ces
+en-têtes n'est pas un navigateur moderne, elle passe. Risque résiduel : un
+processus local (ou un appareil du tailnet sans authentification) peut
+modifier l'état.
+**Recommandation** : garder ce choix, mais il ne protège que contre les
+navigateurs ; l'authentification reste la seule protection contre un
+processus local. Le rappeler dans la documentation (fait ici). Effort S.
+
+### SEC-09 — Usages de `templ.Raw` non verrouillés par une norme
+**Gravité** : info
+**Emplacement** : `cmd/jarvisapp/templates/architecture.go:93`, `cmd/jarvisapp/templates/code.go:51`, `cmd/jarvisapp/templates/diff.go:58`, `cmd/jarvisapp/templates/notes.templ:129`, `cmd/jarvisapp/templates/architecture.templ:170`, `cmd/jarvisapp/templates/upload.templ:80`
+**Constat** : sept usages, tous vérifiés sûrs (annexe B) : Markdown rendu
+par `projectinfo.RenderMarkdown` (qui échappe tout), code coloré et diff
+(échappés jeton par jeton), SVG produit par Jarvis, script constant. Mais
+rien n'empêche un nouvel usage de passer du texte de tiers tel quel.
+**Recommandation** : norme qui liste les fichiers autorisés à appeler
+`templ.Raw` et échoue sur tout nouvel usage (« prouve l'échappement et
+ajoute-le à la liste »). Effort S.
+
+### SEC-10 — Sous-processus : environnement hérité, groupe de processus non tué
+**Gravité** : faible
+**Emplacement** : `internal/claudecode/cli.go:150`, `internal/formats/local.go:134`, `internal/testrunner/runner.go:72`, `internal/models/process.go:32`
+**Constat** : 21 lancements de sous-processus (annexe A), tous sans shell
+(pas d'injection de commande). Mais la plupart héritent de l'environnement
+complet (LibreOffice, `pdftotext`, `go test` de l'onglet Tests, le CLI de
+Claude) et seuls `workspace.Checker`, l'essai à blanc, la relecture
+visuelle, `llama-server` et l'envoi de sauvegarde tuent le **groupe** de
+processus. Un `go test` lancé par Claude peut survivre au délai de la
+session.
+**Recommandation** : un petit paquet commun (« commande sûre ») :
+environnement sur liste blanche, `Setpgid`, arrêt du groupe au délai,
+sortie bornée ; l'adopter d'abord dans `claudecode` puis dans `formats` et
+`testrunner`. Test : un enfant qui dort est tué avec son parent. Effort M.
+
+### SEC-11 — Journaux lisibles par tous, lien de secours écrit dedans
+**Gravité** : moyenne
+**Emplacement** : `internal/launcher/process.go:151`, `cmd/jarvisapp/main.go:928`, `internal/launcher/config.go:121`, `internal/deploy/marker.go:61`
+**Constat** : les journaux de `~/.jarvis/logs` sont créés en 0644 dans un
+dossier 0755, et le lien de secours du propriétaire (connexion à usage
+unique, 15 min) y est écrit : un autre compte de la machine peut le lire et
+ouvrir une session de propriétaire. Les dossiers de `~/.jarvis` sont créés
+en 0755 (les fichiers sensibles eux-mêmes sont bien en 0600 :
+configuration du lanceur, marqueurs, clé, sauvegardes en 0700). Autres
+secrets au repos : l'URI Atlas en clair dans `launcher.json` (0600) ; la
+clé de `secretbox` sur le même disque que ce qu'elle chiffre (protège
+d'une copie de `mail.json` seule, pas d'un accès au compte) ; archives de
+sauvegarde non chiffrées par Jarvis (envoi via un remote rclone `crypt`
+recommandé, cf. exception 10).
+**Recommandation** : journaux en 0600, `~/.jarvis` et ses sous-dossiers en
+0700 (corriger aussi les dossiers existants au démarrage) ; test sur les
+permissions. À terme : URI et clé dans le trousseau du système (Keychain,
+Secret Service). Effort S.
+
+### SEC-12 — Actions directes de l'assistant hors mode validation
+**Gravité** : moyenne
+**Emplacement** : `internal/assistant/tools.go:616`, `internal/assistant/settings.go:58`
+**Constat** : un email ou un document lu par l'assistant peut contenir des
+consignes (injection de prompt). Les outils sont bornés (ni suppression,
+ni ticket, ni envoi), mais `archive_email`, `mark_email_paid` et
+`draft_email_reply` s'appliquent tout de suite, même en mode
+« me les faire valider ». Un email piégé peut donc faire archiver d'autres
+emails ou marquer une facture payée, sans validation. Avec le web
+autorisé, une donnée lue peut aussi finir dans une recherche (risque
+assumé, cf. exception 9).
+**Recommandation** : en mode validation, faire passer archivage et
+« payé » par le changeset (ou les retirer des outils offerts dans ce
+mode) ; garder le brouillon direct (il n'envoie rien). Test : en mode
+validation, `archive_email` rend `pending_validation`. Effort S.
+
+### SEC-13 — Fichiers non fiables convertis sans bac à sable
+**Gravité** : moyenne
+**Emplacement** : `internal/formats/local.go:128`, `internal/triage/extractor.go:50`, `internal/parsing/pdftoppm_renderer.go:41`
+**Constat** : documents importés, fichiers du dossier surveillé et pièces
+jointes d'emails passent par LibreOffice, `sips`, `pdftotext` et
+`pdftoppm`, avec les droits de l'utilisateur. LibreOffice tourne avec un
+profil dédié et sans interface, et e-mails/pages web sont convertis via
+leur texte (pas de ressource distante) ; mais les macros ne sont pas
+explicitement désactivées dans le profil (à confirmer), et une faille de
+l'un de ces analyseurs donnerait l'accès au compte.
+**Recommandation** : vérifier et forcer le niveau de sécurité des macros
+du profil LibreOffice ; à terme, faire tourner les conversions sous un
+utilisateur dédié ou dans un conteneur, sans réseau. Effort L.
+
+### SEC-14 — Réponses HTTP lues sans borne de taille
+**Gravité** : faible
+**Emplacement** : `internal/vlm/http_client.go:83`, `internal/llm/http_client.go:79`, `internal/agent/model.go:102`, `internal/visual/judge.go:112`, `internal/cameras/cameras.go:74`
+**Constat** : les clients des sources externes sont bornés (Polymarket,
+flux, GDELT, Google, MCP, essai à blanc). Ceux des services locaux
+(llama.cpp, go2rtc) lisent la réponse entière, et utilisent
+`http.DefaultClient` (délai porté par le contexte seulement). Ce sont des
+services de la machine : risque faible, mais une réponse folle remplirait
+la mémoire.
+**Recommandation** : `io.LimitReader` (64 Mo) partout, et un test par
+client avec une réponse trop grande. Effort S.
+
+### SEC-15 — Vulnérabilités des dépendances jamais vérifiées
+**Gravité** : faible
+**Emplacement** : `go.mod`, `Makefile`, `internal/workspace/checker.go`
+**Constat** : `govulncheck` n'est ni installé ni lancé ; les dépendances
+directes sont peu nombreuses (chi, templ, driver MongoDB, `x/tools`) mais
+aucun contrôle ne signale une version vulnérable.
+**Recommandation** : cible `make vuln` (`go run
+golang.org/x/vuln/cmd/govulncheck@latest ./...`, hors `go.mod`) lancée
+périodiquement ; l'ajouter à la vérification d'un ticket qui touche
+`go.mod` (cf. SEC-04). Effort S.
+
+### SEC-16 — Routes GET à effet de bord
+**Gravité** : info
+**Emplacement** : `cmd/jarvisapp/auth.go:151`, `cmd/jarvisapp/server.go`
+**Constat** : inventaire des routes `GET` (annexe E) : aucune n'a d'action
+métier. Deux écritures légitimes : `/auth/local` (consomme le jeton de
+secours, ouvre une session — c'est un lien) et `/auth/callback` (fin du
+flux OAuth, protégé par `state` + PKCE) ; la miniature d'un document est
+calculée et mémorisée au premier affichage (sans risque). `/logout` est
+bien en `POST`.
+**Recommandation** : norme `chi.Walk` qui liste les `GET` autorisés à
+écrire et échoue si une route d'action (`/…/delete`, `/…/commit`…) est
+déclarée en `GET`. Effort S.
+
+### SEC-17 — Code écrit par un modèle exécuté sans bac à sable
+**Gravité** : haute
+**Emplacement** : `internal/workspace/checker.go:84`, `internal/claudecode/agents.go`, `internal/deploy/smoke.go:102`
+**Constat** : limite assumée (jalons 28 et 41) : la vérification
+(`go test`) et l'essai à blanc exécutent le code d'un ticket avec le
+compte de l'utilisateur, avant toute revue humaine (et, avec le pilote
+automatique, sans revue du tout). L'environnement est vidé pour la
+vérification de Jarvis, mais pas pour les commandes lancées par Claude
+(SEC-03), et les fichiers de `~/.jarvis` restent lisibles dans tous les
+cas.
+**Recommandation** : exécuter vérification, tests et essai à blanc sous un
+utilisateur dédié ou dans un conteneur sans accès à `~/.jarvis` et sans
+réseau sortant (la machine dédiée prévue s'y prête). En attendant : SEC-03,
+SEC-04 et SEC-05. Effort L.
+
+## Qualité
+
+### QUA-01 — Tests d'intégration Mongo en échec (`_id` des jobs)
+**Gravité** : moyenne
+**Emplacement** : `internal/webapp/mongo_store.go`, `internal/webapp/mongo_store_test.go`, `internal/webapp/isolation_test.go`
+**Constat** : trois tests d'intégration échouent sur Atlas depuis le
+cloisonnement (CLAUDE.md, jalon 56) : le contrat d'isolation (`_id` d'un
+job = son identifiant, non préfixé par l'environnement, alors que les
+dossiers et les marchés le sont), la lecture d'un contenu « ancien » et la
+migration des commentaires (documents insérés sans `env_id`). Une suite
+rouge en permanence cache les vraies régressions.
+**Recommandation** : décider entre un `_id` composé (comme les dossiers,
+avec migration) et un contrat revu (identifiants uniques globalement, ce
+qui est déjà le cas en pratique) ; corriger les deux tests anciens pour
+qu'ils insèrent un `env_id`. Effort M.
+
+### QUA-02 — Fichiers trop longs (`main.go`, `jobs.go`)
+**Gravité** : faible
+**Emplacement** : `cmd/jarvisapp/main.go`, `internal/webapp/jobs.go`, `cmd/jarvisapp/server.go`
+**Constat** : `main.go` fait près de 1 200 lignes (une centaine de flags et
+tout le câblage, non testé unitairement), `jobs.go` 1 300 lignes (file,
+indexation, IA à la demande, miniatures, dossiers).
+**Recommandation** : extraire le câblage en fonctions `wireX(cfg) (…,
+error)` testées (comme `withCheckIsolation`), regrouper les flags par
+domaine dans des structures ; découper `jobs.go` en `queue.go`,
+`index.go`, `ai.go`. Sans changement de comportement. Effort M.
+
+### QUA-03 — Goroutines de fond sans arrêt coordonné
+**Gravité** : faible
+**Emplacement** : `cmd/jarvisapp/main.go:789`, `cmd/jarvisapp/main.go:1031`
+**Constat** : les boucles de fond (relève des emails, collecte, consignes
+planifiées, relève des tickets, réplication, sauvegarde, dossier surveillé)
+tournent sur `context.Background()`. Le processus s'arrête par signal ou
+par `syscall.Exec` (déploiement) sans laisser les écritures en cours se
+terminer ; la reprise au démarrage compense, mais l'arrêt n'est pas
+propre (une réplication ou une sauvegarde peut être coupée au milieu).
+**Recommandation** : un contexte racine annulé sur SIGTERM/SIGINT et avant
+`syscall.Exec`, `http.Server.Shutdown`, attente bornée (10 s) des boucles
+par un `sync.WaitGroup`. Effort M.
+
+### QUA-04 — Tests écrits en même temps que leur code
+**Gravité** : faible
+**Emplacement** : `CLAUDE.md`, `internal/agents/mongo_store_test.go`, `internal/assistant/contract_test.go`
+**Constat** : CLAUDE.md signale honnêtement des tests « écrits en même
+temps que leur code, pas vus rouges d'abord » (jalons 30, 31, 32, 34, 55,
+plusieurs `MongoStore`). Un test jamais vu rouge peut ne rien tester.
+**Recommandation** : sur ces tests, un essai de mutation manuel (casser
+la ligne testée, constater l'échec), noté dans CLAUDE.md. Effort M.
+
+### QUA-05 — Validations réelles manquantes
+**Gravité** : moyenne
+**Emplacement** : `CLAUDE.md`, `docs/iphone.md`, `docs/base-locale.md`
+**Constat** : plusieurs fonctions ne sont validées que par des fakes :
+contrats Mongo de certains stores sur Atlas, flux Google réel, quota
+Atlas, message réel de limite d'usage, assistant avec les modèles
+locaux, glisser-déposer et `webkitdirectory`, brouillons sur le vrai
+Gmail, réplication et sauvegarde réelles, iPhone par Tailscale Serve.
+**Recommandation** : une liste de recette (`docs/recette.md`) avec, pour
+chaque point, la commande ou le geste, le résultat attendu et la date de
+la dernière vérification. Effort M.
+
+### QUA-06 — CLAUDE.md surdimensionné
+**Gravité** : faible
+**Emplacement** : `CLAUDE.md`, `internal/agent/brief.go`
+**Constat** : plus de 4 000 lignes, dont l'essentiel est l'historique des
+jalons. Il sert de contexte aux agents : tronqué pour l'agent local, lu en
+entier (coût) par Claude, et difficile à tenir juste (des passages
+contredisent des décisions plus récentes, par exemple les deux validations
+humaines remplacées par le pilote automatique).
+**Recommandation** : déplacer l'historique dans `docs/jalons.md` ; garder
+dans CLAUDE.md le contexte, les contraintes, les exceptions, les décisions
+en vigueur et un renvoi vers `docs/architecture-et-fonctionnalites.md`.
+Effort M.
+
+### QUA-07 — Pas d'analyse statique au-delà de `go vet`
+**Gravité** : faible
+**Emplacement** : `Makefile`, `internal/workspace/checker.go`
+**Constat** : `gofmt` et `go vet` sont propres et vérifiés à chaque ticket.
+`staticcheck` n'est pas installé : code mort, erreurs ignorées et
+simplifications ne sont pas détectés.
+**Recommandation** : cible `make lint` (`staticcheck` lancé par `go run`,
+hors `go.mod`), d'abord en information, puis dans la vérification des
+tickets une fois la base nettoyée. Effort S.
+
+### QUA-08 — Couverture faible de quelques paquets
+**Gravité** : faible
+**Emplacement** : `internal/formats/local.go`, `internal/trading/mongo_store.go`, `cmd/jarvis-launcher/main.go`
+**Constat** : couverture unitaire (annexe F) : `formats` 14,6 % (la
+conversion réelle est sous `integration`), `trading` 44,8 %, `accounts`
+55,9 %, `dbsync` 56,0 % (Mongo réel sous `integration`),
+`cmd/jarvis-launcher` 0 % (orchestration, logique dans
+`internal/launcher`). Le reste est entre 61 % et 100 %.
+**Recommandation** : mesurer la couverture **avec** `-tags=integration` sur
+la machine qui a les secrets ; ajouter des tests unitaires là où la
+logique n'est pas liée à un outil externe (`accounts`, `trading`).
+Effort M.
+
+### QUA-09 — Journalisation non structurée
+**Gravité** : faible
+**Emplacement** : `cmd/jarvisapp/main.go`, `internal/webapp/jobs.go`
+**Constat** : `log.Printf` partout, sans identifiant de job, de ticket ni
+d'environnement systématique ; rejouer un document (exigence de
+CLAUDE.md) suppose de chercher à la main dans un journal texte.
+**Recommandation** : `log/slog` (bibliothèque standard), avec des
+attributs `job`, `ticket`, `env`, `user` posés depuis la portée ; sortie
+JSON en option. Migration progressive, paquet par paquet. Effort L.
+
+### QUA-10 — Stores sans contrat Fake/Mongo partagé
+**Gravité** : faible
+**Emplacement** : `internal/agents/mongo_store.go`, `internal/changes/mongo_journal.go`
+**Constat** : la plupart des stores passent un même contrat pour leur fake
+et leur implémentation Mongo (bonne pratique du projet, cf. jalon 23). Les
+prompts des agents et le journal des modifications ont un test Mongo à
+part, sans contrat partagé avec le fake : les deux peuvent diverger.
+**Recommandation** : extraire un contrat commun pour `agents` et
+`changes` (journal et changeset), exécuté sur le fake et, sous
+`integration`, sur Mongo. Effort M.
+
+### QUA-11 — Test intermittent dans `internal/notes` (corrigé)
+**Gravité** : info
+**Emplacement** : `internal/notes/service_caret_test.go:99`
+**Constat** : `TestService_SaveNoteText_CreatesCaretTasks` comparait la
+deuxième tâche par sa position, alors que deux tâches créées avec la même
+horloge figée n'ont pas d'ordre garanti : le test échouait une fois sur
+quelques-unes (vu pendant cet audit), ce qui aurait fait échouer au hasard
+la vérification de n'importe quel ticket.
+**Recommandation** : corrigé par ce ticket (la tâche est cherchée par son
+titre ; 200 exécutions vertes). Règle à retenir : ne jamais comparer par
+position des éléments triés sur une date égale. Effort S.
+
+## Plan de remédiation
+
+Chaque ligne est un titre de ticket prêt à créer, avec ses critères
+d'acceptation.
+
+**Vague 1 — immédiat**
+
+1. *Refuser les hôtes inconnus (rebinding DNS)* — SEC-01. Critères : tout
+   `Host` hors liste → 421, sur toutes les routes y compris statiques ;
+   norme `chi.Walk` ; l'iPhone par `--public-url` et Tailscale fonctionne.
+2. *En-têtes anti-encadrement et de sécurité* — SEC-02. Critères :
+   `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff`,
+   `Referrer-Policy` sur toutes les pages ; les aperçus restent affichés.
+3. *Environnement minimal pour Claude Code* — SEC-03. Critères : aucune
+   variable `MONGO_*` dans l'environnement du CLI (test avec un faux
+   binaire) ; `GOPROXY=off` pour le développement ; l'authentification du
+   CLI fonctionne toujours.
+4. *Pas de déploiement automatique sans authentification* — SEC-05.
+   Critères : sans `oauth.json`, un diff prêt attend une validation ; le
+   démarrage et la page Tickets le disent.
+5. *Journaux et dossiers de `~/.jarvis` privés* — SEC-11. Critères :
+   journaux 0600, dossiers 0700, corrigés au démarrage ; test.
+
+**Vague 2 — court terme**
+
+6. *Retirer `go mod tidy` et bloquer les changements de `go.mod`* — SEC-04.
+7. *Serveur HTTP avec délais et arrêt propre* — SEC-07 et QUA-03.
+8. *Commande sûre pour les sous-processus* — SEC-10.
+9. *Archivage et « payé » soumis au mode validation* — SEC-12.
+10. *Bornes de taille sur les clients des services locaux* — SEC-14.
+11. *`make vuln` et `make lint`* — SEC-15 et QUA-07.
+12. *Normes `templ.Raw` et `GET` sans action* — SEC-09 et SEC-16.
+13. *Réparer les tests d'intégration Mongo des jobs* — QUA-01.
+14. *Liste de recette* — QUA-05.
+
+**Vague 3 — fond**
+
+15. *Bac à sable pour le code des tickets et les conversions* — SEC-17 et
+    SEC-13.
+16. *CSP complète* (scripts inline sortis) — suite de SEC-02.
+17. *Découper `main.go` et `jobs.go`* — QUA-02.
+18. *CLAUDE.md court, historique dans `docs/jalons.md`* — QUA-06.
+19. *`log/slog` avec job, ticket et environnement* — QUA-09.
+20. *Contrats partagés pour `agents` et `changes`, mutation des tests non
+    vus rouges, couverture avec intégration* — QUA-10, QUA-04, QUA-08.
+
+## Annexes
+
+### A. Sous-processus (`exec.Command`, hors tests)
+
+Aucun n'utilise de shell ; les arguments venant d'un utilisateur sont des
+chemins de fichiers temporaires créés par Jarvis ou des identifiants
+validés.
+
+| Fichier | Binaire | Environnement | Délai | Groupe tué |
+|---------|---------|---------------|-------|------------|
+| `internal/claudecode/cli.go` | claude | hérité | oui (1 h) | non |
+| `internal/workspace/checker.go` | go, gofmt, templ | vidé | oui | oui |
+| `internal/workspace/workspace.go` | git | contrôlé (pas d'invite) | contexte | non |
+| `internal/deploy/deployer.go` | go build | hérité | contexte | non |
+| `internal/deploy/smoke.go` | nouveau binaire | contrôlé | oui | oui |
+| `cmd/jarvisapp/visual.go` | binaire du ticket | contrôlé | oui | oui |
+| `internal/visual/reviewer.go` | Chrome sans interface | hérité, profil temporaire | oui | non |
+| `internal/formats/local.go` | soffice, sips | hérité, profil dédié | oui (3 min) | non |
+| `internal/triage/extractor.go` | pdftotext | hérité | contexte | non |
+| `internal/bbox/pdftotext_extractor.go` | pdftotext -bbox | hérité | contexte | non |
+| `internal/parsing/pdftoppm_renderer.go` | pdftoppm | hérité | contexte | non |
+| `internal/testrunner/runner.go` | go test -json | hérité | contexte | non |
+| `internal/projectinfo/git.go` | git (hash hexadécimal seulement) | hérité | contexte | non |
+| `internal/models/process.go` | llama-server, lsof | hérité | santé bornée | oui (détaché) |
+| `internal/launcher/process.go` | llama-server, jarvisapp | contrôlé | non (longue durée) | non |
+| `internal/backup/dumper.go` | mongodump (URI par fichier 0600) | vidé | contexte | non |
+| `internal/backup/uploader.go` | commande configurée, sans shell | contrôlé | oui | oui |
+| `cmd/jarvis-launcher/main.go` | osascript, open | hérité | non | non |
+
+### B. `templ.Raw`
+
+| Emplacement | Contenu | Preuve d'échappement |
+|-------------|---------|----------------------|
+| `cmd/jarvisapp/templates/architecture.go:93` | Markdown (CLAUDE.md, notes) | `projectinfo.RenderMarkdown` échappe tout (tests `markdown_test.go`) |
+| `cmd/jarvisapp/templates/notes.templ:129` | texte d'une note | même fonction, après `notes.RenderCaretLines` (qui ne produit que du Markdown) |
+| `cmd/jarvisapp/templates/code.go:51` | code Go coloré | jetons échappés un à un (`internal/highlight`) |
+| `cmd/jarvisapp/templates/diff.go:58` | diff d'un commit ou d'un ticket | lignes échappées, testé avec un `<script>` (jalon 28) |
+| `cmd/jarvisapp/templates/architecture.templ:170` | SVG de l'infrastructure | produit par Jarvis, textes échappés |
+| `cmd/jarvisapp/templates/upload.templ:80` | script de l'import de dossier | constante du code |
+
+### C. Fichiers sensibles et permissions
+
+| Fichier | Contenu | Permissions |
+|---------|---------|-------------|
+| `~/.jarvis/secret.key` | clé AES-256 | 0600 |
+| `~/.jarvis/mail.json` | boîte, mot de passe chiffré | 0600 |
+| `~/.jarvis/oauth.json` | client OAuth Google | 0600 (attendu) |
+| `~/.jarvis/launcher.json` | réglages, URI Atlas en clair | 0600, dossier 0755 |
+| `~/.jarvis/models.json`, `deploy.json`, `db-fallback.json` | profils, marqueurs | 0600 |
+| `~/.jarvis/backups/` | archives de la base, non chiffrées | dossier 0700 |
+| `~/.jarvis/logs/*.log` | journaux, **lien de secours** | **0644**, dossier 0755 (SEC-11) |
+
+### D. Sorties réseau
+
+| Paquet | Destination | Délai | Taille bornée |
+|--------|-------------|-------|---------------|
+| `internal/polymarket` | API Gamma, CLOB, data-api | 20 s | oui (16 Mo) |
+| `internal/news` | flux RSS, GDELT | 30 s | oui |
+| `internal/googleauth` | Google OAuth | 15 s | oui |
+| `internal/claudecode` | API Anthropic (par le CLI) | session | — |
+| `internal/vlm`, `internal/llm`, `internal/agent`, `internal/visual` | llama.cpp local | contexte | non (SEC-14) |
+| `internal/cameras` | go2rtc local | 5 s | non (SEC-14) |
+| `internal/imap` | serveur IMAP (TLS) | contexte | littéraux bornés à 64 Mo |
+| `internal/backup` | commande d'envoi configurée | oui | — |
+
+### E. Routes `GET`
+
+Toutes les routes `GET` du routeur (`cmd/jarvisapp/*.go`) ont été relues :
+pages, fragments HTMX, fichiers (PDF, original, aperçu, miniature, pièce
+jointe), état (`/admin/architecture/version`, `/sidebar`). Seules
+écritures : `/auth/local`, `/auth/callback` (authentification) et la
+miniature calculée au premier affichage. Les autres actions sont en
+`POST` ou `DELETE`, toutes couvertes par le contrôle d'origine
+(`TestMutatingRoutes_RejectCrossSiteRequests`).
+
+### F. Sorties des outils (commit `20e9750`)
+
+- `gofmt -l .` : aucun fichier.
+- `go vet ./...` : aucun avertissement.
+- `go build ./...` : succès.
+- `go test -cover ./...` : tout vert sauf un échec intermittent
+  (`internal/notes`, cf. QUA-11, corrigé). Couverture par paquet :
+  `cmd/jarvis` 70,2 % · `cmd/jarvis-launcher` 0 % · `cmd/jarvisapp` 67,2 %
+  · accounts 55,9 · agent 90,6 · agents 74,4 · appicon 88,5 · assistant
+  75,9 · assistantlocal 95,4 · backup 89,2 · bbox 68,1 · cameras 93,2 ·
+  changes 66,3 · classify 86,4 · claudecode 91,3 · codemap 87,9 · collect
+  66,4 · dbsync 56,0 · deploy 81,4 · diagram 94,9 · doctype 100 · email
+  97,1 · extraction 89,2 · formats 14,6 · gate 92,7 · googleauth 82,4 ·
+  highlight 89,4 · imap 82,1 · launcher 91,0 · llm 93,0 · mail 77,6 · mcp
+  93,2 · models 84,1 · news 88,2 · notes 73,2 · parsing 67,5 · pipeline
+  94,6 · polymarket 85,2 · projectinfo 94,0 · publicurl 96,0 · schema 94,7
+  · secretbox 79,1 · store 85,6 · tenancy 92,3 · testmap 87,5 · testrunner
+  88,2 · textview 95,2 · tickets 78,2 · trading 44,8 · triage 70,1 ·
+  usagelimit 97,1 · visual 61,8 · vlm 92,5 · watch 80,0 · webapp 66,8 ·
+  webguard 100 · workspace 79,0.
+- `govulncheck`, `staticcheck` : non exécutés (outils absents).
+
+### G. Points positifs constatés
+
+- **Contrôle d'origine** sur toutes les routes modifiantes, verrouillé par
+  une norme (`internal/webguard`).
+- **Cloisonnement par portée** : chaque store refuse une méthode sans
+  portée (norme par réflexion), contrats d'isolation Fake et Mongo, 404 et
+  jamais 403 pour un objet d'un autre environnement.
+- **Sessions** : jeton aléatoire de 32 octets, seul son SHA-256 est
+  stocké ; droits relus à chaque requête ; OAuth avec PKCE.
+- **Secrets** : mot de passe IMAP chiffré (`internal/secretbox`), URI de
+  sauvegarde par fichier 0600 et jamais en argument, demande à Claude par
+  l'entrée standard.
+- **Contenus de tiers** : échappés partout ; aperçus sous CSP stricte en
+  iframe `sandbox` ; liens de paiement jamais cliquables ; emails HTML
+  convertis en texte ; images distantes bloquées.
+- **Sous-processus** : jamais de shell ; git avec `--end-of-options` et
+  hash hexadécimal seulement ; `GIT_TERMINAL_PROMPT=0`.
+- **Agents** : outils de fichiers bornés au dossier de travail, assistant
+  sans outil intégré par défaut, aucun outil d'envoi d'email (norme
+  `TestNoSMTPAnywhere`), destinataire d'un brouillon jamais choisi par le
+  modèle.
+- **Déploiement** : avance rapide seulement, essai à blanc isolé, retour
+  arrière par le lanceur, jamais de push forcé.

@@ -4099,6 +4099,21 @@ décisions : `docs/plan-multi-environnement.md`.
     (syntaxe supposée, comme `--allowedTools`). Le contrat Mongo des
     conversations, `web` compris, est passé (`-tags=integration`).
 
+- **Ticket « Audit sécurité et qualité » : fait (documents seulement,
+  aucune correction appliquée).** `docs/audit-securite-qualite.md` (17
+  constats de sécurité, 11 de qualité, plan de remédiation en trois
+  vagues, inventaires en annexe) et `docs/architecture-et-fonctionnalites.md`
+  (architecture, paquets, flux sortants, écrans). Norme
+  `internal/projectinfo/docs_norm_test.go` : **un nouveau paquet de `cmd/`
+  ou `internal/` doit être ajouté au document d'architecture**, et chaque
+  constat de l'audit garde gravité, emplacement existant, constat,
+  recommandation et sa ligne de synthèse (un constat corrigé se retire
+  avec sa correction). Priorités, tickets à créer : contrôle de l'en-tête
+  `Host` et en-têtes anti-encadrement (SEC-01/02), environnement minimal
+  pour Claude Code (SEC-03), pas de déploiement automatique sans
+  authentification (SEC-05). Corrigé au passage : un test intermittent de
+  `internal/notes` (QUA-11).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

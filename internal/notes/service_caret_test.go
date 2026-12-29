@@ -96,7 +96,10 @@ func TestService_SaveNoteText_CreatesCaretTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	tasks, _ = store.ListTasks(ctx, TaskQuery{NoteID: n.ID})
-	if len(tasks) != 2 || tasks[1].Title != "Payer EDF" {
+	// Les deux tâches ont la même date de création (horloge figée) : leur
+	// ordre n'est pas garanti, on cherche la nouvelle par son titre (le test
+	// échouait une fois sur quelques-unes en comparant tasks[1]).
+	if len(tasks) != 2 || (tasks[0].Title != "Payer EDF" && tasks[1].Title != "Payer EDF") {
 		t.Fatalf("tâches = %+v", tasks)
 	}
 	cur, _, _ = store.GetNote(ctx, n.ID)
