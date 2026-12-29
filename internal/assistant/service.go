@@ -24,6 +24,32 @@ type Request struct {
 	System string
 	Prompt string
 	Tools  []mcp.Tool
+	// Web : les outils web intégrés du moteur (WebSearch, WebFetch de
+	// Claude Code) sont offerts pour cette réponse — seulement quand
+	// l'utilisateur l'a autorisé pour la question.
+	Web bool
+	// OnStep : le moteur y note ce que ses outils intégrés ont fait (les
+	// outils de Jarvis notent eux-mêmes leurs étapes) ; nil accepté.
+	OnStep func(Step)
+}
+
+// ErrWebUnavailable : le web est demandé mais le modèle en vigueur ne peut
+// pas le lire (modèle local, --assistant-web=false).
+var ErrWebUnavailable = errors.New("assistant: le web n'est pas disponible pour ce modèle")
+
+// Question : une question de l'utilisateur, ses fichiers joints, et s'il
+// autorise le web pour elle seule.
+type Question struct {
+	Text        string
+	Attachments []Attachment
+	Web         bool
+}
+
+// WebAvailable : le modèle en vigueur pour la portée du contexte peut lire
+// le web (la case « autoriser le web » est proposée).
+func (s *Service) WebAvailable(ctx context.Context) bool {
+	opt, err := s.ModelChoice(ctx)
+	return err == nil && opt.Web
 }
 
 // Reply : la réponse du modèle.
@@ -297,6 +323,17 @@ func (s *Service) Start(ctx context.Context, text string) (Conversation, error) 
 // de fichiers joints (déjà importés dans Documents). Sans texte, le titre
 // est le nom du premier fichier.
 func (s *Service) StartWith(ctx context.Context, text string, att []Attachment) (Conversation, error) {
+	return s.StartQuestion(ctx, Question{Text: text, Attachments: att})
+}
+
+// StartQuestion ouvre une conversation sur une question. Le web demandé
+// alors que le modèle ne peut pas le lire : ErrWebUnavailable, rien n'est
+// créé.
+func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, error) {
+	text, att := q.Text, q.Attachments
+	if q.Web && !s.WebAvailable(ctx) {
+		return Conversation{}, ErrWebUnavailable
+	}
 	title := text
 	text, err := cleanQuestion(text, len(att))
 	if err != nil {
@@ -314,7 +351,7 @@ func (s *Service) StartWith(ctx context.Context, text string, att []Attachment) 
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
-	if err := s.AskWith(ctx, c.ID, text, att); err != nil {
+	if err := s.AskQuestion(ctx, c.ID, Question{Text: text, Attachments: att, Web: q.Web}); err != nil {
 		return Conversation{}, err
 	}
 	return c, nil
@@ -330,6 +367,14 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 // traitement est surveillé : la conversation sera relancée une fois quand
 // il sera prêt (DocumentFinished).
 func (s *Service) AskWith(ctx context.Context, id, text string, att []Attachment) error {
+	return s.AskQuestion(ctx, id, Question{Text: text, Attachments: att})
+}
+
+// AskQuestion : AskWith, avec l'autorisation du web pour cette question
+// seulement (ErrWebUnavailable si le modèle ne peut pas le lire : rien
+// n'est ajouté).
+func (s *Service) AskQuestion(ctx context.Context, id string, q Question) error {
+	text, att := q.Text, q.Attachments
 	text, err := cleanQuestion(text, len(att))
 	if err != nil {
 		return err
@@ -337,9 +382,12 @@ func (s *Service) AskWith(ctx context.Context, id, text string, att []Attachment
 	if s.Runner == nil && len(s.Models) == 0 {
 		return errors.New("assistant: aucun modèle configuré")
 	}
+	if q.Web && !s.WebAvailable(ctx) {
+		return ErrWebUnavailable
+	}
 	scope := s.scope(ctx)
 	now := s.now()
-	msg := Message{Role: RoleUser, Text: text, At: now, Attachments: att}
+	msg := Message{Role: RoleUser, Text: text, At: now, Attachments: att, Web: q.Web}
 	if err := s.Store.For(scope).Begin(ctx, id, msg, now.Add(-s.BusyLimit())); err != nil {
 		return err
 	}
@@ -573,14 +621,23 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	// Fichiers joints dans la conversation : comment les lire, et quoi
 	// faire d'un document encore en traitement.
 	gctx, gcancel := context.WithTimeout(base, 15*time.Second)
-	if conv, ok, err := store.Get(gctx, id); err == nil && ok && hasAttachments(conv) {
+	conv, convOK, convErr := store.Get(gctx, id)
+	gcancel()
+	convOK = convOK && convErr == nil
+	if convOK && hasAttachments(conv) {
 		if s.Documents != nil {
 			system += "\n\n" + AttachmentNotice
 		} else {
 			system += "\n\n" + AttachmentNoticeNoResume
 		}
 	}
-	gcancel()
+	// Le web : seulement si l'utilisateur l'a autorisé pour la dernière
+	// question — jamais pour une relance automatique (ni, sans case, pour
+	// une consigne planifiée).
+	wantWeb := false
+	if last, found := lastQuestion(conv); convOK && found {
+		wantWeb = last.Web && !last.Auto
+	}
 
 	// L'origine des modifications de cette réponse : l'assistant, cette
 	// réponse, et — en mode validation — à valider explicitement.
@@ -598,6 +655,10 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
 	opt, optErr := s.modelFor(mctx, scope)
 	mcancel()
+	web := wantWeb && optErr == nil && opt.Web
+	if web {
+		system += "\n\n" + WebNotice
+	}
 
 	var mu sync.Mutex
 	var steps []Step
@@ -615,11 +676,11 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	var reply Reply
 	err := optErr
 	if err == nil {
-		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, record)
+		reply, err = s.run(base, scope, origin, store, opt.Runner, id, system, web, record)
 	}
 
 	mu.Lock()
-	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label}
+	msg := Message{Role: RoleAssistant, Steps: append([]Step(nil), steps...), At: s.now(), System: system, ReplyID: replyID, Model: opt.Label, Web: web}
 	mu.Unlock()
 	le, limited := usagelimit.As(err)
 	switch {
@@ -644,7 +705,7 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 
 // run fait répondre le modèle ; une panique devient une erreur de la
 // réponse, elle n'emporte pas le processus.
-func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, record func(Step)) (reply Reply, err error) {
+func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.Origin, store Store, runner Runner, id, system string, web bool, record func(Step)) (reply Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("assistant: arrêt inattendu : %v", r)
@@ -674,7 +735,7 @@ func (s *Service) run(base context.Context, scope tenancy.Scope, origin changes.
 			return call(changes.WithOrigin(tenancy.WithScope(ctx, scope), origin), raw)
 		}
 	}
-	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools})
+	reply, err = runner.Run(ctx, Request{System: system, Prompt: Prompt(conv.Messages), Tools: tools, Web: web, OnStep: record})
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return Reply{}, fmt.Errorf("réponse arrêtée après %s", s.timeout())
 	}

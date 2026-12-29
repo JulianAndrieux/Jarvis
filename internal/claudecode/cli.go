@@ -44,6 +44,10 @@ type Request struct {
 	// NoBuiltins retire tous les outils intégrés (fichiers, terminal,
 	// web) : ne restent que ceux des serveurs de MCPConfig.
 	NoBuiltins bool
+	// BuiltinTools : avec NoBuiltins, les seuls outils intégrés gardés
+	// (l'assistant avec le web autorisé : WebSearch, WebFetch). Vide :
+	// aucun.
+	BuiltinTools []string
 	// MCPConfig : fichier de configuration des serveurs d'outils offerts
 	// à cette session ("" : aucun).
 	MCPConfig string
@@ -111,7 +115,7 @@ func (c CLI) args(req Request) []string {
 		"--allowedTools", strings.Join(req.Tools, ","),
 	)
 	if req.NoBuiltins {
-		args = append(args, "--tools", "")
+		args = append(args, "--tools", strings.Join(req.BuiltinTools, ","))
 	}
 	if req.MCPConfig != "" {
 		args = append(args, "--mcp-config", req.MCPConfig)
@@ -277,6 +281,8 @@ func toolSummary(name string, input json.RawMessage, dir string) string {
 		Path     string `json:"path"`
 		Pattern  string `json:"pattern"`
 		Command  string `json:"command"`
+		URL      string `json:"url"`   // WebFetch
+		Query    string `json:"query"` // WebSearch
 	}
 	json.Unmarshal(input, &in)
 	// Claude peut écrire le chemin résolu du dossier (macOS : /var ->
@@ -294,6 +300,10 @@ func toolSummary(name string, input json.RawMessage, dir string) string {
 		return p
 	}
 	switch {
+	case in.URL != "":
+		return name + " " + clip(in.URL, 300)
+	case in.Query != "":
+		return name + " « " + clip(in.Query, 300) + " »"
 	case in.Command != "":
 		first, _, _ := strings.Cut(strings.TrimSpace(in.Command), "\n")
 		return name + " : " + clip(first, 200)

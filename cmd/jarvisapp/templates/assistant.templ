@@ -16,6 +16,8 @@ type AssistantStep struct {
 	Error  string
 	// Pending : l'action a été soumise à ma validation (mode validation).
 	Pending bool
+	// Web : une recherche ou une page lue sur le web (jamais un lien).
+	Web bool
 }
 
 // AssistantMessage : un tour de la conversation.
@@ -40,6 +42,9 @@ type AssistantMessage struct {
 	// fini son traitement) ; Attachments : les fichiers joints.
 	Auto        bool
 	Attachments []AssistantAttachment
+	// Web : question où l'utilisateur a autorisé le web ; réponse où le web
+	// a été offert au modèle.
+	Web bool
 }
 
 // AssistantAttachment : la carte d'un fichier joint à une question.
@@ -72,6 +77,8 @@ type AssistantThread struct {
 	// Folder : le dossier (chemin) où importer les fichiers joints ("" :
 	// la racine).
 	Folder string
+	// WebAvailable : la case « autoriser le web » est proposée.
+	WebAvailable bool
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -108,6 +115,19 @@ type AssistantView struct {
 	ModelLocal bool
 	// Folder : le dossier (chemin) où importer les fichiers joints.
 	Folder string
+	// WebAvailable : la case « autoriser le web » est proposée.
+	WebAvailable bool
+}
+
+// assistantWebOption : la case « autoriser le web pour cette question »,
+// décochée à chaque question.
+templ assistantWebOption(available bool) {
+	if available {
+		<p class="assistant-web">
+			<label><input type="checkbox" name="web" value="1"/> 🌐 Autoriser le web pour cette question</label>
+			<span class="muted">— les recherches et les pages lues partent vers le web via Anthropic ; chacune est affichée sous la réponse.</span>
+		</p>
+	}
 }
 
 // assistantAttachInput : le bouton 📎 et le dossier de destination des
@@ -341,6 +361,23 @@ templ assistantStyle() {
 		}
 		.assistant-steps li.failed {
 			color: var(--danger, #b42318);
+		}
+		.assistant-web-steps {
+			border-left: 3px solid var(--warn, #b54708);
+			background: var(--warn-bg, #fffaeb);
+			padding: 0.4rem 0.7rem;
+			border-radius: 6px;
+		}
+		.assistant-web-steps li.assistant-web-title {
+			font-weight: 600;
+			color: var(--text);
+		}
+		.assistant-web-steps code {
+			word-break: break-all;
+		}
+		.assistant-web {
+			margin: 0.4rem 0;
+			font-size: 0.9rem;
 		}
 		.assistant-steps details summary {
 			cursor: pointer;
@@ -623,12 +660,16 @@ templ AssistantPage(v AssistantView) {
 					L'assistant est Claude : ce qu'il lit pour répondre part à l'API d'Anthropic.
 				}
 				Il ne peut ni supprimer, ni envoyer un email, ni payer.
+				if v.WebAvailable {
+					Il ne va sur le web que pour une question où tu coches la case.
+				}
 			</p>
 			<form class="card assistant-ask" method="post" action="/assistant" enctype="multipart/form-data">
 				if v.Error != "" {
 					<p class="error">{ v.Error }</p>
 				}
 				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
+				@assistantWebOption(v.WebAvailable)
 				<div class="row">
 					<span class="muted">
 						Une nouvelle conversation à chaque question posée ici. Glisse un fichier ici : il est importé dans Documents (tag assistant)
@@ -707,6 +748,9 @@ templ AssistantThreadFragment(t AssistantThread) {
 						<span class="muted">🔄 Relance automatique : </span>
 					}
 					{ m.Text }
+					if m.Web {
+						<span class="chip assistant-web-chip">🌐 web autorisé</span>
+					}
 					@assistantAttachments(m.Attachments)
 				</div>
 			} else {
@@ -724,6 +768,9 @@ templ AssistantThreadFragment(t AssistantThread) {
 						{ m.When }
 						if m.Model != "" {
 							· { m.Model }
+						}
+						if m.Web {
+							· 🌐 web
 						}
 						if m.Cost != "" {
 							· { m.Cost }
@@ -743,6 +790,7 @@ templ AssistantThreadFragment(t AssistantThread) {
 					<p class="error">{ t.Error }</p>
 				}
 				<textarea name="text" placeholder="Poursuivre la conversation…">{ t.Draft }</textarea>
+				@assistantWebOption(t.WebAvailable)
 				<div class="row">
 					<span class="muted">Glisse un fichier ici : il est importé dans Documents (tag assistant).</span>
 					<span class="assistant-attach-row">
@@ -756,9 +804,17 @@ templ AssistantThreadFragment(t AssistantThread) {
 	</div>
 }
 
-// assistantSteps : sous une réponse — ce qui a été modifié reste visible,
-// les lectures sont repliées.
+// assistantSteps : sous une réponse — les recherches et pages web, puis ce
+// qui a été modifié restent visibles, les lectures sont repliées.
 templ assistantSteps(steps []AssistantStep) {
+	if len(webSteps(steps)) > 0 {
+		<ul class="assistant-steps assistant-web-steps">
+			<li class="assistant-web-title">{ fmt.Sprintf("🌐 Web : %d recherche(s) ou page(s)", len(webSteps(steps))) }</li>
+			for _, s := range webSteps(steps) {
+				@assistantStep(s)
+			}
+		</ul>
+	}
 	if len(actionSteps(steps)) > 0 {
 		<ul class="assistant-steps">
 			for _, s := range actionSteps(steps) {
@@ -793,9 +849,17 @@ templ assistantLive(steps []AssistantStep) {
 	}
 }
 
+// assistantStep : une étape. Une étape web (adresse lue, recherche) est en
+// texte, jamais cliquable.
 templ assistantStep(s AssistantStep) {
-	<li class={ templ.KV("action", s.Action && !s.Failed), templ.KV("failed", s.Failed) }>
-		if s.Failed {
+	<li class={ templ.KV("action", s.Action && !s.Failed), templ.KV("failed", s.Failed), templ.KV("web", s.Web) }>
+		if s.Web {
+			if s.Failed {
+				⚠ 🌐 <code>{ s.Summary }</code> : { s.Error }
+			} else {
+				🌐 <code>{ s.Summary }</code>
+			}
+		} else if s.Failed {
 			⚠ { s.Summary } : { s.Error }
 		} else {
 			if s.Action && s.Pending {

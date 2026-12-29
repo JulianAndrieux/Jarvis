@@ -142,6 +142,7 @@ func main() {
 	assistantSettingsCollection := flag.String("assistant-settings-collection", "assistant_settings", "Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement")
 	assistantDefaultModel := flag.String("assistant-default-model", assistant.ModelClaude, "Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé")
 	assistantLocal := flag.Bool("assistant-local", true, "Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul")
+	assistantWeb := flag.Bool("assistant-web", true, "Case « autoriser le web pour cette question » de l'assistant (Claude seulement) : WebSearch et WebFetch de Claude Code pour cette question, les recherches et pages demandées partent vers le web via Anthropic (exception n° 9) ; false = case masquée et paramètre refusé ; jamais pour une consigne planifiée")
 	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
@@ -793,7 +794,7 @@ func main() {
 			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
 		}
 		asstModels = assistantModelOptions(assistantModelConfig{
-			Claude: claudeRunner, Local: *assistantLocal,
+			Claude: claudeRunner, Web: *assistantWeb, Local: *assistantLocal,
 			LLMURL: *llmURL, LLMModel: *llmModel, AgentURL: *agentURL, AgentModel: *agentModel,
 			AgentContextChars: *agentContext, AgentToolOutputChars: *agentToolOutput, AgentMaxTokens: *agentMaxTokens,
 			AgentThinking: *agentThinking, Gate: modelGate, Profiles: modelProfiles,
@@ -844,6 +845,11 @@ func main() {
 		log.Printf("jarvisapp: assistant activé (modèles proposés : %s ; par défaut %s)", strings.Join(labels, ", "), *assistantDefaultModel)
 		if claudeAsst != "" {
 			log.Printf("jarvisapp: assistant : %s", claudeAsst)
+			web := "non"
+			if *assistantWeb {
+				web = "oui"
+			}
+			log.Printf("jarvisapp: assistant : web sur autorisation par question : %s", web)
 		}
 	}
 	if changeset != nil {
