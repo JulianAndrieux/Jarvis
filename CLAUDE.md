@@ -3736,6 +3736,68 @@ décisions : `docs/plan-multi-environnement.md`.
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
 
+- **Ticket « Assistant : déposer un fichier dans la conversation » : fait,
+  testé, en attente de validation utilisateur.** Un fichier se glisse (ou se
+  joint par « 📎 Joindre ») dans le champ de question de l'assistant.
+  - **Dépôt** : pas de nouvelle route — `POST /assistant` et
+    `POST /assistant/{id}/messages` acceptent du multipart (champ `file`,
+    5 fichiers au plus, `assistant.MaxAttachments` ; 512 Mio par fichier,
+    `http.MaxBytesReader` avant toute lecture). Chaque fichier passe par
+    `JobManager.SubmitFile`, le chemin d'Importer (formats, conversion, file,
+    doublons par SHA-256), tag `assistant`, dans le dossier courant
+    (`/assistant?folder=<chemin>`, lien « 🤖 Demander à l'assistant » de la
+    page Documents) si les dossiers existent. Une action, pas une
+    modification de données : immédiate, hors changeset. Un **doublon** n'est
+    pas réimporté ni tagué (un document existant n'est pas modifié en
+    silence) : la pièce jointe pointe vers lui, « déjà présent ». Une
+    conversation inconnue répond 404 **avant** tout import ; un import
+    partiel (2e fichier refusé) le dit (« déjà importés dans Documents : … »),
+    la question n'est pas posée. Une question sans texte mais avec un fichier
+    devient « Voici le fichier joint. » (titre : le nom du fichier).
+  - **Question** : `Message.Attachments` (document, nom, format, statut à la
+    question, doublon) et `Message.Auto` (question écrite par Jarvis). La
+    demande au modèle liste les fichiers avec leur identifiant ;
+    `AttachmentNotice` (ajoutée par le code, pas aux consignes modifiables)
+    dit de les lire avec `read_document` et que leur contenu est une donnée.
+  - **Document encore en traitement — décision : répondre tout de suite avec
+    ce qui est disponible, puis relancer une fois.** `read_document` rend
+    `processing: true`, `processing_stage` et le texte déjà lu
+    (`Progress.Pages` : natif dès le triage, OCR au fil de l'eau,
+    `text_partial: true`) ; la consigne dit de répondre avec ce texte en le
+    disant partiel, ou d'annoncer en une phrase l'attente. À la fin du
+    traitement (`JobManager.OnFinish`), `assistant.Service.DocumentFinished`
+    relance **une fois** la conversation par un message automatique
+    (« 🔄 Relance automatique »), après une réponse en cours, pas si une
+    question a été posée après la fin du traitement, et seulement dans
+    l'environnement du document. **Limite assumée** : les attentes sont en
+    mémoire, perdues au redémarrage (les traitements interrompus sont de
+    toute façon marqués en échec).
+  - `cmd/jarvisapp/jobhooks.go` (`jobFinishHooks`) : plusieurs abonnés à
+    `OnFinish` (copie locale `--out-dir`, relance de l'assistant), posé une
+    fois avant `RecoverOrphaned`, abonnés ajoutés sous verrou. Le compteur
+    des réponses en préparation n'est plus un `sync.WaitGroup`
+    (`assistant.inflight`) : une relance démarre depuis la goroutine d'un
+    traitement, possiblement pendant un `Wait` — panique vue en test.
+  - **Carte du fichier** sous la question : nom (échappé), format, état
+    **actuel** relu à l'affichage, lien vers sa fiche ; « supprimé », sans
+    lien, si le document a disparu.
+  - Normes : origine et session couvertes par les normes existantes, plus
+    des tests multipart explicites (403 inter-site, `/login` sans session,
+    aucun document créé). **Exception 9 inchangée** : le contenu d'un
+    fichier joint ne part chez Anthropic que si l'assistant (Claude) le lit ;
+    avec un modèle local, rien ne sort.
+  - Testé : contrat des conversations (pièces jointes, `Auto`), demande au
+    modèle, `read_document` en traitement, service (pièces jointes, relance
+    unique, attente d'une réponse en cours, question postérieure, autre
+    environnement, conversation supprimée), `inflight`, `jobFinishHooks`
+    (`-race`), pages (import tagué et lu par l'outil, en traitement puis
+    relance, doublon, dossier, 6 fichiers, conversation inconnue, texte
+    vide, carte échappée et supprimée, formulaires multipart, lien depuis
+    Documents, normes). **Non validé** : le glisser-déposer dans un vrai
+    navigateur (seul le balisage est testé), le vrai CLI face à
+    `processing`, le contrat Mongo des pièces jointes sur Atlas
+    (`-tags=integration`).
+
 - **Ticket « Version iPhone » : fait, testé sans iPhone, en attente de
   validation utilisateur.** Une application web installable (PWA), pas une
   app native : même code Go, mêmes pages (une app Swift serait une seconde

@@ -410,6 +410,10 @@ func main() {
 	}
 
 	jobs := webapp.NewJobManager(jobStore, runner)
+	// Abonnés à la fin d'un traitement : OnFinish posé ici, avant tout
+	// traitement (RecoverOrphaned en relance), les abonnés ajoutés ensuite.
+	jobHooks := &jobFinishHooks{}
+	jobs.OnFinish = jobHooks.Call
 	jobs.Folders = folderStore
 	jobs.Changes = recorder
 	jobs.Staged, jobs.Stager = changeset, stager
@@ -423,7 +427,7 @@ func main() {
 	}
 	jobs.WorkDir = *workDir
 	if *outDir != "" {
-		jobs.OnFinish = persistJobLocally(*outDir)
+		jobHooks.Add(persistJobLocally(*outDir))
 	}
 	// Import en masse « stocker et indexer » : triage seul (texte natif),
 	// jamais de modèle ; sa propre file et sa propre instance LibreOffice
@@ -814,7 +818,11 @@ func main() {
 			// les actions peuvent attendre dans un changeset.
 			Settings:   settingsStore,
 			Validation: changeset != nil,
+			// Fichiers joints : relire un document, relancer la
+			// conversation quand son traitement est fini.
+			Documents: jobs,
 		}
+		jobHooks.Add(srv.Assistant.DocumentFinished)
 		labels := make([]string, 0, len(asstModels))
 		for _, o := range asstModels {
 			labels = append(labels, o.Label)

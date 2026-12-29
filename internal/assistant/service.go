@@ -14,11 +14,8 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/mcp"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
-<<<<<<< HEAD
-	"github.com/JulianAndrieux/Jarvis/internal/webapp"
-=======
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
->>>>>>> main
+	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
 // Request : une réponse à préparer — les consignes, la conversation et les
@@ -80,7 +77,7 @@ type Service struct {
 	Documents   DocumentLookup
 	ResumeRetry time.Duration
 
-	wg sync.WaitGroup
+	wg inflight
 	// waiting : les conversations à relancer quand un document joint aura
 	// fini son traitement, par identifiant de document — en mémoire (un
 	// redémarrage les perd ; les traitements interrompus sont de toute
@@ -347,7 +344,7 @@ func (s *Service) AskWith(ctx context.Context, id, text string, att []Attachment
 		return err
 	}
 	s.watch(scope, id, att)
-	s.wg.Add(1)
+	s.wg.Add()
 	go func() {
 		defer s.wg.Done()
 		s.answer(scope, id)
@@ -386,7 +383,7 @@ func (s *Service) watch(scope tenancy.Scope, convID string, att []Attachment) {
 		case !ok:
 			s.takeWaiter(a.DocID, w)
 		case !processing(string(j.Status)) && s.takeWaiter(a.DocID, w):
-			s.wg.Add(1)
+			s.wg.Add()
 			go func() {
 				defer s.wg.Done()
 				s.resume(w, j)
@@ -448,7 +445,7 @@ func (s *Service) DocumentFinished(job webapp.Job) {
 	}
 	s.waitMu.Unlock()
 	for _, w := range ready {
-		s.wg.Add(1)
+		s.wg.Add()
 		go func() {
 			defer s.wg.Done()
 			s.resume(w, job)
@@ -485,7 +482,7 @@ func (s *Service) resume(w waiter, job webapp.Job) {
 		}
 		now := s.now()
 		msg := Message{Role: RoleUser, Auto: true, At: now,
-			Text: fmt.Sprintf("(relance automatique) Le traitement de « %s » est terminé (%s). Relis-le avec read_document et complète ta réponse précédente.", name, StatusLabel(string(job.Status))),
+			Text:        fmt.Sprintf("(relance automatique) Le traitement de « %s » est terminé (%s). Relis-le avec read_document et complète ta réponse précédente.", name, StatusLabel(string(job.Status))),
 			Attachments: []Attachment{{DocID: job.ID, Filename: name, Format: job.Format, Status: string(job.Status)}}}
 		ctx, cancel = context.WithTimeout(base, 15*time.Second)
 		err = store.Begin(ctx, w.convID, msg, now.Add(-s.BusyLimit()))

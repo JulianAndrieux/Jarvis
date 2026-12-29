@@ -231,7 +231,7 @@ func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 		filters.Status = string(webapp.StatusIndexed)
 	}
 
-	v := templates.DocumentsView{Filters: filters, Types: typeFilters(typeFilter), Searching: filters.Active()}
+	v := templates.DocumentsView{Filters: filters, Types: typeFilters(typeFilter), Searching: filters.Active(), Assistant: s.Assistant != nil}
 	var tree *webapp.FolderTree
 	if s.foldersEnabled() {
 		var err error
