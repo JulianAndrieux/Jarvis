@@ -144,10 +144,10 @@ func (s *Syncer) now() time.Time {
 // même (objet « (email illisible) », raison dans le texte) : jamais perdu
 // en silence.
 func fromIMAP(account string, validity uint32, im imap.Message, fetched time.Time) (Mail, map[int][]byte) {
-	msgID := messageID(im.Raw)
+	msgID, refs := headerIDs(im.Raw)
 	m := Mail{
 		ID: mailID(account, msgID, validity, im.UID), Account: account, Mailbox: Mailbox,
-		UIDValidity: validity, UID: im.UID, MessageID: msgID,
+		UIDValidity: validity, UID: im.UID, MessageID: msgID, References: refs,
 		Date: im.InternalDate, Seen: im.Seen(), FetchedAt: fetched,
 	}
 	parsed, err := email.Parse(im.Raw)
@@ -186,13 +186,15 @@ func fromIMAP(account string, validity uint32, im imap.Message, fetched time.Tim
 	return m, files
 }
 
-// messageID : l'en-tête Message-ID ("" s'il manque).
-func messageID(raw []byte) string {
+// headerIDs : les en-têtes Message-ID et References ("" s'ils manquent ;
+// References normalisé, identifiants séparés par une espace).
+func headerIDs(raw []byte) (msgID, refs string) {
 	msg, err := netmail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return strings.TrimSpace(msg.Header.Get("Message-Id"))
+	return strings.TrimSpace(msg.Header.Get("Message-Id")),
+		strings.Join(strings.Fields(msg.Header.Get("References")), " ")
 }
 
 // mailID : identifiant stable d'un email pour un compte — son Message-ID

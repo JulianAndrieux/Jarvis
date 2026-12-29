@@ -100,7 +100,7 @@ Développe ce ticket dans ce dossier, en suivant le plan et CLAUDE.md :
 - Après une modification d'un .templ, lance templ generate ./...
 - Vérifie toi-même avant de finir : gofmt -l ., go vet ./..., go test ./...
 - Ne modifie pas CLAUDE.md, sauf si le ticket le demande.
-Ta réponse finale (summary) : un résumé en 2 à 4 phrases de ce que tu as changé — il sert de message de commit.`)
+Ta réponse finale (summary) : 2 à 4 phrases en langage courant sur ce qui change pour l'utilisateur et où il le voit dans Jarvis, sans nom de fichier, de fonction ni de test. C'est tout ce qu'il lira de ton travail (et le message de commit). Décris le ticket entier, pas seulement ta dernière correction.`)
 	res, err := d.Runner.Run(ctx, Request{
 		Dir: req.Dir, Prompt: b.String(), Tools: devTools, Edit: true, Schema: devSchema,
 		System: commonSystem + " Tu travailles dans une copie de travail git isolée, sur la branche du ticket. Ne fais ni commit ni push : Jarvis refait toute la vérification (templ generate, gofmt, go vet, go build, go test ./...) puis commite lui-même.",

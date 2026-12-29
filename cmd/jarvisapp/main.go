@@ -58,6 +58,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/triage"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/visual"
 	"github.com/JulianAndrieux/Jarvis/internal/vlm"
 	"github.com/JulianAndrieux/Jarvis/internal/watch"
@@ -144,11 +145,15 @@ func main() {
 	assistantLocalWait := flag.Duration("assistant-local-wait", 5*time.Minute, "Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue")
 	assistantSchedulesCollection := flag.String("assistant-schedules-collection", "assistant_schedules", "Collection MongoDB des consignes planifiées de l'assistant")
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
-	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il attend la validation)")
+	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il est en échec, puis relancé)")
+	ticketAutoPush := flag.Bool("ticket-auto-push", true, "Pousser main vers GitHub après chaque ticket déployé (jamais de push forcé)")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
+	ticketAutoRetry := flag.Int("ticket-auto-retry", 2, "Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand un nouveau plan est proposé) ; 0 = désactivées")
+	ticketRetryDelay := flag.Duration("ticket-retry-delay", 10*time.Minute, "Délai avant la relance automatique d'un ticket en échec, doublé à chaque relance")
 	agentDev := flag.Bool("agent-dev", true, "Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire)")
 	worktreesDir := flag.String("worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
 	deployOn := flag.Bool("deploy", true, "Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev)")
+	publicURL := flag.String("public-url", "", "Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)")
 	authConfig := flag.String("auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")
 	accountsPrefix := flag.String("accounts-prefix", "accounts_", "Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions)")
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
@@ -409,6 +414,10 @@ func main() {
 	}
 
 	jobs := webapp.NewJobManager(jobStore, runner)
+	// Abonnés à la fin d'un traitement : OnFinish posé ici, avant tout
+	// traitement (RecoverOrphaned en relance), les abonnés ajoutés ensuite.
+	jobHooks := &jobFinishHooks{}
+	jobs.OnFinish = jobHooks.Call
 	jobs.Folders = folderStore
 	jobs.Changes = recorder
 	jobs.Staged, jobs.Stager = changeset, stager
@@ -422,7 +431,7 @@ func main() {
 	}
 	jobs.WorkDir = *workDir
 	if *outDir != "" {
-		jobs.OnFinish = persistJobLocally(*outDir)
+		jobHooks.Add(persistJobLocally(*outDir))
 	}
 	// Import en masse « stocker et indexer » : triage seul (texte natif),
 	// jamais de modèle ; sa propre file et sa propre instance LibreOffice
@@ -531,10 +540,13 @@ func main() {
 		log.Fatalf("jarvisapp: clé de chiffrement locale : %v", err)
 	}
 	mailService := &mail.Service{
-		Key:     secretKey,
-		Store:   mailStore,
-		Syncer:  &mail.Syncer{Store: mailStore, Connect: mail.ConnectIMAP, Days: *mailDays},
-		Triager: &mail.Triager{LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MailTriage)},
+		Key:    secretKey,
+		Store:  mailStore,
+		Syncer: &mail.Syncer{Store: mailStore, Connect: mail.ConnectIMAP, Days: *mailDays},
+		// Brouillons de réponse : connexion à part de la relève (qui reste
+		// en EXAMINE), APPEND dans le dossier \Drafts ; jamais d'envoi.
+		ConnectDrafts: mail.ConnectDrafts,
+		Triager:       &mail.Triager{LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MailTriage)},
 		// Paiements : après le tri, même LLM et même file ; texte des PDF
 		// joints par pdftotext (couche texte seulement, jamais le VLM).
 		Payments: &mail.PaymentAnalyzer{
@@ -582,9 +594,13 @@ func main() {
 	// laisser de la place à la conversation (--agent-context-chars).
 	brief := agent.ProjectBrief(string(claudeMD), 2500)
 	codeMap := agent.PackageMap(dir, 3000)
+	// Limite d'usage de Claude : une seule pause, vue par les tickets,
+	// l'assistant, la barre latérale et la page Assistant.
+	claudeLimits := &usagelimit.Tracker{}
 	ticketManager := &tickets.Manager{
-		Store: ticketStore,
-		Gate:  modelGate,
+		Limits: claudeLimits,
+		Store:  ticketStore,
+		Gate:   modelGate,
 		Analyst: &agent.Analyzer{
 			Model:           agent.HTTPModel{BaseURL: *agentURL, Model: *agentModel, HTTP: &http.Client{Timeout: *agentTimeout}, MaxTokens: *agentMaxTokens, Temperature: *agentTemperature},
 			Tools:           agent.Tools{Root: dir},
@@ -672,14 +688,14 @@ func main() {
 			Smoke:      smokeTest(*mongoCollection, *ticketsCollection),
 		}
 		ticketManager.Busy = busyReason(jobs, ticketManager)
-		ticketManager.Pusher = git // push vers GitHub, bouton du ticket déployé
+		ticketManager.Pusher, ticketManager.AutoPush = git, *ticketAutoPush
 		log.Printf("jarvisapp: déploiement des tickets activé (binaire %s)", binary)
 	}
 	log.Printf("jarvisapp: agent des tickets -> %s (%s)", *agentURL, *agentModel)
 	// Claude Code (jalon 41) : mêmes étapes, même vérification par Jarvis,
 	// mais le travail d'agent part à Claude plutôt qu'au modèle local.
 	if bin, err := findClaude(*claudeBin); err == nil {
-		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout}
+		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout, Limits: claudeLimits}
 		snapRoot := *worktreesDir
 		if snapRoot == "" {
 			home, _ := os.UserHomeDir()
@@ -703,8 +719,20 @@ func main() {
 	if *ticketAutopilot {
 		log.Printf("jarvisapp: pilote automatique des tickets activé (déploiement si vérification et relecture réussies)")
 	}
+	ticketManager.AutoRetry = *ticketAutoRetry
+	ticketManager.RetryDelay = *ticketRetryDelay
+	switch {
+	case *ticketAutoRetry > 0 && *ticketPickup > 0:
+		log.Printf("jarvisapp: relance automatique des tickets en échec : %d fois au plus, délai %s puis doublé", *ticketAutoRetry, *ticketRetryDelay)
+	case *ticketAutoRetry > 0:
+		log.Printf("jarvisapp: relance automatique des tickets inactive : elle passe par la relève (--ticket-pickup=0)")
+	}
 
+<<<<<<< HEAD
 	srv := &Server{Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal, Calendar: calendarService}
+=======
+	srv := &Server{ClaudeLimits: claudeLimits, Jobs: jobs, Registry: registry, ModuleDir: dir, Tickets: ticketManager, Agents: agentRegistry, Notes: &notes.Service{Store: notesStore, Changes: recorder, Staged: changeset, Stager: stager}, Mail: mailService, Journal: journal}
+>>>>>>> main
 	if *polymarketOn {
 		srv.Market = &polymarket.CachedClient{Client: &polymarket.HTTPClient{
 			GammaURL: *polymarketGamma, ClobURL: *polymarketClob, DataURL: *polymarketData,
@@ -767,7 +795,7 @@ func main() {
 			if err != nil {
 				log.Fatalf("jarvisapp: assistant : %v", err)
 			}
-			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout}, Hub: hub, URL: toolsURL}
+			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits}, Hub: hub, URL: toolsURL}
 			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
 		}
 		asstModels = assistantModelOptions(assistantModelConfig{
@@ -798,6 +826,7 @@ func main() {
 		}
 		srv.Assistant = &assistant.Service{
 			Store:        convStore,
+			Limits:       claudeLimits,
 			Models:       asstModels,
 			DefaultModel: *assistantDefaultModel,
 			Tools:        assistantToolbox(srv.Notes, mailService, jobs, calendarService),
@@ -809,7 +838,11 @@ func main() {
 			// les actions peuvent attendre dans un changeset.
 			Settings:   settingsStore,
 			Validation: changeset != nil,
+			// Fichiers joints : relire un document, relancer la
+			// conversation quand son traitement est fini.
+			Documents: jobs,
 		}
+		jobHooks.Add(srv.Assistant.DocumentFinished)
 		labels := make([]string, 0, len(asstModels))
 		for _, o := range asstModels {
 			labels = append(labels, o.Label)
@@ -845,6 +878,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
+	// Adresse publique (ticket « Version iPhone ») : refusée sans
+	// authentification, sinon tout appareil qui atteint le proxy entrerait.
+	srv.Public, err = checkPublicURL(*publicURL, hasAuth)
+	if err != nil {
+		log.Fatalf("jarvisapp: %v", err)
+	}
 	if hasAuth {
 		if loose, err := accounts.InsecurePermissions(*authConfig); err == nil && loose {
 			log.Printf("jarvisapp: ATTENTION — %s est lisible par d'autres utilisateurs : chmod 600 (il contient le secret du client OAuth)", *authConfig)
@@ -868,8 +907,14 @@ func main() {
 		if authCfg.ClientID != "" {
 			srv.OAuth = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, "http://"+loopbackAddr(*addr)+"/auth/callback")
 			log.Printf("jarvisapp: authentification Google active (%s)", authCfg)
+			if srv.Public.Enabled() {
+				srv.OAuthPublic = googleauth.Google(authCfg.ClientID, authCfg.ClientSecret, srv.Public.Callback())
+			}
 		} else {
 			log.Printf("jarvisapp: authentification active sans Google (%s) : seul le lien de secours du propriétaire ouvre une session", authCfg)
+		}
+		if srv.Public.Enabled() {
+			log.Printf("jarvisapp: accessible aussi par %s (ajoute %s aux URI de redirection du client OAuth Google)", srv.Public.Origin, srv.Public.Callback())
 		}
 		// Le lien de secours : se connecter par Google demande Internet, et
 		// une panne du fournisseur ne doit pas interdire d'ouvrir une
@@ -971,6 +1016,11 @@ func main() {
 	if *ticketPickup > 0 {
 		go ticketManager.RunPickUp(context.Background(), *ticketPickup)
 		log.Printf("jarvisapp: relève des tickets toutes les %s", *ticketPickup)
+	} else if ticketManager.Claude != nil || ticketManager.Developer != nil {
+		// Sans relève des brouillons, les tickets en pause (limite d'usage
+		// de Claude) et ceux que l'utilisateur a mis en file démarrent quand
+		// même seuls.
+		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
 	if err := http.Serve(ln, mux); err != nil {
 		log.Fatalf("jarvisapp: %v", err)

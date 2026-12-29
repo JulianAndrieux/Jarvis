@@ -51,8 +51,11 @@ type Message struct {
 	// Steps : ce que l'assistant a fait pour cette réponse.
 	Steps []Step `bson:"steps"`
 	// Error : la réponse n'a pas abouti (Text est alors vide).
-	Error string    `bson:"error"`
-	At    time.Time `bson:"at"`
+	Error string `bson:"error"`
+	// Limited : l'échec vient de la limite d'usage de Claude (Error est
+	// alors le message lisible, avec l'heure de reprise).
+	Limited bool      `bson:"limited,omitempty"`
+	At      time.Time `bson:"at"`
 	// Provenance de la réponse : consignes données au modèle, coût et
 	// nombre de tours rapportés par le CLI.
 	System  string  `bson:"system"`
@@ -66,7 +69,27 @@ type Message struct {
 	// Model : le libellé du modèle qui a répondu (vide : une question, ou
 	// une réponse d'avant le choix du modèle — Claude).
 	Model string `bson:"model"`
+	// Attachments : les fichiers joints à une question (importés dans
+	// Documents) ; Auto : question écrite par Jarvis (relance automatique
+	// quand un document joint a fini son traitement).
+	Attachments []Attachment `bson:"attachments"`
+	Auto        bool         `bson:"auto"`
 }
+
+// Attachment : un fichier déposé dans la conversation — un document de
+// Jarvis, que l'assistant lit avec read_document.
+type Attachment struct {
+	DocID    string `bson:"doc_id"`
+	Filename string `bson:"filename"`
+	Format   string `bson:"format"`
+	// Status : le statut du document au moment de la question.
+	Status string `bson:"status"`
+	// Duplicate : le fichier était déjà dans Documents, pas réimporté.
+	Duplicate bool `bson:"duplicate"`
+}
+
+// MaxAttachments : fichiers joints au plus par question.
+const MaxAttachments = 5
 
 // Conversation : un fil avec l'assistant, privé à son auteur.
 type Conversation struct {

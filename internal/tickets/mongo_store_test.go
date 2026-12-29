@@ -103,6 +103,15 @@ func TestMongoStore_ReviewRoundTrips(t *testing.T) {
 	}
 }
 
+// Les champs de pause (limite d'usage de Claude) : même contrat que la
+// FakeStore.
+func TestMongoStore_PauseContract(t *testing.T) {
+	s := newTestMongoStore(t)
+	id := "test-pause-" + time.Now().Format("150405.000000")
+	defer s.Delete(context.Background(), id)
+	testStorePause(t, s, id)
+}
+
 // La marque « Deploy a commencé » : même contrat que la FakeStore.
 func TestMongoStore_DeployStartedContract(t *testing.T) {
 	s := newTestMongoStore(t)

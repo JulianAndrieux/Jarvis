@@ -73,6 +73,18 @@ type DocumentsView struct {
 	// FolderAICount : documents indexés du dossier courant (sous-dossiers
 	// compris), que le bouton « Traiter avec l'IA » mettrait en file.
 	FolderAICount int
+	// Assistant : l'assistant est actif (lien « Demander à l'assistant »,
+	// dont les fichiers joints iront dans le dossier courant).
+	Assistant bool
+}
+
+// assistantHref : l'assistant, avec le dossier courant comme destination
+// des fichiers joints.
+func assistantHref(path string) string {
+	if path == "" || path == "/" {
+		return "/assistant"
+	}
+	return "/assistant?folder=" + url.QueryEscape(path)
 }
 
 // FolderAIConfirm : la confirmation avant de traiter tout un dossier.
@@ -213,7 +225,12 @@ templ DocumentsPage(v DocumentsView) {
 		<div class="page-wide">
 			<div class="page-title">
 				<h2>Documents</h2>
-				<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
+				<span>
+					if v.Assistant {
+						<a class="button" href={ templ.SafeURL(assistantHref(currentPath(v))) }>🤖 Demander à l'assistant</a>
+					}
+					<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
+				</span>
 			</div>
 			if v.Folders {
 				<div class="library">

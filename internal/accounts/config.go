@@ -22,7 +22,9 @@ type Config struct {
 	// ClientID/ClientSecret : le client OAuth Google. Type « application de
 	// bureau » ou « web » avec http://127.0.0.1:<port>/auth/callback en URI
 	// de redirection — Google autorise http sur l'adresse de boucle locale,
-	// nulle part ailleurs.
+	// nulle part ailleurs. Avec --public-url (accès depuis l'iPhone, cf.
+	// docs/iphone.md), ajouter aussi https://<adresse publique>/auth/callback
+	// (client de type « web »).
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	// OwnerEmail : le propriétaire de l'instance, le seul compte qui entre

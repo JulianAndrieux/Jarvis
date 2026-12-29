@@ -21,9 +21,11 @@ import (
 //
 // Ce qui n'y est pas, délibérément : supprimer quoi que ce soit, créer un
 // ticket (un ticket fait écrire du code et le déploie — un email piégé lu
-// par l'assistant ne doit jamais pouvoir en créer un), envoyer un email,
-// payer, et tout accès au réseau. Chaque action offerte se défait depuis
-// l'interface.
+// par l'assistant ne doit jamais pouvoir en créer un), envoyer un email
+// (préparer un brouillon de réponse à l'expéditeur : oui ; l'envoyer :
+// jamais — Jarvis n'a pas de SMTP), payer, et tout accès au réseau. Chaque
+// action offerte se défait depuis l'interface (un brouillon se supprime
+// depuis la messagerie).
 type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
@@ -294,7 +296,7 @@ func (t *Toolbox) documentTools() []toolDef {
 		},
 		{
 			name: "read_document",
-			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset).",
+			desc: "Lit un document : ses métadonnées, les champs extraits (avec leur confiance) et son texte. Le texte long se lit par tranches (offset). Un document encore en traitement rend processing: true et le texte déjà lu (text_partial).",
 			props: map[string]any{
 				"id":     str("Identifiant du document."),
 				"offset": integer("Caractère où commencer le texte (0 par défaut)."),
@@ -329,6 +331,22 @@ func (t *Toolbox) documentTools() []toolDef {
 					if text == "" {
 						text = j.Result.SearchText
 					}
+				}
+				// Encore en traitement (un fichier tout juste joint) : le
+				// texte déjà lu — natif dès le triage, OCR au fil de l'eau.
+				if j.Status == webapp.StatusPending || j.Status == webapp.StatusRunning {
+					out["processing"] = true
+					if j.Progress != nil {
+						out["processing_stage"] = string(j.Progress.Stage)
+					}
+				}
+				if text == "" && j.Result == nil && j.Progress != nil && len(j.Progress.Pages) > 0 {
+					pages := make([]string, 0, len(j.Progress.Pages))
+					for _, p := range j.Progress.Pages {
+						pages = append(pages, p.Text)
+					}
+					text = strings.Join(pages, "\n\n")
+					out["text_partial"] = true
 				}
 				part, total, more := window(text, in.Offset)
 				out["text"], out["text_chars"], out["more_text"] = part, total, more
@@ -649,6 +667,45 @@ func (t *Toolbox) mailTools() []toolDef {
 					return nil, outcome{}, err
 				}
 				return map[string]any{"ok": true}, outcome{summary: "Marqué payé : " + clip(m.Subject, 80), link: "/emails/" + m.ID}, nil
+			},
+		},
+		{
+			// Le destinataire n'est pas un argument : c'est toujours
+			// l'expéditeur d'origine. Rien n'est envoyé (pas de SMTP).
+			name: "draft_email_reply", action: true, direct: true,
+			desc: "Prépare un brouillon de réponse à un email : Jarvis le dépose dans le dossier Brouillons de la boîte de l'utilisateur, en réponse à l'expéditeur, et le garde dans Jarvis. Rien n'est jamais envoyé : l'utilisateur relit et envoie lui-même. text : le corps de la réponse seulement (sans objet, sans en-têtes, sans citer l'email : Jarvis ajoute la citation).",
+			props: map[string]any{
+				"id":   str("Identifiant de l'email auquel répondre."),
+				"text": str("Le texte complet de la réponse."),
+			},
+			required: []string{"id", "text"},
+			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
+				var in struct {
+					ID   string `json:"id"`
+					Text string `json:"text"`
+				}
+				if err := args(raw, &in); err != nil {
+					return nil, outcome{}, err
+				}
+				m, err := t.mailOf(ctx, in.ID)
+				if err != nil {
+					return nil, outcome{}, err
+				}
+				meta := mail.Draft{By: changes.ByAssistant}
+				if org, ok := changes.OriginFrom(ctx); ok {
+					meta.Ref = org.Ref
+				}
+				d, err := t.Mail.PrepareReply(ctx, m.ID, in.Text, meta)
+				if err != nil {
+					if d.ID != "" {
+						return nil, outcome{}, fmt.Errorf("brouillon gardé dans Jarvis mais pas déposé dans la boîte : %w", err)
+					}
+					return nil, outcome{}, err
+				}
+				return map[string]any{"draft_id": d.ID, "to": d.To.Email, "subject": d.Subject, "mailbox": d.Mailbox,
+						"in_mailbox": d.InMailbox, "sent": false,
+						"note": "Brouillon déposé, pas envoyé : l'utilisateur le relit et l'envoie lui-même."},
+					outcome{summary: "Brouillon de réponse préparé : " + clip(m.Subject, 80), link: "/emails/" + m.ID}, nil
 			},
 		},
 	}

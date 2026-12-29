@@ -58,6 +58,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      formulation d'avant (« ne quitte pas la machine », dans
      `~/.jarvis/mail.json`) cessait d'être vraie dès qu'une sauvegarde ou
      un second user existaient. Le tri reste fait par le modèle local.
+     **Élargie (ticket « brouillons de réponse ») : Jarvis écrit des
+     brouillons dans la boîte et n'envoie jamais rien.** Il les dépose par
+     IMAP APPEND (flag `\Draft`) dans le dossier qui porte l'attribut
+     `\Drafts`, sur une connexion à part ; la relève reste en EXAMINE.
+     Jarvis n'a pas de SMTP (test de garde `TestNoSMTPAnywhere`). Le
+     brouillon est aussi gardé dans Atlas, sur l'email. L'utilisateur relit
+     et envoie depuis sa messagerie.
   5. **Tickets confiés à Claude Code (`internal/claudecode`, jalon 41) :
      le code du dépôt et le texte du ticket partent à l'API d'Anthropic.**
      Décision explicite de l'utilisateur ("vu que le modèle local n'est pas
@@ -125,7 +132,13 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      les outils de Jarvis. Ses actions peuvent être **retenues pour
      validation** (réglage par user et par environnement, onglet
      Assistant) : elles attendent alors dans le changeset de l'utilisateur
-     jusqu'à ce qu'il les valide. **Sauf si l'utilisateur choisit un modèle
+     jusqu'à ce qu'il les valide. Il peut aussi préparer un brouillon de
+     réponse à un email (`draft_email_reply`), déposé dans la boîte de
+     l'utilisateur, **jamais envoyé** : un email piégé lu par l'assistant
+     ne peut donc pas faire partir de message. Le destinataire n'est pas
+     choisi par le modèle : c'est toujours l'expéditeur d'origine. Cette
+     action est immédiate même en mode validation, comme l'archivage.
+     **Sauf si l'utilisateur choisit un modèle
      local pour l'assistant** (réglage par user et par environnement,
      ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
      l'inférence prend la file des modèles locaux.
@@ -142,6 +155,7 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      si la base locale est injoignable au démarrage — les exceptions 2 à 4
      restent donc vraies (les mêmes données sont dans Atlas).
      Installation et restauration : `docs/base-locale.md`.
+<<<<<<< HEAD
   11. **Agendas (`internal/calendar`, ticket « Agenda ») : Jarvis télécharge
      les agendas ICS dont l'adresse a été configurée** (GET https seulement,
      toutes les 15 min — par exemple l'« adresse secrète au format iCal »
@@ -154,6 +168,15 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      par instance, **visible du seul propriétaire** (barre latérale,
      réglages, fiche d'une tâche, outil de l'assistant).
      `--calendar-config ""` coupe tout.
+=======
+  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
+     iPhone ») : les pages transitent de la machine vers les appareils du
+     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
+     L'application écoute toujours sur `127.0.0.1`. Le serveur de
+     coordination de Tailscale ne voit que des métadonnées (appareils,
+     clés). **Rien ne change tant que l'option est vide** ; elle est
+     refusée sans authentification. Mise en place : `docs/iphone.md`.
+>>>>>>> main
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -402,7 +425,10 @@ environnement et aucun écran de connexion), `--accounts-prefix`
 modifications, onglet Activité), `--changeset-collection` (modifications
 en attente de commit, onglet Changements ; vide = écritures directes),
 `--watch-env` (environnement auquel appartiennent les fichiers déposés
-dans `--watch-dir`). La clé qui chiffre les identifiants de services tiers
+dans `--watch-dir`), `--public-url` (adresse HTTPS d'un proxy TLS local —
+Tailscale Serve — par laquelle l'application est aussi atteinte, depuis
+l'iPhone ; vide = désactivé, exige l'authentification ; `public_url` dans
+`launcher.json`). La clé qui chiffre les identifiants de services tiers
 est `~/.jarvis/secret.key` (créée au premier démarrage, 0600) — la perdre
 rend le mot de passe de la boîte mail illisible, il faudra le ressaisir.
 
@@ -2127,7 +2153,8 @@ spécifique à `localhost`.
     déploiement. Sans lanceur (application lancée à la main), pas de
     retour arrière automatique : l'essai à blanc reste le filet principal.
   - **Push vers GitHub : bouton du ticket déployé** (demandé ensuite par
-    l'utilisateur ; jamais automatique — chaque push est un clic). Le volet
+    l'utilisateur ; **automatique depuis le 29/12/2026**, voir « Tickets sans
+    relecture » — le bouton ne sert plus qu'après un échec). Le volet
     liste les commits de main pas encore sur GitHub (selon la dernière
     connaissance locale d'`origin/main`) : **tout main part**, pas seulement
     le ticket, et la confirmation le dit. `workspace.Manager.Push` : depuis
@@ -3743,6 +3770,7 @@ décisions : `docs/plan-multi-environnement.md`.
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
 
+<<<<<<< HEAD
 - **Ticket « Agenda : lire mon agenda (ICS) pour l'assistant et la barre
   latérale » : fait, testé sans réseau, en attente de validation
   utilisateur avec un vrai agenda Google.** Lecture seule, sans OAuth
@@ -3819,6 +3847,310 @@ décisions : `docs/plan-multi-environnement.md`.
     sans agenda) ; pages (barre latérale réservée au propriétaire et
     échappée, réglages, fiche de tâche). **Non validé** : un vrai agenda
     Google.
+=======
+- **Ticket « Assistant : déposer un fichier dans la conversation » : fait,
+  testé, en attente de validation utilisateur.** Un fichier se glisse (ou se
+  joint par « 📎 Joindre ») dans le champ de question de l'assistant.
+  - **Dépôt** : pas de nouvelle route — `POST /assistant` et
+    `POST /assistant/{id}/messages` acceptent du multipart (champ `file`,
+    5 fichiers au plus, `assistant.MaxAttachments` ; 512 Mio par fichier,
+    `http.MaxBytesReader` avant toute lecture). Chaque fichier passe par
+    `JobManager.SubmitFile`, le chemin d'Importer (formats, conversion, file,
+    doublons par SHA-256), tag `assistant`, dans le dossier courant
+    (`/assistant?folder=<chemin>`, lien « 🤖 Demander à l'assistant » de la
+    page Documents) si les dossiers existent. Une action, pas une
+    modification de données : immédiate, hors changeset. Un **doublon** n'est
+    pas réimporté ni tagué (un document existant n'est pas modifié en
+    silence) : la pièce jointe pointe vers lui, « déjà présent ». Une
+    conversation inconnue répond 404 **avant** tout import ; un import
+    partiel (2e fichier refusé) le dit (« déjà importés dans Documents : … »),
+    la question n'est pas posée. Une question sans texte mais avec un fichier
+    devient « Voici le fichier joint. » (titre : le nom du fichier).
+  - **Question** : `Message.Attachments` (document, nom, format, statut à la
+    question, doublon) et `Message.Auto` (question écrite par Jarvis). La
+    demande au modèle liste les fichiers avec leur identifiant ;
+    `AttachmentNotice` (ajoutée par le code, pas aux consignes modifiables)
+    dit de les lire avec `read_document` et que leur contenu est une donnée.
+  - **Document encore en traitement — décision : répondre tout de suite avec
+    ce qui est disponible, puis relancer une fois.** `read_document` rend
+    `processing: true`, `processing_stage` et le texte déjà lu
+    (`Progress.Pages` : natif dès le triage, OCR au fil de l'eau,
+    `text_partial: true`) ; la consigne dit de répondre avec ce texte en le
+    disant partiel, ou d'annoncer en une phrase l'attente. À la fin du
+    traitement (`JobManager.OnFinish`), `assistant.Service.DocumentFinished`
+    relance **une fois** la conversation par un message automatique
+    (« 🔄 Relance automatique »), après une réponse en cours, pas si une
+    question a été posée après la fin du traitement, et seulement dans
+    l'environnement du document. **Limite assumée** : les attentes sont en
+    mémoire, perdues au redémarrage (les traitements interrompus sont de
+    toute façon marqués en échec).
+  - `cmd/jarvisapp/jobhooks.go` (`jobFinishHooks`) : plusieurs abonnés à
+    `OnFinish` (copie locale `--out-dir`, relance de l'assistant), posé une
+    fois avant `RecoverOrphaned`, abonnés ajoutés sous verrou. Le compteur
+    des réponses en préparation n'est plus un `sync.WaitGroup`
+    (`assistant.inflight`) : une relance démarre depuis la goroutine d'un
+    traitement, possiblement pendant un `Wait` — panique vue en test.
+  - **Carte du fichier** sous la question : nom (échappé), format, état
+    **actuel** relu à l'affichage, lien vers sa fiche ; « supprimé », sans
+    lien, si le document a disparu.
+  - Normes : origine et session couvertes par les normes existantes, plus
+    des tests multipart explicites (403 inter-site, `/login` sans session,
+    aucun document créé). **Exception 9 inchangée** : le contenu d'un
+    fichier joint ne part chez Anthropic que si l'assistant (Claude) le lit ;
+    avec un modèle local, rien ne sort.
+  - Testé : contrat des conversations (pièces jointes, `Auto`), demande au
+    modèle, `read_document` en traitement, service (pièces jointes, relance
+    unique, attente d'une réponse en cours, question postérieure, autre
+    environnement, conversation supprimée), `inflight`, `jobFinishHooks`
+    (`-race`), pages (import tagué et lu par l'outil, en traitement puis
+    relance, doublon, dossier, 6 fichiers, conversation inconnue, texte
+    vide, carte échappée et supprimée, formulaires multipart, lien depuis
+    Documents, normes). **Non validé** : le glisser-déposer dans un vrai
+    navigateur (seul le balisage est testé), le vrai CLI face à
+    `processing`, le contrat Mongo des pièces jointes sur Atlas
+    (`-tags=integration`).
+
+- **Ticket « Version iPhone » : fait, testé sans iPhone, en attente de
+  validation utilisateur.** Une application web installable (PWA), pas une
+  app native : même code Go, mêmes pages (une app Swift serait une seconde
+  base de code, sans test Go, impossible à construire sur l'hôte Linux).
+  - **Accès** : Tailscale Serve sur la machine termine le TLS et relaie
+    vers `127.0.0.1:8090` (exception 11). `internal/publicurl` valide
+    `--public-url` (https, sans chemin, requête, fragment ni identifiants).
+    Trois endroits cassaient derrière un proxy TLS, corrigés : contrôle
+    d'origine (`webguard.Allow` accepte des origines en plus,
+    `Guard.ExtraOrigins` ; `Sec-Fetch-Site` décide toujours seul quand il
+    est là), cookies (`Server.secureCookie` : TLS ou hôte public), et
+    connexion Google (`Server.oauthFor` : adresse de retour publique si la
+    connexion a commencé par l'hôte public — Google exige la même au départ
+    et à l'échange). Se fier à `r.Host` n'est sûr que parce que l'écoute
+    reste sur `127.0.0.1`. Refusé sans authentification ; vidé dans les
+    instances de contrôle (test de garde) ; `public_url` dans le lanceur.
+  - **Installation** : balises PWA (`templates.PWAHead`, partagé avec la
+    connexion), manifeste `/manifest.webmanifest` et icônes
+    `/app-icon/{180,192,512}.png` publics (iOS va chercher l'icône sans
+    cookie ; liste blanche des tailles), dessinées par `internal/appicon`
+    (dégradé de la marque et « J » en rectangles, bibliothèque standard).
+    **Aucun service worker** : les pages portent des données privées.
+  - **Écran de téléphone** (tout sous 700 px, le bureau ne change pas) :
+    barre d'onglets en bas (Accueil, Assistant, Tâches, Emails, Documents,
+    « ⋯ Plus » vers la barre des sections), marges de sécurité de l'iPhone,
+    champs à 16 px (sinon iOS zoome) ; sous 1000 px, la barre latérale
+    devient un tiroir ouvert par ☰ (elle disparaissait sans recours).
+  - Testé : `publicurl`, `webguard`, `appicon`, `launcher`,
+    `cmd/jarvisapp` (cookies, adresse de retour au départ et à l'échange,
+    origine publique acceptée et autres refusées, norme inter-site
+    rejouée avec l'adresse publique, routes publiques, manifeste, icônes,
+    balises, barre du bas, tiroir). **Non validé** : un vrai iPhone, un vrai
+    Tailscale Serve, la connexion Google par l'adresse publique (l'URI est à
+    ajouter dans la console Google), et un rendu visuel en largeur de
+    téléphone. Limites (pas de mode hors ligne, pas de notifications) :
+    `docs/iphone.md`.
+
+- **Ticket « Tickets et assistant : reprise automatique après la limite
+  d'usage de Claude » : fait.** Vu le 20/12/2026 : une analyse a échoué sur
+  « You've hit your 5-hour limit · resets 6:40pm (Europe/Luxembourg) · out
+  of usage credits » ; le ticket est resté en échec jusqu'à une relance à
+  la main (la relève ne prend que les brouillons), et l'assistant
+  affichait l'erreur brute.
+  - **`internal/usagelimit`** (nouveau, paquet feuille) : `Error{ResetAt,
+    Text}` (`ResetAt` zéro = heure inconnue), `As`, `ResumeAt` (remise à
+    zéro + 2 min ; inconnue ou passée : maintenant + 30 min), `Clock`
+    (heure locale « 15:04 »), `Message`, et `Tracker` (la pause en cours,
+    en mémoire, la plus tardive gardée, sûr sur nil). Paquet à part parce
+    que `claudecode` importe déjà `tickets` et `assistant` : y déclarer
+    l'erreur ferait un cycle.
+  - **`claudecode.ParseUsageLimit`** (`limit.go`, alias `ErrUsageLimit`) :
+    « hit your … limit », « out of (usage) credits », « usage limit
+    reached », sans casse ; heure « resets 6:40pm (Fuseau) » (12am/12pm,
+    format 24 h), calculée dans le fuseau du message (`time/tzdata`
+    embarqué : `Europe/Luxembourg` partout), le lendemain si déjà passée ;
+    heure illisible : reconnue quand même, `ResetAt` nul. Appliqué dans
+    `CLI.Run` aux seuls chemins d'erreur (flux `result` en échec, stderr),
+    qui note aussi la pause dans le `Tracker`. Un `result` en échec sans
+    texte reprend le dernier texte de Claude.
+  - **Tickets** : statut **`pause_claude`** (`Paused`, pas `Active()` : il
+    ne bloque ni un déploiement ni un brouillon local), persisté avec
+    `PausedStage`, `ResumeAt`, `PausedFeedback` (Mongo : `$set` de
+    `Update`). Analyse, développement ou relecture interrompus par la
+    limite → pause, événement « Limite d'usage de Claude atteinte —
+    reprise vers 18:40 » (+ « nouvel essai toutes les 30 min » si l'heure
+    est inconnue), jamais un échec ni « Relecture impossible »
+    (`MultiReviewer` propage la limite). Une relecture interrompue reprend
+    le **développement** dans la même copie de travail, avec une consigne
+    (un tour de plus, mais la vérification est refaite par Jarvis). La
+    relève reprend d'abord un ticket en pause arrivé à son heure, et ne
+    lance **aucun brouillon Claude** tant qu'une pause court ; son sommeil
+    est raccourci jusqu'à la prochaine reprise. `RunResumes` assure les
+    reprises quand `--ticket-pickup 0`. `RecoverOrphaned` laisse les
+    tickets en pause intacts et réalimente le `Tracker` : un redémarrage
+    garde l'heure de reprise. La boucle ne se raccourcit que vers une
+    reprise **future** (une reprise passée mais bloquée par un ticket actif
+    attend l'intervalle normal, au lieu d'interroger Atlas chaque seconde) ;
+    une reprise impossible pour de bon (développement plus configuré) passe
+    le ticket en échec avec la raison, une erreur passagère la repousse de
+    30 min. `resume` est sérialisé (bouton et relève ne lancent jamais deux
+    agents sur la même copie) et recalcule la pause affichée depuis les
+    tickets encore en pause au lieu de l'effacer. Fiche : heure de reprise, « ▶ Reprendre
+    maintenant » (`POST /tickets/{id}/resume`), annulation possible.
+  - **Assistant** : une réponse interrompue dit « Limite d'usage de Claude
+    atteinte, de nouveau disponible vers 18:40 » (`Message.Limited`) ; la
+    page Assistant affiche le bandeau tant que la limite court.
+    **Barre latérale** : « ⏸ Claude en pause jusqu'à 18:40 » ; un ticket
+    en pause est « En cours » (« En pause — reprise vers HH:MM »), pas en
+    erreur ; idem pour le tableau de bord.
+  - **Limites assumées** : le blocage ne vaut que pour la relève — un
+    lancement manuel ou par le pilote automatique reste permis (s'il
+    touche la limite, il se met en pause à son tour) ; la pause vue par
+    l'assistant est en mémoire (après un redémarrage, le bandeau revient
+    au prochain refus, ou par les tickets en pause) ; seul le texte réel
+    du 20/12 est garanti par les tests, un autre format retombe sur un
+    essai toutes les 30 min.
+  - Testé : `usagelimit` ; reconnaissance sur le texte réel (avec et sans
+    heure, déjà passée, autre fuseau, midi/minuit/24 h, autres erreurs non
+    reconnues) et faux binaire (flux et stderr) ; transitions et contrat
+    Fake/Mongo des champs de pause ; Manager à horloge injectée (pause au
+    lieu d'échec, 30 min répétées, reprise à l'heure, aucun autre ticket
+    Claude avant, développement et relecture interrompus, redémarrage,
+    reprise immédiate et annulation) ; assistant ; pages (bandeau, barre
+    latérale, fiche et route de reprise, normes de routes).
+
+- **Ticket « Relancer automatiquement les tickets en échec » : fait,
+  testé sans modèle.** Un ticket en échec (analyse, développement,
+  interruption par un redémarrage, modèle indisponible, limite d'usage)
+  est relancé tout seul.
+  - **Par la relève** (`Manager.PickUp`, `--ticket-pickup`) : ni boucle ni
+    goroutine de plus, toujours un ticket à la fois. Les échecs passent
+    avant les brouillons, le plus ancien d'abord, un seul lancement par
+    passage.
+  - **Budget** : `--ticket-auto-retry` relances (défaut 2, 0 = désactivé)
+    **sans progrès**. Le compte se lit dans le fil (`EventStatus` de
+    l'agent commençant par `autoRetryPrefix`, « Relance automatique »)
+    depuis le dernier `EventPlan` (plan proposé ou diff prêt). Une étape
+    franchie redonne le budget, ce qui évite tout nouveau champ et toute
+    migration.
+  - **Délai croissant** : `--ticket-retry-delay` (10 min) × 2^n depuis le
+    dernier `EventError` du fil (sinon `UpdatedAt`). Un commentaire ne
+    repousse donc pas la relance.
+  - **Étape relancée**, avec la règle de l'interface : branche présente et
+    plan → développement, avec en retour l'erreur précédente ; sinon
+    analyse, ou révision si des commentaires suivent le dernier plan.
+    Inéligible et ignoré en silence : pas d'agent pour le ticket (Claude
+    non configuré), ou branche présente sans développement configuré.
+  - Le fil dit « Relance automatique (n/max) : analyse|développement » avec
+    la raison de l'échec. La fiche d'un ticket en échec dit quand aura lieu
+    la prochaine relance (`Manager.NextAutoRetry`), ou que les relances
+    sont épuisées. Une relance qui ne peut pas démarrer est notée en
+    erreur : elle a consommé le budget et repousse la suivante.
+  - Indépendante du pilote automatique : la suite du cycle suit les
+    réglages existants. L'essai à blanc et la relecture visuelle tournent
+    avec `--ticket-auto-retry=0` (test de garde).
+  - **Limites assumées** :
+    - Chaque relance d'un ticket Claude est payante. Le coût est borné par
+      le budget, le délai et la règle d'un ticket à la fois, mais un ticket
+      qui progresse puis échoue à chaque étape peut consommer 2 relances
+      par étape.
+    - Les tickets déjà en échec avant cette mise à jour seront relancés
+      eux aussi, au plus 2 fois.
+    - Un échec survenu avant la création de la copie de travail relance
+      l'analyse plutôt que le développement : c'est plus coûteux, mais sûr.
+
+- **Un ticket à la fois, tout est commité : fait.** Décision de
+  l'utilisateur (29/12/2026). Constat : la relève prenait bien un ticket à
+  la fois, mais les clics (« Lancer l'analyse », « Relancer ») en lançaient
+  cinq ensemble ; ils épuisaient ensemble la limite de Claude, laissaient
+  du travail non commité et se retrouvaient en conflit au déploiement.
+  - **File** : un ticket entamé tient la file jusqu'à être déployé, en
+    échec ou annulé (`Status.Holds` : analyse, développement, déploiement,
+    pause, et **plan ou diff à valider**). Un lancement demandé pendant ce
+    temps passe en **`en_file`** (`Queued`, étape et retour gardés dans
+    `PausedStage`/`PausedFeedback`) et démarre seul à son tour.
+    `Manager.begin`/`resume` décident sous `workMu`. Ordre de `PickUp` :
+    reprise après la limite, tickets en file, échecs à relancer,
+    brouillons. Remplace la règle précédente : une pause retient aussi les
+    brouillons du modèle local. (Un diff refusé par la relecture ne bloque
+    plus la file : voir l'entrée suivante.)
+  - **Rien ne reste non commité** : un développement interrompu (échec,
+    limite) est commité sur la branche du ticket (« WIP ticket … », non
+    vérifié) ; après un arrêt brutal, à la reprise. Un ticket terminé est
+    commité et avance main au déploiement, comme avant.
+  - **main intégré au début de chaque développement**
+    (`workspace.MergeBase`) : les conflits sont commités avec leurs
+    marqueurs et confiés au développeur ; un marqueur oublié est refusé
+    avant la relecture.
+
+- **Tickets sans relecture, page simplifiée, push automatique : fait.**
+  Décision de l'utilisateur (29/12/2026) : il ne relit pas les tickets.
+  - **Page d'un ticket** : ce qui a été demandé, l'état en une phrase, et
+    le résumé du développeur une fois déployé (`Ticket.Summary`, lu dans le
+    fil ; demandé en langage courant). Plan, diff, relecture, rapport, fil,
+    commentaires et choix de l'agent ne sont plus affichés ; ils restent en
+    base (la relance s'en sert).
+  - **Push automatique** (`--ticket-auto-push`, défaut vrai) : remplace la
+    règle « chaque push est un clic ». main part après chaque déploiement
+    confirmé, jamais de push forcé. Un échec est noté, le déploiement
+    suivant envoie tout ; le bouton ne reste que dans ce cas.
+  - **Pilote automatique : rien n'attend l'utilisateur.** Relecture refusée
+    ou déploiement impossible → échec, relancé avec la raison. Un travail
+    refusé n'est jamais mis en service. Le budget de relances ne revient
+    plus à « diff prêt » (sinon un déploiement toujours en échec bouclerait).
+
+- **Ticket « Emails : brouillons de réponse préparés par l'assistant
+  (jamais d'envoi) » : fait, testé contre le faux serveur IMAP, en attente
+  de validation utilisateur sur la vraie boîte.** Décision de sécurité :
+  un email piégé lu par l'assistant ne doit jamais pouvoir faire partir un
+  message — Jarvis prépare, l'utilisateur envoie depuis Gmail.
+  - **`internal/imap`** : `List` (attributs, délimiteur `NIL`, nom en
+    littéral) et `Append` (`APPEND "boîte" (\Draft) "date" {n}` ; le
+    littéral n'est envoyé qu'après la demande de suite « + », jamais sur
+    un refus ; dossier à retour à la ligne, flag hors `\Lettres`, message
+    vide ou > 10 Mio refusés avant envoi). Le faux serveur des tests lit
+    désormais un littéral et signale toute donnée de trop. Ni SELECT, ni
+    STORE, ni envoi (test de garde par réflexion).
+  - **`mail.Compose`/`BuildReply`** (`compose.go`) : RFC 5322 propre —
+    CRLF, 7 bits, objet en RFC 2047 (mots encodés repliés), noms encodés
+    par `net/mail`, corps en quoted-printable ; tout `\r`, `\n` ou `\x00`
+    dans un en-tête (objet, adresses, noms, Message-ID, References) est
+    refusé, une seule adresse par champ ; le corps ne peut pas forger
+    d'en-tête. Réponse : destinataire = expéditeur d'origine, « Re: » sans
+    doublon, In-Reply-To, References (origine + Message-ID, 20 au plus),
+    citation « Le JJ/MM/AAAA HH:MM, X a écrit : » (3 000 caractères).
+    Expéditeur automatique (`AutomatedSender`, exporté) ou sans adresse,
+    texte vide ou > 20 000 caractères : refusés.
+  - **`Mail.References`** (lu à la relève ; vide pour un email plus ancien
+    : le Message-ID suffit) et **`Mail.Drafts`** (`Store.AddDraft`,
+    `$push` ciblé, `omitempty` pour qu'un premier `$push` ne tombe pas sur
+    un `null`), hors changeset comme l'archivage.
+  - **`Service.PrepareReply`** (`draft.go`) : `ConnectDrafts` ouvre **une
+    connexion à part** (`DraftSession` : List, Append, Logout — l'interface
+    `Session` de la relève reste exactement en lecture, test de garde),
+    LIST, premier dossier `\Drafts` (aucun : erreur, jamais un nom deviné),
+    APPEND, LOGOUT. Un refus n'enregistre rien ; un échec du dépôt garde le
+    brouillon dans Jarvis (`Error`) et le dit. `mail.FakeDrafts` pour les
+    tests des autres paquets.
+  - **Outil `draft_email_reply`** (`id`, `text` ; aucun argument de
+    destinataire — un `to`/`cc` est refusé, et la garde vérifie qu'aucun
+    outil n'expose `to`, `cc`, `bcc` ni `recipient`), classé direct (dit
+    dans `ValidationNotice` et dans le réglage), résultat `sent: false`.
+    Consignes par défaut : préparer un brouillon, ne jamais dire qu'un
+    email est envoyé.
+  - **Fiche d'un email** : « ✉ Préparer une réponse » (consigne libre
+    facultative, 2 000 caractères), `POST /emails/{id}/draft`, qui ouvre une
+    conversation de l'assistant titrée « Réponse à « objet » » ; offert si
+    l'assistant et le dépôt sont disponibles et l'expéditeur n'est pas
+    automatique. Brouillons du plus récent au plus ancien (dossier ou
+    erreur, consigne, texte échappé).
+  - Garde **`TestNoSMTPAnywhere`** : aucun import contenant `smtp` dans le
+    module, ni dans `go.mod`. Instances de contrôle : sans configuration
+    de boîte, donc sans dépôt.
+  - Testé : `imap`, `mail` (composition, contrat Fake/Mongo et isolation
+    d'`AddDraft` — **passés sur Atlas**, `-tags=integration` —, relève en
+    EXAMINE, `PrepareReply`), `assistant` (outil, erreurs, classement,
+    notice), `cmd/jarvisapp` (route, question, 404, inter-site, fiche).
+    **Non validé** : le vrai `imap.gmail.com` (APPEND avec identifiants),
+    l'attribut `\Drafts` sur un compte Gmail en français, et si Gmail veut
+    `\Seen` en plus de `\Draft` pour afficher le brouillon sans gras.
+>>>>>>> main
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

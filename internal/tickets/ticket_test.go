@@ -49,6 +49,32 @@ func TestStatus_LabelAndActive(t *testing.T) {
 	}
 }
 
+// Limite d'usage de Claude : un travail interrompu est en pause, pas en
+// échec, et reprend à son étape.
+func TestTransitions_Paused(t *testing.T) {
+	for _, c := range []struct{ from, to Status }{
+		{Analyzing, Paused}, {Developing, Paused},
+		{Paused, Analyzing}, {Paused, Developing}, {Paused, Cancelled},
+		// une pause qui ne peut plus reprendre (développement plus configuré)
+		{Paused, Failed},
+	} {
+		if !CanTransition(c.from, c.to) {
+			t.Errorf("CanTransition(%s -> %s) = false, want true", c.from, c.to)
+		}
+	}
+	for _, c := range []struct{ from, to Status }{{Paused, Review}, {Draft, Paused}} {
+		if CanTransition(c.from, c.to) {
+			t.Errorf("CanTransition(%s -> %s) = true, want false", c.from, c.to)
+		}
+	}
+	if Paused.Active() {
+		t.Error("Paused is not active: it must not block deployments nor local drafts")
+	}
+	if Paused.Label() != "En pause (limite Claude)" {
+		t.Errorf("label = %q", Paused.Label())
+	}
+}
+
 func TestFakeStore_CreateGetListAppendDelete(t *testing.T) {
 	s := NewFakeStore()
 	ctx := context.Background()

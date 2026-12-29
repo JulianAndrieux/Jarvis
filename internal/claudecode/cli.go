@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
 
 // Request : une session de Claude Code.
@@ -67,6 +68,27 @@ type CLI struct {
 	Model  string // "" : le modèle par défaut de Claude Code
 	// Timeout : durée maximale d'une session (0 : 1 h).
 	Timeout time.Duration
+	// Now : l'horloge (nil : time.Now) — pour l'heure de remise à zéro.
+	Now func() time.Time
+	// Limits, si non-nil, note la pause quand Claude atteint sa limite
+	// d'usage (barre latérale, page Assistant, relève des tickets).
+	Limits *usagelimit.Tracker
+}
+
+func (c CLI) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// limited : une limite d'usage reconnue est rendue typée et notée.
+func (c CLI) limited(err error, stderr string) error {
+	err = limitError(err, stderr, c.now())
+	if le, ok := usagelimit.As(err); ok {
+		c.Limits.Pause(usagelimit.ResumeAt(le, c.now()))
+	}
+	return err
 }
 
 func (c CLI) args(req Request) []string {
@@ -141,12 +163,12 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	}
 	if perr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return Result{}, fmt.Errorf("%w — %s", perr, clip(msg, 2000))
+			perr = fmt.Errorf("%w — %s", perr, clip(msg, 2000))
 		}
-		return Result{}, perr
+		return Result{}, c.limited(perr, stderr.String())
 	}
 	if werr != nil {
-		return Result{}, fmt.Errorf("claude code : %w — %s", werr, clip(strings.TrimSpace(stderr.String()), 2000))
+		return Result{}, c.limited(fmt.Errorf("claude code : %w — %s", werr, clip(strings.TrimSpace(stderr.String()), 2000)), stderr.String())
 	}
 	return res, nil
 }
@@ -182,6 +204,7 @@ type block struct {
 func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, error) {
 	br := bufio.NewReader(r)
 	pending := map[string]string{} // appel d'outil -> son résumé
+	lastText := ""                 // le dernier texte de Claude
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -207,6 +230,7 @@ func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, err
 					switch b.Type {
 					case "text":
 						if text := strings.TrimSpace(b.Text); text != "" {
+							lastText = text
 							first, _, _ := strings.Cut(text, "\n")
 							onStep(tickets.AgentStep{Summary: "Claude : " + clip(first, 200), Detail: text})
 						}
@@ -228,7 +252,11 @@ func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, err
 				}
 			case "result":
 				if e.IsError || e.Subtype != "success" {
-					return Result{}, fmt.Errorf("claude code : session en échec (%s) %s", e.Subtype, clip(e.Result, 1000))
+					msg := e.Result
+					if strings.TrimSpace(msg) == "" {
+						msg = lastText
+					}
+					return Result{}, fmt.Errorf("claude code : session en échec (%s) %s", e.Subtype, clip(msg, 1000))
 				}
 				return Result{Text: e.Result, Structured: e.Structured, CostUSD: e.Cost, Turns: e.Turns}, nil
 			}

@@ -41,9 +41,11 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
+	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 	"github.com/JulianAndrieux/Jarvis/internal/webguard"
 )
@@ -74,6 +76,9 @@ type Server struct {
 	// Assistant : la conversation avec Claude, qui cherche et agit dans les
 	// données de Jarvis (jalon 55) ; nil désactive l'onglet.
 	Assistant *assistant.Service
+	// ClaudeLimits : la pause en cours de Claude (limite d'usage), partagée
+	// avec les tickets et l'assistant ; nil : jamais en pause.
+	ClaudeLimits *usagelimit.Tracker
 	// Schedules : les consignes planifiées de l'assistant (résumé du
 	// matin…) ; nil masque la section « Planifiées ».
 	Schedules *assistant.Scheduler
@@ -94,6 +99,12 @@ type Server struct {
 	// OAuth : le client Google. ClientID vide, la connexion Google n'est
 	// pas proposée (le lien de secours du propriétaire reste, lui).
 	OAuth googleauth.Config
+	// Public : l'adresse HTTPS par laquelle l'application est aussi
+	// atteinte, derrière un proxy TLS local (--public-url, accès depuis
+	// l'iPhone) ; vide = désactivée. OAuthPublic : le même client Google,
+	// avec l'adresse de retour publique.
+	Public      publicurl.URL
+	OAuthPublic googleauth.Config
 	// Journal : l'histoire des modifications faites par les humains (jalon
 	// 46) ; nil désactive l'onglet Activité.
 	Journal changes.Journal
@@ -188,7 +199,7 @@ func (s *Server) Routes() chi.Router {
 	// d'administration sans modèle de code analysé panique.)
 	r.Use(middleware.Recoverer)
 
-	r.Use(webguard.Guard{Logf: log.Printf}.Middleware)
+	r.Use(webguard.Guard{Logf: log.Printf, ExtraOrigins: s.publicOrigins()}.Middleware)
 
 	// Puis l'identité : chaque requête repart avec la portée de sa session
 	// (ou est renvoyée vers la connexion). C'est le seul endroit où une
@@ -196,6 +207,7 @@ func (s *Server) Routes() chi.Router {
 	r.Use(s.withScope)
 
 	s.authRoutes(r)
+	s.pwaRoutes(r)
 
 	// Tableau de bord : la page d'accueil de l'application (ticket "Revoir
 	// ordre des sections") — l'import vit désormais sur /import. La page

@@ -25,6 +25,28 @@ func (m Manager) SyncWithBase(ctx context.Context, dir string) error {
 	return nil
 }
 
+// MergeBase intègre main dans la copie du ticket avant que l'agent
+// (re)commence. En cas de conflit, la fusion est commitée avec ses
+// marqueurs, et les fichiers concernés sont rendus : le développeur les
+// résout. Commitée, pour que le diff du ticket parte du main intégré.
+func (m Manager) MergeBase(ctx context.Context, dir string) ([]string, error) {
+	_, err := m.git(ctx, dir, "merge", "--no-edit", "-q", m.base())
+	if err == nil {
+		return nil, nil
+	}
+	out, _ := m.git(ctx, dir, "diff", "--name-only", "--diff-filter=U")
+	files := strings.Fields(out)
+	if len(files) == 0 {
+		m.git(ctx, dir, "merge", "--abort")
+		return nil, err
+	}
+	if err := m.Commit(ctx, dir, "Intégration de "+m.base()+" : conflits à résoudre"); err != nil {
+		m.git(ctx, dir, "merge", "--abort")
+		return nil, err
+	}
+	return files, nil
+}
+
 // BaseClean vérifie que le dépôt principal n'a pas de modification
 // suivie non commitée — l'avance de main la toucherait. Les fichiers non
 // suivis ne comptent pas.

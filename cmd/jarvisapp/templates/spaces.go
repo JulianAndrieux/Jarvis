@@ -6,6 +6,30 @@ var adminPages = map[string]bool{"agents": true, "architecture": true, "classes"
 
 func isAdmin(active string) bool { return adminPages[active] }
 
+// mobileTab : un onglet de la barre du bas (ticket « Version iPhone »).
+type mobileTab struct{ Href, Icon, Label, Active string }
+
+// mobileTabs : les sections du quotidien sur téléphone ; les autres
+// restent dans la barre des sections du haut, que « Plus » fait voir.
+var mobileTabs = []mobileTab{
+	{"/", "📊", "Accueil", "dashboard"},
+	{"/assistant", "💬", "Assistant", "assistant"},
+	{"/tasks", "✅", "Tâches", "tasks"},
+	{"/emails", "📧", "Emails", "emails"},
+	{"/documents", "📄", "Documents", "documents"},
+}
+
+// isMobileMoreActive : la page courante n'a pas d'onglet dans la barre du
+// bas — « Plus » la représente.
+func isMobileMoreActive(active string) bool {
+	for _, t := range mobileTabs {
+		if t.Active == active {
+			return false
+		}
+	}
+	return true
+}
+
 func themeClass(active string) string {
 	if isAdmin(active) {
 		return "theme-admin"

@@ -31,6 +31,7 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 		"deploy":             "false",
 		"deploy-marker":      filepath.Join(os.TempDir(), "jarvis-visualcheck.json"),
 		"ticket-pickup":      "0",
+		"ticket-auto-retry":  "0",
 	}))
 }
 
@@ -47,6 +48,8 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 // vers /login, et l'essai à blanc du déploiement échouerait
 // systématiquement — plus aucun ticket ne pourrait être déployé.
 func withCheckIsolation(overrides map[string]string) map[string]string {
+	// Jamais de push vers GitHub depuis une instance de contrôle.
+	overrides["ticket-auto-push"] = "false"
 	overrides["mail-config"] = ""
 	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
 	// de contrôle.
@@ -78,6 +81,10 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"
 	overrides["auth-config"] = ""
+	// Adresse publique (ticket « Version iPhone ») : une instance de
+	// contrôle n'est jamais exposée — et l'option exige l'authentification,
+	// vidée juste au-dessus : la garder ferait refuser le démarrage.
+	overrides["public-url"] = ""
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"

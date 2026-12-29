@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
 
 // Manager orchestre le cycle des tickets : création, analyse par l'agent
@@ -52,6 +54,10 @@ type Manager struct {
 	DeployMaxWait time.Duration
 	// Pusher permet de pousser main vers GitHub depuis un ticket déployé.
 	Pusher Pusher
+	// AutoPush : main est poussé vers GitHub après chaque déploiement
+	// confirmé. Un échec est noté dans le fil ; le déploiement suivant
+	// pousse tout.
+	AutoPush bool
 
 	// Claude : les agents Claude Code (jalon 41), pour les tickets dont
 	// Agent vaut AgentClaude ; nil : Claude n'est pas proposé. Les champs
@@ -61,11 +67,31 @@ type Manager struct {
 	DefaultAgent AgentKind
 	// Autopilot : plan validé et diff déployé sans l'utilisateur — le
 	// déploiement seulement si la vérification de Jarvis et la relecture
-	// ont réussi ; sinon le diff attend sa validation.
+	// ont réussi. Personne ne relit les tickets : tout ce qui attendrait
+	// l'utilisateur (relecture refusée, déploiement impossible) passe en
+	// échec, que la relance automatique reprend avec la raison.
 	Autopilot bool
+
+	// AutoRetry : relances automatiques, par la relève, d'un ticket en
+	// échec sans progrès (budget rendu quand il franchit une étape) ;
+	// 0 : désactivées.
+	AutoRetry int
+	// RetryDelay : délai avant la première relance, compté depuis l'échec,
+	// doublé à chaque relance (0 : 10 min).
+	RetryDelay time.Duration
+	// Now : l'horloge des pauses (limite d'usage de Claude) et des relances ; nil :
+	// time.Now. Limits, si non-nil, reflète la pause en cours (barre
+	// latérale, page Assistant) — réalimenté au démarrage depuis les
+	// tickets en pause.
+	Now    func() time.Time
+	Limits *usagelimit.Tracker
 
 	// deployMu : un seul Deployer.Deploy à la fois, même sans Gate.
 	deployMu sync.Mutex
+	// workMu : « la file est libre » et le lancement se décident d'un seul
+	// tenant — deux clics, ou un clic et la relève, ne lancent jamais deux
+	// tickets, ni deux agents sur la même copie.
+	workMu sync.Mutex
 }
 
 // agents : les agents du ticket t (ceux du modèle local, ou Claude).
@@ -98,7 +124,7 @@ func (m *Manager) Push(ctx context.Context, id string) error {
 	}
 	commit, err := m.Pusher.Push(ctx)
 	if err != nil {
-		m.event(ctx, id, Event{Kind: EventError, Author: AuthorUser, Text: "Push vers GitHub impossible", Detail: err.Error()})
+		m.event(ctx, id, Event{Kind: EventError, Author: AuthorUser, Text: pushFailedText, Detail: err.Error()})
 		return nil
 	}
 	t.Pushed = commit
@@ -187,21 +213,55 @@ func (m *Manager) SetAgent(ctx context.Context, id string, agent AgentKind) erro
 	return nil
 }
 
-// PickUp lance l'analyse du plus ancien brouillon, si aucun ticket n'est
-// en cours (analyse, développement, déploiement) — la relève automatique.
-// Retourne l'identifiant du ticket lancé ("" : rien à faire).
+// PickUp — la relève automatique — traite les tickets un par un. Rien si
+// l'agent travaille. Sinon : reprend un ticket en pause (limite d'usage de
+// Claude) arrivé à son heure ; puis, seulement si aucun ticket entamé
+// n'occupe la file (Status.Holds) : le plus ancien ticket mis en file par
+// l'utilisateur, le plus ancien échec dont la relance est due (AutoRetry),
+// le plus ancien brouillon. Retourne l'identifiant du ticket lancé ("" :
+// rien à faire).
 func (m *Manager) PickUp(ctx context.Context) (string, error) {
+	return m.pickUp(ctx, true)
+}
+
+func (m *Manager) pickUp(ctx context.Context, drafts bool) (string, error) {
 	all, err := m.Store.List(ctx, "")
 	if err != nil {
 		return "", err
 	}
-	var oldest *Ticket
 	for i := range all {
 		if all[i].Status.Active() {
 			return "", nil
 		}
-		if all[i].Status == Draft && (oldest == nil || all[i].CreatedAt.Before(oldest.CreatedAt)) {
+	}
+	if id, err := m.resumeDue(ctx, all); err != nil || id != "" {
+		return id, err
+	}
+	if _, held := Current(all); held {
+		return "", nil
+	}
+	if id, err := m.startQueued(ctx, all); err != nil || id != "" {
+		return id, err
+	}
+	if !drafts {
+		return "", nil
+	}
+	var oldest *Ticket
+	var failed []Ticket
+	for i := range all {
+		if all[i].Status == Failed {
+			failed = append(failed, all[i])
+		}
+		if all[i].Status != Draft {
+			continue
+		}
+		if oldest == nil || all[i].CreatedAt.Before(oldest.CreatedAt) {
 			oldest = &all[i]
+		}
+	}
+	if m.AutoRetry > 0 && len(failed) > 0 {
+		if id, err := m.retryFailed(ctx, failed); id != "" || err != nil {
+			return id, err
 		}
 	}
 	if oldest == nil {
@@ -213,21 +273,264 @@ func (m *Manager) PickUp(ctx context.Context) (string, error) {
 	return oldest.ID, nil
 }
 
-// RunPickUp relève les brouillons à chaque intervalle, jusqu'à l'arrêt
-// de ctx.
+// RunPickUp relève les brouillons à chaque intervalle — plus tôt si une
+// reprise après la limite d'usage tombe avant —, jusqu'à l'arrêt de ctx.
 func (m *Manager) RunPickUp(ctx context.Context, interval time.Duration) {
+	m.runLoop(ctx, interval, true)
+}
+
+// RunResumes : la même boucle sans relève des brouillons — seulement les
+// reprises après la limite d'usage (relève désactivée).
+func (m *Manager) RunResumes(ctx context.Context, interval time.Duration) {
+	m.runLoop(ctx, interval, false)
+}
+
+func (m *Manager) runLoop(ctx context.Context, interval time.Duration, drafts bool) {
 	for {
-		if id, err := m.PickUp(ctx); err != nil {
+		if id, err := m.pickUp(ctx, drafts); err != nil {
 			fmt.Fprintf(os.Stderr, "tickets: relève : %v\n", err)
 		} else if id != "" {
-			fmt.Fprintf(os.Stderr, "tickets: relève : ticket %s lancé\n", id)
+			fmt.Fprintf(os.Stderr, "tickets: relève : ticket %s lancé (ou relancé)\n", id)
+		}
+		wait := interval
+		if paused, err := m.Store.List(ctx, Paused); err == nil {
+			wait = loopWait(interval, paused, m.now())
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(wait):
 		}
 	}
+}
+
+func (m *Manager) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now()
+}
+
+// pauseForLimit met en pause un travail interrompu par la limite d'usage
+// de Claude : il reprendra à l'étape stage, avec feedback pour le
+// développeur.
+func (m *Manager) pauseForLimit(ctx context.Context, t Ticket, stage Status, feedback string, le *usagelimit.Error) {
+	at := usagelimit.ResumeAt(le, m.now())
+	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = Paused, stage, at, feedback
+	if err := m.Store.Update(ctx, t); err != nil {
+		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+	}
+	m.Limits.Pause(at)
+	text := "Limite d'usage de Claude atteinte — reprise vers " + usagelimit.Clock(at)
+	if le.ResetAt.IsZero() {
+		text += " (heure de remise à zéro inconnue : nouvel essai toutes les 30 min)"
+	}
+	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: text, Detail: le.Text})
+}
+
+// Resume reprend tout de suite un ticket en pause (bouton « Reprendre
+// maintenant »).
+func (m *Manager) Resume(ctx context.Context, id string) error {
+	return m.resume(ctx, id, "Reprise demandée")
+}
+
+// errCannotResume : la pause ne peut plus reprendre (étape inconnue,
+// développement plus configuré) — attendre n'y changera rien.
+var errCannotResume = errors.New("tickets: reprise impossible")
+
+func (m *Manager) resume(ctx context.Context, id, label string) error {
+	m.workMu.Lock()
+	defer m.workMu.Unlock()
+	t, ok, err := m.Store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("tickets: %s introuvable", id)
+	}
+	if t.Status != Paused && t.Status != Queued {
+		return fmt.Errorf("tickets: seul un ticket en pause ou en file se reprend (statut : %s)", t.Status.Label())
+	}
+	stage, fb := t.PausedStage, t.PausedFeedback
+	if stage != Analyzing && stage != Developing {
+		return fmt.Errorf("%w : étape de reprise inconnue %q", errCannotResume, stage)
+	}
+	if stage == Developing && !m.canDevelop(t) {
+		return fmt.Errorf("%w : le développement automatique n'est pas configuré", errCannotResume)
+	}
+	b, blocked, err := m.blocker(ctx, t)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		if t.Status == Queued {
+			return nil // déjà en file, il attend son tour
+		}
+		return m.enqueue(ctx, t, stage, fb, b)
+	}
+	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = stage, "", time.Time{}, ""
+	if err := m.Store.Update(ctx, t); err != nil {
+		return err
+	}
+	m.event(ctx, id, Event{Kind: EventStatus, Author: AuthorAgent, Text: label})
+	m.refreshLimits(ctx)
+	if stage == Analyzing {
+		go m.analyze(t, AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, PreviousPlan: t.Plan, Feedback: feedbackSinceLastPlan(t.Events)})
+	} else {
+		go m.develop(t, fb)
+	}
+	return nil
+}
+
+// blocker : le ticket qui empêche t de démarrer maintenant. Un ticket en
+// pause est déjà celui de la file : seul un agent au travail le retient.
+func (m *Manager) blocker(ctx context.Context, t Ticket) (b Ticket, blocked bool, err error) {
+	all, err := m.Store.List(ctx, "")
+	if err != nil {
+		return Ticket{}, false, err
+	}
+	others := all[:0:0]
+	for _, o := range all {
+		if o.ID != t.ID && (t.Status != Paused || o.Status.Active()) {
+			others = append(others, o)
+		}
+	}
+	b, blocked = Current(others)
+	return b, blocked, nil
+}
+
+// enqueue met t en file derrière b ; il démarrera à l'étape stage.
+func (m *Manager) enqueue(ctx context.Context, t Ticket, stage Status, feedback string, b Ticket) error {
+	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = Queued, stage, m.now(), feedback
+	if err := m.Store.Update(ctx, t); err != nil {
+		return err
+	}
+	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: fmt.Sprintf("Mis en file — un ticket à la fois : « %s » passe d'abord (%s)", b.Title, b.Status.Label())})
+	return nil
+}
+
+// begin fait passer le ticket à l'étape to (analyse ou développement) si la
+// file est libre ; sinon il est mis en file et started vaut false.
+func (m *Manager) begin(ctx context.Context, id string, to Status, label, feedback string) (t Ticket, started bool, err error) {
+	m.workMu.Lock()
+	defer m.workMu.Unlock()
+	t, ok, err := m.Store.Get(ctx, id)
+	if err != nil {
+		return Ticket{}, false, err
+	}
+	if ok && t.Status != Queued && CanTransition(t.Status, to) {
+		b, blocked, err := m.blocker(ctx, t)
+		if err != nil {
+			return Ticket{}, false, err
+		}
+		if blocked {
+			return t, false, m.enqueue(ctx, t, to, feedback, b)
+		}
+	}
+	t, err = m.transition(ctx, id, to, label) // refuse lui-même l'impossible
+	return t, err == nil, err
+}
+
+// startQueued lance le ticket en file depuis le plus longtemps ; "" : aucun.
+func (m *Manager) startQueued(ctx context.Context, all []Ticket) (string, error) {
+	var next *Ticket
+	for i := range all {
+		if all[i].Status == Queued && (next == nil || all[i].ResumeAt.Before(next.ResumeAt)) {
+			next = &all[i]
+		}
+	}
+	if next == nil {
+		return "", nil
+	}
+	if err := m.resume(ctx, next.ID, "File libre — c'est son tour"); err != nil {
+		m.resumeFailed(ctx, next.ID, err)
+		return "", err
+	}
+	return next.ID, nil
+}
+
+// resumeDue reprend le ticket en pause dont l'heure est passée (le plus
+// en retard d'abord) ; "" : aucun.
+func (m *Manager) resumeDue(ctx context.Context, all []Ticket) (string, error) {
+	now := m.now()
+	var due *Ticket
+	for i := range all {
+		t := &all[i]
+		if t.Status != Paused || t.ResumeAt.After(now) {
+			continue
+		}
+		if due == nil || t.ResumeAt.Before(due.ResumeAt) {
+			due = t
+		}
+	}
+	if due == nil {
+		return "", nil
+	}
+	if err := m.resume(ctx, due.ID, "Reprise automatique après la limite d'usage de Claude"); err != nil {
+		m.resumeFailed(ctx, due.ID, err)
+		return "", err
+	}
+	return due.ID, nil
+}
+
+// resumeFailed sort de la boucle un ticket dont la reprise a échoué :
+// impossible pour de bon, il passe en échec avec la raison ; passagère
+// (base injoignable), sa reprise est repoussée de RetryUnknown. Sans quoi la
+// relève le retenterait — et le journaliserait — à chaque tour.
+func (m *Manager) resumeFailed(ctx context.Context, id string, cause error) {
+	t, ok, err := m.Store.Get(ctx, id)
+	if err != nil || !ok || (t.Status != Paused && t.Status != Queued) {
+		return
+	}
+	if errors.Is(cause, errCannotResume) {
+		t.PausedStage, t.ResumeAt, t.PausedFeedback = "", time.Time{}, ""
+		m.fail(ctx, t, "Reprise impossible", cause.Error())
+		m.refreshLimits(ctx)
+		return
+	}
+	t.ResumeAt = m.now().Add(usagelimit.RetryUnknown)
+	if err := m.Store.Update(ctx, t); err != nil {
+		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		return
+	}
+	m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Reprise impossible — nouvel essai vers " + usagelimit.Clock(t.ResumeAt), Detail: cause.Error()})
+}
+
+// refreshLimits recalcule la pause affichée depuis les tickets encore en
+// pause (la plus tardive) — reprendre un ticket ne lève pas celle des autres.
+func (m *Manager) refreshLimits(ctx context.Context) {
+	if m.Limits == nil {
+		return
+	}
+	paused, err := m.Store.List(ctx, Paused)
+	if err != nil {
+		return
+	}
+	m.Limits.Clear()
+	for _, t := range paused {
+		m.Limits.Pause(t.ResumeAt)
+	}
+}
+
+// loopWait : l'attente de la boucle de relève — l'intervalle, raccourci
+// jusqu'à la prochaine reprise future (au moins une seconde). Une reprise
+// déjà passée n'est pas attendue : si elle n'a pas pu avoir lieu (un autre
+// ticket est actif), le tour suivant à l'intervalle normal suffit.
+func loopWait(interval time.Duration, paused []Ticket, now time.Time) time.Duration {
+	wait := interval
+	for _, t := range paused {
+		if t.Status != Paused || !t.ResumeAt.After(now) {
+			continue
+		}
+		d := t.ResumeAt.Sub(now)
+		if d < time.Second {
+			d = time.Second
+		}
+		if d < wait {
+			wait = d
+		}
+	}
+	return wait
 }
 
 func (m *Manager) Get(ctx context.Context, id string) (Ticket, bool, error) {
@@ -256,11 +559,19 @@ func (m *Manager) StartAnalysis(ctx context.Context, id string) error {
 }
 
 func (m *Manager) startAnalysis(ctx context.Context, id, label string) error {
-	t, err := m.transition(ctx, id, Analyzing, label)
-	if err != nil {
+	return m.startAnalysisWith(ctx, id, label, func(t Ticket) AnalysisRequest {
+		return AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance}
+	})
+}
+
+// startAnalysisWith : la transition vers l'analyse, puis l'analyse en
+// arrière-plan avec la requête construite à partir du ticket.
+func (m *Manager) startAnalysisWith(ctx context.Context, id, label string, req func(Ticket) AnalysisRequest) error {
+	t, started, err := m.begin(ctx, id, Analyzing, label, "")
+	if err != nil || !started {
 		return err
 	}
-	go m.analyze(t, AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance})
+	go m.analyze(t, req(t))
 	return nil
 }
 
@@ -270,8 +581,8 @@ func (m *Manager) RequestRevision(ctx context.Context, id, feedback string) erro
 	if err := m.Comment(ctx, id, feedback); err != nil {
 		return err
 	}
-	t, err := m.transition(ctx, id, Analyzing, "Révision du plan demandée")
-	if err != nil {
+	t, started, err := m.begin(ctx, id, Analyzing, "Révision du plan demandée", "")
+	if err != nil || !started {
 		return err
 	}
 	req := AnalysisRequest{Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, PreviousPlan: t.Plan, Feedback: feedbackSinceLastPlan(t.Events)}
@@ -303,6 +614,10 @@ func (m *Manager) canDevelop(t Ticket) bool {
 // StartDevelopment lance (ou relance) le développement d'un ticket au
 // plan validé ; feedback (facultatif) est transmis à l'agent.
 func (m *Manager) StartDevelopment(ctx context.Context, id, feedback string) error {
+	return m.startDevelopment(ctx, id, feedback, "Développement lancé")
+}
+
+func (m *Manager) startDevelopment(ctx context.Context, id, feedback, label string) error {
 	current, ok, err := m.Store.Get(ctx, id)
 	if err != nil {
 		return err
@@ -313,8 +628,8 @@ func (m *Manager) StartDevelopment(ctx context.Context, id, feedback string) err
 	if !m.canDevelop(current) {
 		return fmt.Errorf("tickets: le développement automatique n'est pas configuré")
 	}
-	t, err := m.transition(ctx, id, Developing, "Développement lancé")
-	if err != nil {
+	t, started, err := m.begin(ctx, id, Developing, label, feedback)
+	if err != nil || !started {
 		return err
 	}
 	go m.develop(t, feedback)
@@ -394,7 +709,8 @@ func (m *Manager) deploy(t Ticket) {
 			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Déploiement en attente : " + reason})
 			lastReason = reason
 		}
-		if time.Now().After(deadline) {
+		// En pilote automatique, personne ne relancerait : on attend.
+		if !m.Autopilot && time.Now().After(deadline) {
 			m.backToReview(ctx, t.ID, "Déploiement abandonné : l'application n'a pas été disponible pour redémarrer ("+reason+").", "")
 			return
 		}
@@ -431,6 +747,8 @@ func (m *Manager) busy(ctx context.Context) string {
 
 // backToReview : le déploiement n'a pas eu lieu (ou a été défait) ; le
 // diff reste à la revue — relancer, demander des changements ou abandonner.
+// En pilote automatique, c'est un échec : la relance automatique le
+// reprend.
 func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 	t, ok, err := m.Store.Get(ctx, id)
 	if err != nil || !ok {
@@ -438,6 +756,9 @@ func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 		return
 	}
 	t.Status = Review
+	if m.Autopilot {
+		t.Status = Failed
+	}
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", id, err)
 	}
@@ -450,7 +771,7 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 	if len(commit) > 7 {
 		commit = commit[:7]
 	}
-	t, err := m.transition(ctx, id, Deployed, "Déployé : main à "+commit+", application redémarrée sur la nouvelle version (main n'est pas poussé vers GitHub)")
+	t, err := m.transition(ctx, id, Deployed, "Déployé : main à "+commit+", application redémarrée sur la nouvelle version")
 	if err != nil {
 		return err
 	}
@@ -458,6 +779,14 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 		if err := m.Workspace.Discard(ctx, id); err != nil {
 			m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Copie de travail non supprimée : " + err.Error()})
 		}
+	}
+	if m.AutoPush && m.Pusher != nil {
+		// En arrière-plan : le réseau ne retarde pas le démarrage.
+		go func() {
+			if err := m.Push(context.Background(), id); err != nil {
+				fmt.Fprintf(os.Stderr, "tickets: push après %s : %v\n", id, err)
+			}
+		}()
 	}
 	return nil
 }
@@ -531,6 +860,15 @@ func (m *Manager) RecoverOrphaned(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Les tickets en pause (limite d'usage de Claude) ne sont pas des
+	// orphelins : ils gardent leur heure de reprise, que le suivi retrouve.
+	paused, err := m.Store.List(ctx, Paused)
+	if err != nil {
+		return 0, err
+	}
+	for _, t := range paused {
+		m.Limits.Pause(t.ResumeAt)
+	}
 	deploying, err := m.Store.List(ctx, Deploying)
 	if err != nil {
 		return 0, err
@@ -573,7 +911,13 @@ func (m *Manager) resumeDeployments(ts []Ticket) {
 // Traités avant les déploiements, que Busy ne doit plus voir occupés.
 func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 	var list []Ticket
-	for _, st := range []Status{Analyzing, Developing} {
+	interrupted := []Status{Analyzing, Developing}
+	if m.Autopilot {
+		// Étapes de passage en pilote automatique : un ticket qui s'y trouve
+		// au démarrage y a été coupé, et personne ne viendra le valider.
+		interrupted = append(interrupted, PlanReady, PlanApproved, Review)
+	}
+	for _, st := range interrupted {
 		l, err := m.Store.List(ctx, st)
 		if err != nil {
 			return 0, err
@@ -606,6 +950,7 @@ func (m *Manager) transition(ctx context.Context, id string, to Status, label st
 		return Ticket{}, fmt.Errorf("tickets: impossible de passer de « %s » à « %s »", t.Status.Label(), to.Label())
 	}
 	t.Status = to
+	t.PausedStage, t.ResumeAt, t.PausedFeedback = "", time.Time{}, ""
 	if err := m.Store.Update(ctx, t); err != nil {
 		return Ticket{}, err
 	}
@@ -635,6 +980,10 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 	plan, err := analyst.Analyze(ctx, req, func(s AgentStep) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: s.Summary, Detail: clip(s.Detail, m.detailChars())})
 	})
+	if le, ok := usagelimit.As(err); ok {
+		m.pauseForLimit(ctx, t, Analyzing, "", le)
+		return
+	}
 	if err != nil {
 		t.Status = Failed
 		if uerr := m.Store.Update(ctx, t); uerr != nil {
@@ -682,6 +1031,29 @@ func (m *Manager) develop(t Ticket, feedback string) {
 	if err := m.Store.Update(ctx, t); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
 	}
+	// Rien ne reste non commité : un travail interrompu (arrêt brutal
+	// compris) est enregistré sur la branche du ticket, puis main est
+	// intégré tout de suite — au déploiement, ce serait un conflit sans
+	// personne pour le résoudre.
+	m.saveWork(ctx, t, dir)
+	stop := func(msg, report string) {
+		m.saveWork(ctx, t, dir)
+		m.fail(ctx, t, msg, report)
+	}
+	pause := func(feedback string, le *usagelimit.Error) {
+		m.saveWork(ctx, t, dir)
+		m.pauseForLimit(ctx, t, Developing, feedback, le)
+	}
+	conflicts, err := m.Workspace.MergeBase(ctx, dir)
+	if err != nil {
+		m.fail(ctx, t, "Intégration de main impossible : "+err.Error(), "")
+		return
+	}
+	if len(conflicts) > 0 {
+		files := strings.Join(conflicts, ", ")
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "main intégré, conflits à résoudre : " + files})
+		feedback = strings.TrimSpace("main a avancé depuis ton travail précédent et vient d'être intégré dans cette copie, avec des conflits dans : " + files + ". Commence par les résoudre : garde les deux apports, supprime tous les marqueurs (<<<<<<<, =======, >>>>>>>) ; les fichiers _templ.go se régénèrent depuis les .templ.\n\n" + feedback)
+	}
 
 	attempts := m.MaxAttempts
 	if attempts <= 0 {
@@ -705,8 +1077,12 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		}, func(s AgentStep) {
 			m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: s.Summary, Detail: clip(s.Detail, m.detailChars())})
 		})
+		if le, ok := usagelimit.As(err); ok {
+			pause(feedback, le)
+			return
+		}
 		if err != nil {
-			m.fail(ctx, t, "Le développement a échoué : "+err.Error(), "")
+			stop("Le développement a échoué : "+err.Error(), "")
 			return
 		}
 
@@ -733,12 +1109,18 @@ func (m *Manager) develop(t Ticket, feedback string) {
 
 		diff, err := m.Workspace.Diff(ctx, dir)
 		if err != nil {
-			m.fail(ctx, t, "Diff impossible : "+err.Error(), report)
+			stop("Diff impossible : "+err.Error(), report)
 			return
 		}
 		if strings.TrimSpace(diff) == "" {
 			m.fail(ctx, t, "L'agent n'a apporté aucune modification.", report)
 			return
+		}
+		if hasConflictMarkers(diff) {
+			failure = fmt.Sprintf("Des marqueurs de conflit restent dans les fichiers après %d tentatives.", attempts)
+			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Marqueurs de conflit non résolus"})
+			feedback = "Des marqueurs de conflit git (<<<<<<<, =======, >>>>>>>) restent dans des fichiers modifiés. Cherche-les, garde les deux apports et supprime les marqueurs."
+			continue
 		}
 		if untestedGoChange(diff) {
 			failure = fmt.Sprintf("Le code Go modifié n'a toujours aucun test après %d tentatives (TDD strict).", attempts)
@@ -747,7 +1129,11 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			continue
 		}
 		if set.Reviewer != nil {
-			res, sendBack := m.review(ctx, set.Reviewer, t, dir, diff, reviews, maxReviews)
+			res, sendBack, limit := m.review(ctx, set.Reviewer, t, dir, diff, reviews, maxReviews)
+			if limit != nil {
+				pause("Ta tentative précédente a été interrompue pendant la relecture par la limite d'usage de Claude : ton travail est intact dans cette copie de travail. Vérifie-le, termine si besoin, relance les tests.", limit)
+				return
+			}
 			if sendBack {
 				reviews++
 				feedback = "La relecture de ton diff demande des changements :\n" + FormatReview(res) + "\nCorrige ces points (read_file puis edit_file), relance les tests, puis appelle finish."
@@ -759,36 +1145,56 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.fail(ctx, t, "Commit impossible : "+err.Error(), report)
 			return
 		}
-		t.Status, t.Diff, t.Report = Review, clip(diff, 200_000), report
+		t.Diff, t.Report = clip(diff, 200_000), report
+		if m.Autopilot {
+			if why, detail := m.cannotDeploy(t); why != "" {
+				m.fail(ctx, t, why, detail)
+				return
+			}
+		}
+		t.Status = Review
 		if err := m.Store.Update(ctx, t); err != nil {
 			fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
 			return
 		}
-		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: "Diff prêt à relire — " + summary})
+		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
 		if m.Autopilot {
 			m.autoDeploy(ctx, t)
 		}
 		return
 	}
-	m.fail(ctx, t, failure, report)
+	stop(failure, report)
 }
 
-// autoDeploy : pilote automatique, le diff vérifié part en service si la
-// relecture l'a accepté ; sinon il attend l'utilisateur, avec la raison.
-func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
-	var why string
+// saveWork commite le travail en cours d'un ticket sur sa branche, sans le
+// déclarer vérifié (sans effet s'il n'y a rien de nouveau).
+func (m *Manager) saveWork(ctx context.Context, t Ticket, dir string) {
+	if err := m.Workspace.Commit(ctx, dir, fmt.Sprintf("WIP ticket %s : %s\n\nTravail interrompu, non vérifié.", t.ID, t.Title)); err != nil {
+		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Travail en cours non commité : " + err.Error()})
+	}
+}
+
+// hasConflictMarkers : le diff ajoute des marqueurs de conflit git.
+func hasConflictMarkers(diff string) bool {
+	return strings.Contains("\n"+diff, "\n+<<<<<<< ") || strings.Contains("\n"+diff, "\n+>>>>>>> ")
+}
+
+// cannotDeploy : pourquoi le pilote automatique ne peut pas mettre ce diff
+// en service ("" : il peut), et le détail à redonner au développeur.
+func (m *Manager) cannotDeploy(t Ticket) (why, detail string) {
 	switch {
 	case t.Review == nil:
-		why = "aucune relecture n'a eu lieu"
+		return "Non déployé : aucune relecture n'a eu lieu", ""
 	case !t.Review.Approved:
-		why = "la relecture n'a pas accepté le diff"
+		return "Non déployé : la relecture n'a pas accepté le travail", FormatReview(*t.Review)
 	case m.Deployer == nil:
-		why = "le déploiement n'est pas configuré"
+		return "Non déployé : le déploiement n'est pas configuré", ""
 	}
-	if why != "" {
-		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Pilote automatique : " + why + " — diff laissé à ta validation"})
-		return
-	}
+	return "", ""
+}
+
+// autoDeploy : pilote automatique, le diff vérifié et relu part en service.
+func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
 	if err := m.startDeployment(ctx, t.ID, "Déploiement automatique : vérification et relecture réussies (pilote automatique)"); err != nil {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Pilote automatique : déploiement non lancé — " + err.Error()})
 	}
@@ -797,17 +1203,21 @@ func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
 // review fait relire le diff vérifié (jalon 36). sendBack : le relecteur
 // demande des changements et il reste des allers-retours. Une relecture
 // impossible ne bloque jamais : le diff va à la revue humaine avec la
-// raison.
-func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, diff string, done, max int) (res ReviewResult, sendBack bool) {
+// raison — sauf la limite d'usage de Claude (limit), qui met le ticket en
+// pause.
+func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, diff string, done, max int) (res ReviewResult, sendBack bool, limit *usagelimit.Error) {
 	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture du diff"})
 	res, err := reviewer.Review(ctx, ReviewRequest{
 		Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, Plan: t.Plan, Diff: withoutGenerated(diff), Dir: dir,
 	}, func(s AgentStep) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: "Relecture : " + s.Summary, Detail: clip(s.Detail, m.detailChars())})
 	})
+	if le, ok := usagelimit.As(err); ok {
+		return ReviewResult{}, false, le
+	}
 	if err != nil {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Relecture impossible : " + err.Error()})
-		return ReviewResult{Summary: "Relecture impossible : " + err.Error(), Rounds: done + 1}, false
+		return ReviewResult{Summary: "Relecture impossible : " + err.Error(), Rounds: done + 1}, false, nil
 	}
 	res.Rounds = done + 1
 	switch {
@@ -815,11 +1225,11 @@ func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, 
 		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture : acceptable", Detail: FormatReview(res)})
 	case done < max:
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Relecture : à reprendre", Detail: FormatReview(res)})
-		return res, true
+		return res, true, nil
 	default:
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: fmt.Sprintf("Relecture : points restants après %d allers-retours — à ta décision", max), Detail: FormatReview(res)})
 	}
-	return res, false
+	return res, false, nil
 }
 
 // withoutGenerated : le diff sans les fichiers générés (_templ.go) — vu
@@ -971,6 +1381,10 @@ func (mr MultiReviewer) Review(ctx context.Context, req ReviewRequest, onStep fu
 	var summaries []string
 	for _, r := range mr {
 		res, err := r.Review(ctx, req, onStep)
+		if _, ok := usagelimit.As(err); ok {
+			// La limite d'usage met le ticket en pause : ne pas l'avaler.
+			return ReviewResult{}, err
+		}
 		if err != nil {
 			summaries = append(summaries, "Relecture impossible : "+err.Error())
 			continue
