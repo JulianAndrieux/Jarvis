@@ -36,6 +36,65 @@ func JoinBlocks(blocks []Block) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// ActiveText : le texte modifiable d'une note — ses boîtes non archivées,
+// à la suite (les archivées restent cherchables, pas affichées).
+func ActiveText(n Note) string {
+	var active []Block
+	for _, b := range BlocksOf(n) {
+		if !b.Archived {
+			active = append(active, b)
+		}
+	}
+	return JoinBlocks(active)
+}
+
+// SetNoteText : les boîtes d'une note dont le texte (tout ce qui n'est pas
+// archivé) devient text. Les boîtes actives sont réunies en une seule, qui
+// garde l'identifiant de la première, l'union de leurs tags et de leurs
+// tâches « ^ », et la tâche de la première ; les archivées suivent,
+// inchangées. Ne modifie pas blocks.
+func SetNoteText(blocks []Block, text string, now time.Time) ([]Block, error) {
+	var merged *Block
+	var archived []Block
+	active := 0
+	for _, b := range blocks {
+		if b.Archived {
+			archived = append(archived, b)
+			continue
+		}
+		active++
+		if merged == nil {
+			first := b
+			first.Tags = slices.Clone(b.Tags)
+			first.CaretTasks = slices.Clone(b.CaretTasks)
+			merged = &first
+			continue
+		}
+		for _, t := range b.Tags {
+			if !slices.Contains(merged.Tags, t) {
+				merged.Tags = append(merged.Tags, t)
+			}
+		}
+		merged.CaretTasks = append(merged.CaretTasks, b.CaretTasks...)
+		if merged.TaskID == "" {
+			merged.TaskID = b.TaskID
+		}
+	}
+	if merged == nil {
+		b, err := newBlock("", now)
+		if err != nil {
+			return nil, err
+		}
+		merged = &b
+	}
+	// Rien ne bouge (même texte, une seule boîte) : la boîte garde sa date,
+	// pour qu'un enregistrement du seul titre ne modifie pas le texte.
+	if merged.Text != text || active > 1 {
+		merged.Text, merged.UpdatedAt = text, now
+	}
+	return append([]Block{*merged}, archived...), nil
+}
+
 // BlockTags : l'union triée des tags des boîtes.
 func BlockTags(blocks []Block) []string {
 	var out []string

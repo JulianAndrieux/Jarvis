@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakePusher struct {
@@ -64,5 +65,36 @@ func TestManager_PushOnlyDeployedTickets(t *testing.T) {
 	m.Pusher = nil
 	if err := m.Push(context.Background(), tk.ID); err == nil {
 		t.Error("push without a pusher must fail")
+	}
+}
+
+// Après un déploiement confirmé, main part seul vers GitHub.
+func TestManager_AutoPushAfterDeployment(t *testing.T) {
+	m, s, _, tk := reviewTicket(t, &fakeDeployer{})
+	m.Pusher, m.AutoPush = &fakePusher{}, true
+	ctx := context.Background()
+	m.AcceptChanges(ctx, tk.ID)
+	waitTicket(t, s, tk.ID, Deploying)
+	if err := m.ConfirmDeployment(ctx, tk.ID, "abc1234ffff"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, _, _ := s.Get(ctx, tk.ID); got.Pushed != "" {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Error("main not pushed after the deployment")
+}
+
+func TestTicket_SummaryAndPushFailed(t *testing.T) {
+	tk := Ticket{Events: []Event{{Kind: EventPlan, Text: "Plan proposé"}, {Kind: EventPlan, Text: summaryPrefix + "premier"}, {Kind: EventPlan, Text: summaryPrefix + "second"}, {Kind: EventError, Text: pushFailedText}}}
+	if tk.Summary() != "second" || !tk.PushFailed() {
+		t.Errorf("summary %q, push failed %v", tk.Summary(), tk.PushFailed())
+	}
+	tk.Pushed = "abc"
+	if tk.PushFailed() || (Ticket{}).Summary() != "" {
+		t.Error("pushed ticket reported as failed, or summary invented")
 	}
 }

@@ -143,6 +143,30 @@ func storeContract(t *testing.T, s Store, stamp string) {
 		t.Fatal(err)
 	}
 
+	// Archivage : une note archivée sort des notes actives et se retrouve
+	// dans les archives ; une note sans le champ compte comme active.
+	// Les liens « ^ » d'une boîte font l'aller-retour.
+	archived := Note{ID: id("n5"), Title: "Vieille " + stamp, Archived: true, ArchivedAt: at(6), UpdatedAt: at(6), CreatedAt: at(6),
+		Blocks: []Block{{ID: "b1", Text: "^ appeler", CaretTasks: []CaretTask{{Line: "appeler", TaskID: id("t7")}}}}}
+	if err := s.CreateNote(ctx, archived); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.GetNote(ctx, archived.ID); !got.Archived || !got.ArchivedAt.Equal(at(6)) || len(got.Blocks) != 1 || len(got.Blocks[0].CaretTasks) != 1 || got.Blocks[0].CaretTasks[0].TaskID != id("t7") {
+		t.Errorf("note archivée relue = %+v", got)
+	}
+	for q, want := range map[NoteQuery]string{
+		{Search: stamp, HideArchived: true}: "n1,n2,n3",
+		{Search: stamp, OnlyArchived: true}: "n5",
+		{Search: stamp}:                     "n1,n2,n3,n5",
+	} {
+		if got := ids(mineOnly(t, s, ctx, q, stamp)); got != want {
+			t.Errorf("ListNotes(%+v) = %s, want %s", q, got, want)
+		}
+	}
+	if err := s.DeleteNote(ctx, archived.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Tâches : aller-retour, filtres par note et document.
 	tasks := []Task{
 		{ID: id("t1"), Title: "Acheter du lait", Due: "2026-09-24", Priority: High, NoteID: n.ID, CreatedAt: at(0)},

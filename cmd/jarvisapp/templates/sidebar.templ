@@ -34,6 +34,12 @@ templ Sidebar(v SidebarView) {
 				</a>
 			</section>
 		}
+	if v.ClaudePause != "" {
+		<section class="side-block side-claude-pause">
+			<div class="side-title">⏸ Claude en pause jusqu'à { v.ClaudePause }</div>
+			<p class="side-empty">Limite d'usage atteinte : tickets et assistant reprennent ensuite.</p>
+		</section>
+	}
 		if v.ToValidate > 0 {
 			<section class="side-block side-pending">
 				<a href="/changes">
@@ -48,6 +54,15 @@ templ Sidebar(v SidebarView) {
 			@sideItems(v.Briefs, false)
 		</section>
 	}
+	if v.CalendarOn {
+		<section class="side-block">
+			<div class="side-title">📅 Aujourd'hui / demain <span class="count">{ fmt.Sprint(len(v.Calendar)) }</span></div>
+			if len(v.Calendar) == 0 {
+				<p class="side-empty">Rien à l'agenda aujourd'hui ni demain.</p>
+			}
+			@sideItems(v.Calendar, false)
+		</section>
+	}
 	<section class="side-block">
 		<div class="side-title">🗓 Cette semaine <span class="count">{ fmt.Sprint(len(v.Week) + v.WeekMore) }</span></div>
 		if len(v.Week) == 0 {
@@ -57,7 +72,7 @@ templ Sidebar(v SidebarView) {
 			for _, t := range v.Week {
 				<li class="side-task">
 					<button class="task-check" title="Cocher" hx-post={ "/sidebar/tasks/" + t.ID + "/toggle" } hx-target="#sidebar" hx-swap="innerHTML">☐</button>
-					<a class="side-task-title" href={ templ.SafeURL("/tasks/" + t.ID) }>{ t.Title }</a>
+					<a class="side-task-title" href={ templ.SafeURL(taskLink(t)) }>{ t.Title }</a>
 					if t.Priority == notes.High {
 						<span class="side-prio" title="Priorité haute">!</span>
 					}
@@ -65,7 +80,7 @@ templ Sidebar(v SidebarView) {
 				</li>
 			}
 		</ul>
-		<a class="side-more" href="/tasks">
+		<a class="side-more" href="/notes#a-faire">
 			if v.WeekMore > 0 {
 				+ { fmt.Sprint(v.WeekMore) } autre(s) —
 			}

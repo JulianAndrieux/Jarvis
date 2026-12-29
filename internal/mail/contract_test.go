@@ -222,6 +222,60 @@ func storeContract(t *testing.T, s Store, stamp string) {
 	}
 
 	paymentContract(t, s, stamp, mk)
+	draftContract(t, s, stamp, mk)
+}
+
+// draftContract : les brouillons de réponse gardés sur l'email.
+func draftContract(t *testing.T, s Store, stamp string, mk func(uint32, string, int) Mail) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 29, 10, 0, 0, 123456789, time.UTC)
+	m := mk(300, "d1", 20)
+	m.References = "<a@x> <b@x>"
+	if _, err := s.Save(ctx, m, nil); err != nil {
+		t.Fatal(err)
+	}
+	d1 := Draft{
+		ID: "dr1", Text: "Bonjour,\nD'accord.", Instruction: "accepte", To: Address{Name: "Alice", Email: "alice@example.com"},
+		Subject: "Re: d1", MessageID: "<id1@x>", Mailbox: "[Gmail]/Drafts", InMailbox: true,
+		By: "assistant", Ref: "c1/r1", CreatedAt: at,
+	}
+	d2 := Draft{ID: "dr2", Text: "Second", Error: "dossier Brouillons introuvable", CreatedAt: at.Add(time.Minute)}
+	for _, d := range []Draft{d1, d2} {
+		if err := s.AddDraft(ctx, m.ID, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddDraft(ctx, stamp+"-absent", d1); err == nil {
+		t.Error("AddDraft(unknown) = nil")
+	}
+	// Un nouvel enregistrement du même email et un nouveau tri ne
+	// touchent pas les brouillons.
+	if _, err := s.Save(ctx, m, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTriage(ctx, m.ID, Triage{Category: Action, Version: TriageVersion}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.Get(ctx, m.ID)
+	if err != nil || !ok {
+		t.Fatalf("Get = %v, %v", ok, err)
+	}
+	if got.References != "<a@x> <b@x>" {
+		t.Errorf("References = %q", got.References)
+	}
+	if len(got.Drafts) != 2 {
+		t.Fatalf("Drafts = %+v, want 2", got.Drafts)
+	}
+	norm := func(d Draft) Draft {
+		d.CreatedAt = d.CreatedAt.UTC().Truncate(time.Millisecond)
+		return d
+	}
+	if g := norm(got.Drafts[0]); g != norm(d1) {
+		t.Errorf("Drafts[0] = %+v, want %+v", g, norm(d1))
+	}
+	if g := norm(got.Drafts[1]); g != norm(d2) {
+		t.Errorf("Drafts[1] = %+v, want %+v", g, norm(d2))
+	}
 }
 
 // paymentContract : les paiements repérés (passe dédiée après le tri) et

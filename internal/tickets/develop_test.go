@@ -43,6 +43,15 @@ type fakeWorkspace struct {
 	diff      string
 	commits   []string
 	discarded []string
+	conflicts []string // rendus par MergeBase
+	merges    int
+}
+
+func (w *fakeWorkspace) MergeBase(ctx context.Context, dir string) ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.merges++
+	return w.conflicts, nil
 }
 
 func (w *fakeWorkspace) Prepare(ctx context.Context, id string) (string, error) {
@@ -111,7 +120,8 @@ func TestManager_ApprovePlanDevelopsVerifiesAndSubmitsDiff(t *testing.T) {
 	if review.Diff != "+\tSince string" || review.Branch != "ticket/"+tk.ID || !strings.Contains(review.Report, "ok  tous les paquets") {
 		t.Errorf("review ticket: diff %q branch %q report %q", review.Diff, review.Branch, review.Report)
 	}
-	if len(ws.commits) != 1 || !strings.Contains(ws.commits[0], "Filtre par date") || !strings.Contains(ws.commits[0], "Ajout de ListQuery.Since") {
+	last := ws.commits[len(ws.commits)-1] // après l'enregistrement du travail déjà présent
+	if !strings.HasPrefix(last, "Ticket ") || !strings.Contains(last, "Filtre par date") || !strings.Contains(last, "Ajout de ListQuery.Since") {
 		t.Errorf("commits = %v", ws.commits)
 	}
 	req := dev.Requests()[0]

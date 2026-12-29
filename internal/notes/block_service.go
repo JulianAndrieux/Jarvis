@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
@@ -11,21 +13,26 @@ import (
 
 // Les opérations de l'interface sur les boîtes d'une note.
 
-// editBlocks charge la note, normalise ses boîtes (BlocksOf : une note
-// d'avant les boîtes devient une boîte), applique fn, puis réécrit
-// Blocks, Body (dérivé) et UpdatedAt. Seul endroit qui écrit les boîtes
-// — Body en dépend, un second chemin le laisserait décrocher.
-func (s *Service) editBlocks(ctx context.Context, noteID string, fn func([]Block) ([]Block, error)) (Note, error) {
+// editNote charge la note, normalise ses boîtes (BlocksOf : une note
+// d'avant les boîtes devient une boîte), applique fn, puis réécrit la note
+// avec Body (dérivé des boîtes) et UpdatedAt. wantVersion >= 0 exige que
+// la note soit encore à cette version (sinon *Conflict, rien d'écrit) ;
+// -1 écrit sur la version qu'elle vient de lire. Seul endroit qui écrit
+// les boîtes — Body en dépend, un second chemin le laisserait décrocher.
+func (s *Service) editNote(ctx context.Context, noteID string, wantVersion int, fn func(*Note) error) (Note, error) {
 	n, err := s.note(ctx, noteID)
 	if err != nil {
 		return Note{}, err
 	}
-	blocks, err := fn(BlocksOf(n))
-	if err != nil {
-		return Note{}, err
+	if wantVersion >= 0 && n.Version != wantVersion {
+		return Note{}, &Conflict{Current: n}
 	}
 	before := n
-	n.Blocks, n.Body, n.UpdatedAt = blocks, JoinBlocks(blocks), s.now()
+	n.Blocks = BlocksOf(n)
+	if err := fn(&n); err != nil {
+		return Note{}, err
+	}
+	n.Body, n.UpdatedAt = JoinBlocks(n.Blocks), s.now()
 	if err := s.db(ctx).UpdateNote(ctx, n); err != nil {
 		if errors.Is(err, ErrConflict) {
 			if current, ok, gerr := s.db(ctx).GetNote(ctx, n.ID); gerr == nil && ok {
@@ -39,10 +46,119 @@ func (s *Service) editBlocks(ctx context.Context, noteID string, fn func([]Block
 	// Body est journalisé plutôt que Blocks : c'est le texte, lisible dans
 	// l'onglet Activité ; Blocks, lui, voyage dans le changeset (noteFields)
 	// parce que c'est lui qui porte vraiment l'état.
-	if op, ok := setOp(noteOp(n, "body", changes.Set), before.Body, n.Body); ok {
-		s.Changes.Record(ctx, op)
+	var ops []changes.Op
+	for _, c := range []struct {
+		field         string
+		before, after any
+	}{
+		{"title", before.Title, n.Title},
+		{"body", before.Body, n.Body},
+	} {
+		if op, ok := setOp(noteOp(n, c.field, changes.Set), c.before, c.after); ok {
+			ops = append(ops, op)
+		}
 	}
+	s.Changes.Record(ctx, ops...)
 	return n, nil
+}
+
+// editBlocks : editNote réduit aux boîtes, sur la version lue.
+func (s *Service) editBlocks(ctx context.Context, noteID string, fn func([]Block) ([]Block, error)) (Note, error) {
+	return s.editNote(ctx, noteID, -1, func(n *Note) error {
+		blocks, err := fn(n.Blocks)
+		if err != nil {
+			return err
+		}
+		n.Blocks = blocks
+		return nil
+	})
+}
+
+// SaveNoteText enregistre le titre et le texte d'une note (page Notes) en
+// exigeant que rien n'ait changé depuis la version affichée (sinon
+// *Conflict portant l'état courant, et aucune tâche créée). Le texte
+// remplace celui des boîtes actives, réunies en une seule (SetNoteText) ;
+// ses lignes « ^ » deviennent des tâches (syncCaretTasks).
+func (s *Service) SaveNoteText(ctx context.Context, id string, version int, title, text string) (Note, error) {
+	_, err := s.editNote(ctx, id, version, func(n *Note) error {
+		if n.Title = strings.TrimSpace(title); n.Title == "" {
+			n.Title = untitled
+		}
+		blocks, err := SetNoteText(n.Blocks, text, s.now())
+		n.Blocks = blocks
+		return err
+	})
+	if err != nil {
+		return Note{}, err
+	}
+	serr := s.syncCaretTasks(ctx, id)
+	n, err := s.note(ctx, id)
+	if err != nil {
+		return Note{}, err
+	}
+	return n, serr
+}
+
+// syncCaretTasks crée une tâche pour chaque ligne « ^ » des boîtes actives
+// qui n'en a pas encore (saisie rapide : échéance et priorité lues en fin
+// de ligne), liée à la note, et mémorise le lien sur la boîte. Le lien
+// d'une ligne disparue est oublié, mais sa tâche n'est jamais supprimée.
+// Rien n'est écrit quand rien n'a changé. Une création en échec est
+// retentée au prochain enregistrement ; son erreur est rendue après
+// l'écriture des liens obtenus.
+func (s *Service) syncCaretTasks(ctx context.Context, noteID string) error {
+	n, err := s.note(ctx, noteID)
+	if err != nil {
+		return err
+	}
+	links := map[string][]CaretTask{} // par identifiant de boîte
+	changed := false
+	var firstErr error
+	for _, b := range BlocksOf(n) {
+		if b.Archived {
+			continue
+		}
+		known := map[string]string{}
+		for _, ct := range b.CaretTasks {
+			if _, dup := known[ct.Line]; !dup {
+				known[ct.Line] = ct.TaskID
+			}
+		}
+		var out []CaretTask
+		for _, line := range CaretLines(b.Text) {
+			if id, ok := known[line]; ok {
+				out = append(out, CaretTask{Line: line, TaskID: id})
+				continue
+			}
+			t, err := s.AddTask(ctx, line, noteID, "")
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			out = append(out, CaretTask{Line: line, TaskID: t.ID})
+		}
+		if !slices.Equal(out, b.CaretTasks) {
+			changed = true
+		}
+		links[b.ID] = out
+	}
+	if !changed {
+		return firstErr
+	}
+	_, err = s.editBlocks(ctx, noteID, func(blocks []Block) ([]Block, error) {
+		for i := range blocks {
+			if l, ok := links[blocks[i].ID]; ok {
+				blocks[i].CaretTasks = l
+			}
+		}
+		return blocks, nil
+	})
+	if err != nil {
+		return err
+	}
+	return firstErr
 }
 
 // block : la boîte blockID de la note, avec sa position.
@@ -90,7 +206,12 @@ func (s *Service) SaveBlock(ctx context.Context, noteID, blockID, text, tags str
 		saved = blocks[i]
 		return blocks, nil
 	})
-	return saved, err
+	if err != nil {
+		return Block{}, err
+	}
+	// Les lignes « ^ » deviennent des tâches, quel que soit le chemin
+	// d'écriture (l'assistant ajoute à une note par ici).
+	return saved, s.syncCaretTasks(ctx, noteID)
 }
 
 // MoveBlock échange la boîte avec sa voisine ; aux bornes, ne fait rien.

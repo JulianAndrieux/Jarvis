@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
 
 // Request : une session de Claude Code.
@@ -43,6 +44,10 @@ type Request struct {
 	// NoBuiltins retire tous les outils intégrés (fichiers, terminal,
 	// web) : ne restent que ceux des serveurs de MCPConfig.
 	NoBuiltins bool
+	// BuiltinTools : avec NoBuiltins, les seuls outils intégrés gardés
+	// (l'assistant avec le web autorisé : WebSearch, WebFetch). Vide :
+	// aucun.
+	BuiltinTools []string
 	// MCPConfig : fichier de configuration des serveurs d'outils offerts
 	// à cette session ("" : aucun).
 	MCPConfig string
@@ -67,6 +72,27 @@ type CLI struct {
 	Model  string // "" : le modèle par défaut de Claude Code
 	// Timeout : durée maximale d'une session (0 : 1 h).
 	Timeout time.Duration
+	// Now : l'horloge (nil : time.Now) — pour l'heure de remise à zéro.
+	Now func() time.Time
+	// Limits, si non-nil, note la pause quand Claude atteint sa limite
+	// d'usage (barre latérale, page Assistant, relève des tickets).
+	Limits *usagelimit.Tracker
+}
+
+func (c CLI) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// limited : une limite d'usage reconnue est rendue typée et notée.
+func (c CLI) limited(err error, stderr string) error {
+	err = limitError(err, stderr, c.now())
+	if le, ok := usagelimit.As(err); ok {
+		c.Limits.Pause(usagelimit.ResumeAt(le, c.now()))
+	}
+	return err
 }
 
 func (c CLI) args(req Request) []string {
@@ -89,7 +115,7 @@ func (c CLI) args(req Request) []string {
 		"--allowedTools", strings.Join(req.Tools, ","),
 	)
 	if req.NoBuiltins {
-		args = append(args, "--tools", "")
+		args = append(args, "--tools", strings.Join(req.BuiltinTools, ","))
 	}
 	if req.MCPConfig != "" {
 		args = append(args, "--mcp-config", req.MCPConfig)
@@ -141,12 +167,12 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	}
 	if perr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return Result{}, fmt.Errorf("%w — %s", perr, clip(msg, 2000))
+			perr = fmt.Errorf("%w — %s", perr, clip(msg, 2000))
 		}
-		return Result{}, perr
+		return Result{}, c.limited(perr, stderr.String())
 	}
 	if werr != nil {
-		return Result{}, fmt.Errorf("claude code : %w — %s", werr, clip(strings.TrimSpace(stderr.String()), 2000))
+		return Result{}, c.limited(fmt.Errorf("claude code : %w — %s", werr, clip(strings.TrimSpace(stderr.String()), 2000)), stderr.String())
 	}
 	return res, nil
 }
@@ -182,6 +208,7 @@ type block struct {
 func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, error) {
 	br := bufio.NewReader(r)
 	pending := map[string]string{} // appel d'outil -> son résumé
+	lastText := ""                 // le dernier texte de Claude
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -207,6 +234,7 @@ func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, err
 					switch b.Type {
 					case "text":
 						if text := strings.TrimSpace(b.Text); text != "" {
+							lastText = text
 							first, _, _ := strings.Cut(text, "\n")
 							onStep(tickets.AgentStep{Summary: "Claude : " + clip(first, 200), Detail: text})
 						}
@@ -228,7 +256,11 @@ func parse(r io.Reader, dir string, onStep func(tickets.AgentStep)) (Result, err
 				}
 			case "result":
 				if e.IsError || e.Subtype != "success" {
-					return Result{}, fmt.Errorf("claude code : session en échec (%s) %s", e.Subtype, clip(e.Result, 1000))
+					msg := e.Result
+					if strings.TrimSpace(msg) == "" {
+						msg = lastText
+					}
+					return Result{}, fmt.Errorf("claude code : session en échec (%s) %s", e.Subtype, clip(msg, 1000))
 				}
 				return Result{Text: e.Result, Structured: e.Structured, CostUSD: e.Cost, Turns: e.Turns}, nil
 			}
@@ -249,6 +281,8 @@ func toolSummary(name string, input json.RawMessage, dir string) string {
 		Path     string `json:"path"`
 		Pattern  string `json:"pattern"`
 		Command  string `json:"command"`
+		URL      string `json:"url"`   // WebFetch
+		Query    string `json:"query"` // WebSearch
 	}
 	json.Unmarshal(input, &in)
 	// Claude peut écrire le chemin résolu du dossier (macOS : /var ->
@@ -266,6 +300,10 @@ func toolSummary(name string, input json.RawMessage, dir string) string {
 		return p
 	}
 	switch {
+	case in.URL != "":
+		return name + " " + clip(in.URL, 300)
+	case in.Query != "":
+		return name + " « " + clip(in.Query, 300) + " »"
 	case in.Command != "":
 		first, _, _ := strings.Cut(strings.TrimSpace(in.Command), "\n")
 		return name + " : " + clip(first, 200)

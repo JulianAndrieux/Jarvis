@@ -1,0 +1,236 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Ticket « Version iPhone » : Jarvis s'installe sur l'écran d'accueil
+// (application web installable) et se lit sur un écran de téléphone.
+
+var pwaHeadTags = []string{
+	`<link rel="manifest" href="/manifest.webmanifest">`,
+	`<link rel="apple-touch-icon" href="/app-icon/180.png">`,
+	`<meta name="apple-mobile-web-app-capable" content="yes">`,
+	`<meta name="mobile-web-app-capable" content="yes">`,
+	`<meta name="apple-mobile-web-app-title" content="Jarvis">`,
+	`<meta name="apple-mobile-web-app-status-bar-style" content="default">`,
+	`<meta name="theme-color" content="#f7f8fb">`,
+	`viewport-fit=cover`,
+}
+
+func headOf(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, "</head>")
+	if i < 0 {
+		t.Fatal("pas de <head>")
+	}
+	return body[:i]
+}
+
+func TestLayout_PWAMeta(t *testing.T) {
+	s := spacesServer(t)
+	for _, path := range []string{"/notes", "/"} {
+		head := headOf(t, page(t, s, path))
+		for _, want := range pwaHeadTags {
+			if !strings.Contains(head, want) {
+				t.Errorf("%s : %s absent du <head>", path, want)
+			}
+		}
+	}
+}
+
+// L'application installée ouvre d'abord la connexion : l'icône et le mode
+// plein écran doivent y être aussi.
+func TestLayout_LoginPagePWAMeta(t *testing.T) {
+	s, _, _ := newAuthServer(t)
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/login", nil))
+	head := headOf(t, rec.Body.String())
+	for _, want := range pwaHeadTags {
+		if !strings.Contains(head, want) {
+			t.Errorf("/login : %s absent du <head>", want)
+		}
+	}
+}
+
+func mobileTabbar(body string) string {
+	i := strings.Index(body, `<nav class="mobile-tabbar"`)
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(body[i:], "</nav>")
+	return body[i : i+j]
+}
+
+func TestMobileTabs_OnlyInUserSpace(t *testing.T) {
+	s := spacesServer(t)
+	bar := mobileTabbar(page(t, s, "/notes"))
+	if bar == "" {
+		t.Fatal("barre d'onglets mobile absente de l'application")
+	}
+	for _, href := range []string{`href="/"`, `href="/assistant"`, `href="/notes"`, `href="/emails"`, `href="/documents"`} {
+		if !strings.Contains(bar, href) {
+			t.Errorf("onglet %s absent", href)
+		}
+	}
+	if mobileTabbar(page(t, s, "/admin/agents")) != "" {
+		t.Error("l'Admin n'a pas de barre d'onglets mobile")
+	}
+}
+
+func TestMobileTabs_ActiveTab(t *testing.T) {
+	s := spacesServer(t)
+	bar := mobileTabbar(page(t, s, "/emails"))
+	i := strings.Index(bar, `href="/emails"`)
+	if i < 0 {
+		t.Fatal("onglet Emails absent")
+	}
+	end := strings.Index(bar[i:], ">")
+	tag := bar[strings.LastIndex(bar[:i], "<a") : i+end]
+	if !strings.Contains(tag, `class="active"`) || !strings.Contains(tag, `aria-current="page"`) {
+		t.Errorf("l'onglet courant doit être marqué actif : %s", tag)
+	}
+	if strings.Count(bar, `aria-current="page"`) != 1 {
+		t.Error("un seul onglet actif")
+	}
+}
+
+func TestMobileTabs_MoreOpensFullNav(t *testing.T) {
+	s := spacesServer(t)
+	bar := mobileTabbar(page(t, s, "/tickets"))
+	i := strings.Index(bar, `href="#app-nav"`)
+	if i < 0 {
+		t.Fatal("bouton « Plus » vers la barre des sections absent")
+	}
+	tag := bar[strings.LastIndex(bar[:i], "<a"):]
+	tag = tag[:strings.Index(tag, ">")]
+	if !strings.Contains(tag, `class="active"`) {
+		t.Errorf("sur Tickets, « Plus » est l'onglet actif : %s", tag)
+	}
+}
+
+func TestMobileTabs_CSSOnlyOnSmallScreens(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	if !strings.Contains(body, ".mobile-tabbar { display: none; }") {
+		t.Error("hors petit écran, la barre d'onglets mobile est masquée")
+	}
+	if !strings.Contains(body, "@media (max-width: 700px)") || !strings.Contains(body, "env(safe-area-inset-bottom)") {
+		t.Error("règles mobiles (700 px, marges de sécurité de l'iPhone) attendues")
+	}
+	if !strings.Contains(body, "input, select, textarea { font-size: 16px; }") {
+		t.Error("champs à 16 px sur mobile : sinon iOS zoome à chaque saisie")
+	}
+}
+
+func TestLayout_SidebarDrawerMarkup(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	for _, want := range []string{
+		`<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>`,
+		`sidebar-open`, `matchMedia("(max-width: 1000px)")`, `html.sidebar-open .sidebar {`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("tiroir de la barre latérale : %s absent", want)
+		}
+	}
+	if strings.Contains(body, "@media (max-width: 1000px) { .sidebar { display: none; } }") {
+		t.Error("l'ancienne règle masquait la barre sans recours sur petit écran")
+	}
+}
+
+func TestLayout_SidebarHiddenPreferenceUnchanged(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	for _, want := range []string{`localStorage.setItem("jarvis.sidebarHidden"`, `localStorage.getItem("jarvis.sidebarHidden")`, `toggle("sidebar-hidden")`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("préférence du bureau : %s absent", want)
+		}
+	}
+}
+
+func TestManifest_ServedWithoutSession(t *testing.T) {
+	s, _, _ := newAuthServer(t)
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/manifest.webmanifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, veut 200 sans session", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	raw := map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("manifeste illisible : %v", err)
+	}
+	str := func(k string) string { v, _ := raw[k].(string); return v }
+	for k, want := range map[string]string{
+		"name": "Jarvis", "short_name": "Jarvis", "start_url": "/", "scope": "/", "display": "standalone",
+		"background_color": "#f7f8fb", "theme_color": "#f7f8fb", "lang": "fr",
+	} {
+		if str(k) != want {
+			t.Errorf("%s = %q, veut %q", k, str(k), want)
+		}
+	}
+	icons, _ := raw["icons"].([]any)
+	sizes, maskable := map[string]bool{}, false
+	for _, ic := range icons {
+		m, _ := ic.(map[string]any)
+		if m["type"] != "image/png" {
+			t.Errorf("icône %v : PNG attendu", m)
+		}
+		sizes[m["sizes"].(string)] = true
+		if p, _ := m["purpose"].(string); strings.Contains(p, "maskable") {
+			maskable = true
+		}
+	}
+	if !sizes["192x192"] || !sizes["512x512"] || !maskable {
+		t.Errorf("icônes 192 et 512 (dont une maskable) attendues : %v", icons)
+	}
+}
+
+func TestAppIcon_ServedWithoutSession(t *testing.T) {
+	s, _, _ := newAuthServer(t)
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/app-icon/180.png", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d, veut 200 sans session (iOS va chercher l'icône sans cookie)", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=86400" {
+		t.Errorf("Cache-Control = %q", cc)
+	}
+	img, err := png.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil || img.Bounds().Dx() != 180 {
+		t.Errorf("PNG de 180 px attendu : %v", err)
+	}
+}
+
+func TestAppIcon_UnknownSize404(t *testing.T) {
+	s, _, _ := newAuthServer(t)
+	for _, p := range []string{"/app-icon/181.png", "/app-icon/abc.png", "/app-icon/180", "/app-icon/2048.png"} {
+		rec := httptest.NewRecorder()
+		s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090"+p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s : code %d, veut 404 (liste blanche des tailles)", p, rec.Code)
+		}
+	}
+}
+
+func TestAppIcon_RenderedOnce(t *testing.T) {
+	s := spacesServer(t)
+	get := func() []byte {
+		rec := httptest.NewRecorder()
+		s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/app-icon/512.png", nil))
+		return rec.Body.Bytes()
+	}
+	a, b := get(), get()
+	if len(a) == 0 || !bytes.Equal(a, b) {
+		t.Error("deux requêtes doivent rendre les mêmes octets")
+	}
+}

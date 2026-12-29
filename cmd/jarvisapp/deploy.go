@@ -88,6 +88,8 @@ func smokeArgs(current []string, addr, jobsCollection, ticketsCollection string)
 		"models-file": "",
 		// Jalon 41 : ni relève des tickets, ni Claude Code en essai.
 		"ticket-pickup": "0",
+		// Ni relance automatique des tickets en échec.
+		"ticket-auto-retry": "0",
 	}))
 }
 

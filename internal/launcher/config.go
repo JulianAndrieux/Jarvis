@@ -52,6 +52,11 @@ type Config struct {
 	CodePort       int    `json:"code_port,omitempty"`
 	ModelsFile     string `json:"models_file,omitempty"`
 
+	// PublicURL : adresse HTTPS par laquelle jarvisapp est aussi atteint,
+	// derrière un proxy TLS local (Tailscale Serve — accès depuis
+	// l'iPhone, cf. docs/iphone.md). Vide : rien n'est exposé.
+	PublicURL string `json:"public_url,omitempty"`
+
 	MongoURI        string `json:"mongo_uri"`
 	MongoDB         string `json:"mongo_db"`
 	MongoCollection string `json:"mongo_collection"`

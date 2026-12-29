@@ -151,6 +151,7 @@ templ EmailPage(v MailView) {
 				<dt>Date</dt>
 				<dd>{ v.Date }</dd>
 			</dl>
+			@ProjectsSlot("email", v.Mail.ID, "/emails/"+v.Mail.ID)
 			<div class="card mail-triage">
 				<div class="agent-card-head">
 					<span class={ categoryChip(v.Mail.Triage.Category) }>{ mail.CategoryLabel(v.Mail.Triage.Category) }</span>
@@ -208,6 +209,9 @@ templ EmailPage(v MailView) {
 			<form method="post" action={ templ.SafeURL("/emails/" + v.Mail.ID + "/note") }>
 				<button type="submit">+ Note sur cet email</button>
 			</form>
+			if v.CanDraft || len(v.Drafts) > 0 {
+				@mailDrafts(v)
+			}
 			if len(v.Attachments) > 0 {
 				<div class="section-title">Pièces jointes</div>
 				<ul class="task-list">
@@ -234,6 +238,45 @@ templ EmailPage(v MailView) {
 			<pre class="card mail-body">{ v.Mail.Text }</pre>
 		</div>
 	}
+}
+
+// mailDrafts : préparer une réponse (par l'assistant) et les brouillons
+// déjà préparés. Jarvis dépose le brouillon dans la boîte, ne l'envoie
+// jamais.
+templ mailDrafts(v MailView) {
+	<section class="mail-drafts">
+		<div class="section-title">✉ Brouillons de réponse</div>
+		if v.CanDraft {
+			<form method="post" action={ templ.SafeURL("/emails/" + v.Mail.ID + "/draft") }>
+				<textarea name="instruction" rows="2" aria-label="Consigne pour la réponse" placeholder="Consigne facultative : accepter jeudi, demander un devis détaillé…"></textarea>
+				<button type="submit" class="button-primary">✉ Préparer une réponse</button>
+			</form>
+			<p class="muted">L'assistant rédige la réponse et la dépose dans les Brouillons de ta messagerie. Jarvis ne l'envoie jamais : tu la relis et l'envoies toi-même.</p>
+		}
+		for _, d := range v.Drafts {
+			<details class="card mail-draft">
+				<summary>
+					{ d.Date } — { d.Subject }
+					if d.InMailbox {
+						<span class="chip chip-done">dans { d.Mailbox }</span>
+					} else {
+						<span class="chip chip-pay-review">pas déposé</span>
+					}
+					if d.ByAssistant {
+						<span class="chip">🤖 assistant</span>
+					}
+				</summary>
+				if d.Error != "" {
+					<p class="form-error">Dépôt impossible : { d.Error }</p>
+				}
+				<p class="muted">À { d.To }</p>
+				if d.Instruction != "" {
+					<p class="muted">Consigne : { d.Instruction }</p>
+				}
+				<pre class="mail-body">{ d.Text }</pre>
+			</details>
+		}
+	</section>
 }
 
 // paymentBlock : ce qu'il faut pour payer, prêt à recopier dans
@@ -355,6 +398,9 @@ templ EmailSettingsPage(v MailSettingsView) {
 			</form>
 			<div class="card">
 				<p><strong>Gmail</strong> demande un <em>mot de passe d'application</em> (la validation en deux étapes doit être active) : crée-le sur <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>, puis colle les 16 lettres ici.</p>
+				if v.Calendar {
+					<p><a href="/calendar/settings">📅 Agenda</a> : lire tes agendas (adresse iCal secrète) pour la barre latérale et l'assistant.</p>
+				}
 				<p class="muted">Jarvis vérifie la connexion avant d'enregistrer. Le mot de passe reste sur ce Mac (~/.jarvis/mail.json, lisible par toi seul), jamais dans Atlas. Les emails, eux, sont copiés dans Atlas comme les documents ; la boîte est lue sans rien y modifier (aucun email n'est marqué comme lu). Relève toutes les 5 minutes, les 30 derniers jours la première fois.</p>
 			</div>
 		</div>

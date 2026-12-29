@@ -149,13 +149,13 @@ func TestSidebar_FragmentAndLayout(t *testing.T) {
 	jobs.Create(context.Background(), webapp.Job{ID: "bad", Filename: "casse.pdf", Status: webapp.StatusFailed, Err: "boom", CreatedAt: notesNow})
 
 	body := do(s, http.MethodGet, "/sidebar", nil).Body.String()
-	for _, want := range []string{"Cette semaine", "Payer &lt;b&gt;EDF&lt;/b&gt;", "demain", "En cours", "Erreurs à suivre", `href="/documents/bad"`, "boom", `href="/tasks"`} {
+	for _, want := range []string{"Cette semaine", "Payer &lt;b&gt;EDF&lt;/b&gt;", "demain", "En cours", "Erreurs à suivre", `href="/documents/bad"`, "boom", `href="/notes#a-faire"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("sidebar lacks %q", want)
 		}
 	}
 	// Barre présente dans l'application, absente de l'Admin.
-	if !strings.Contains(do(s, http.MethodGet, "/tasks", nil).Body.String(), `hx-get="/sidebar"`) {
+	if !strings.Contains(do(s, http.MethodGet, "/notes", nil).Body.String(), `hx-get="/sidebar"`) {
 		t.Error("user pages do not load the sidebar")
 	}
 	s.model = newCodeTestServer().model

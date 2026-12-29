@@ -2,6 +2,7 @@ package agents
 
 import (
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,11 @@ func TestDefaults_IncludesAssistant(t *testing.T) {
 		// envoie ce qu'il lit à Anthropic.
 		if !strings.Contains(d.Model, "local") || !strings.Contains(d.Role, "seulement avec Claude") {
 			t.Errorf("modèle = %q, rôle = %q", d.Model, d.Role)
+		}
+		// Préférences (ticket « retenir mes préférences ») : l'outil qui les
+		// propose, et ce que le code ajoute.
+		if !slices.Contains(d.Tools, "propose_preference") || !strings.Contains(d.Appended, "préférences retenues") {
+			t.Errorf("préférences : outils %v, ajouté %q", d.Tools, d.Appended)
 		}
 		if len(d.Placeholders) != 1 || d.Placeholders[0].Name != "date" {
 			t.Errorf("repères = %+v", d.Placeholders)

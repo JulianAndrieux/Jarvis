@@ -33,6 +33,7 @@ func (s *Server) emailRoutes(r chi.Router) {
 	r.Post("/emails/{id}/retriage", s.handleEmailRetriage)
 	r.Post("/emails/{id}/task", s.handleEmailTask)
 	r.Post("/emails/{id}/note", s.handleEmailNote)
+	r.Post("/emails/{id}/draft", s.handleEmailDraft)
 	r.Get("/emails/{id}/attachments/{index}", s.handleEmailAttachment)
 	r.Post("/emails/{id}/attachments/{index}/import", s.handleEmailAttachmentImport)
 }
@@ -178,7 +179,7 @@ func (s *Server) handleEmailSettings(w http.ResponseWriter, r *http.Request) {
 		c.Host = mail.DefaultHost
 	}
 	// Le mot de passe enregistré n'est jamais renvoyé à la page.
-	renderPage(w, r, http.StatusOK, templates.EmailSettingsPage(templates.MailSettingsView{Host: c.Host, User: c.User, Configured: ok}), "email settings")
+	renderPage(w, r, http.StatusOK, templates.EmailSettingsPage(templates.MailSettingsView{Host: c.Host, User: c.User, Configured: ok, Calendar: s.calendarLink(r)}), "email settings")
 }
 
 func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +193,7 @@ func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request)
 		c.Password = saved.Password
 	}
 	if err := s.Mail.Configure(r.Context(), c); err != nil {
-		v := templates.MailSettingsView{Host: c.Normalize().Host, User: c.User, Configured: ok, Error: err.Error()}
+		v := templates.MailSettingsView{Host: c.Normalize().Host, User: c.User, Configured: ok, Error: err.Error(), Calendar: s.calendarLink(r)}
 		renderPage(w, r, http.StatusUnprocessableEntity, templates.EmailSettingsPage(v), "email settings")
 		return
 	}
@@ -233,6 +234,15 @@ func (s *Server) handleEmail(w http.ResponseWriter, r *http.Request) {
 		v.TaskInput = mail.PaymentTaskInput(m)
 	}
 	v.Payment = paymentView(m)
+	v.CanDraft = s.Assistant != nil && s.Mail.ConnectDrafts != nil && m.From.Email != "" && !mail.AutomatedSender(m.From.Email)
+	for i := len(m.Drafts) - 1; i >= 0; i-- {
+		d := m.Drafts[i]
+		v.Drafts = append(v.Drafts, templates.MailDraftView{
+			Date: d.CreatedAt.Local().Format("02/01/2006 15:04"), To: d.To.String(), Subject: d.Subject,
+			Text: d.Text, Instruction: d.Instruction, Mailbox: d.Mailbox, InMailbox: d.InMailbox,
+			Error: d.Error, ByAssistant: d.By != "",
+		})
+	}
 	var docIDs []string
 	for _, a := range m.Attachments {
 		if a.DocID != "" {
@@ -333,6 +343,43 @@ func (s *Server) handleEmailTask(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/emails/"+m.ID, http.StatusSeeOther)
 }
 
+// handleEmailDraft confie la réponse à l'assistant : une conversation
+// s'ouvre sur une question écrite par Jarvis, et l'assistant dépose le
+// brouillon (draft_email_reply). Rien n'est jamais envoyé.
+func (s *Server) handleEmailDraft(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.email(w, r)
+	if !ok || !s.assistantEnabled(w, r) {
+		return
+	}
+	conv, err := s.Assistant.Start(r.Context(), draftQuestion(m, r.FormValue("instruction")))
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/assistant/"+conv.ID, http.StatusSeeOther)
+}
+
+// maxDraftInstruction : la consigne de l'utilisateur, au plus.
+const maxDraftInstruction = 2000
+
+// draftQuestion : la question posée à l'assistant pour préparer une
+// réponse. Sa première ligne donne le titre de la conversation.
+func draftQuestion(m mail.Mail, instruction string) string {
+	instruction = strings.TrimSpace(instruction)
+	if r := []rune(instruction); len(r) > maxDraftInstruction {
+		instruction = string(r[:maxDraftInstruction])
+	}
+	if instruction == "" {
+		instruction = "propose une réponse adaptée"
+	}
+	subject := strings.TrimSpace(m.Subject)
+	if subject == "" {
+		subject = "(sans objet)"
+	}
+	return fmt.Sprintf("Réponse à « %s »\n\nPrépare une réponse à l'email « %s » de %s (id %s) : lis-le avec read_email, puis dépose le brouillon avec draft_email_reply. Consigne : %s.",
+		subject, subject, m.From, m.ID, instruction)
+}
+
 // maxQuoted : le texte de l'email recopié dans une note, au plus.
 const maxQuoted = 3000
 
@@ -358,7 +405,7 @@ func (s *Server) handleEmailNote(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/notes/"+n.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/notes?edit="+n.ID+"#note-"+n.ID, http.StatusSeeOther)
 }
 
 // attachment : la pièce jointe de l'URL et son contenu ; false (réponse

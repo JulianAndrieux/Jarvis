@@ -46,7 +46,12 @@ func idempotent(method string) bool {
 // un navigateur (curl, script, test), et la menace traitée ici est une
 // page web. Un programme qui tourne déjà sur la machine a de toute façon
 // mieux à sa disposition. Choix assumé, pas un oubli.
-func Allow(method, secFetchSite, origin, host string, tls bool) (ok bool, reason string) {
+//
+// extra : origines acceptées en plus de la nôtre — l'adresse publique
+// derrière un proxy TLS local (--public-url), où r.TLS vaut nil alors que
+// le navigateur annonce https. Elles ne valent que pour Origin :
+// Sec-Fetch-Site, quand il est là, décide toujours seul.
+func Allow(method, secFetchSite, origin, host string, tls bool, extra []string) (ok bool, reason string) {
 	if idempotent(method) {
 		return true, ""
 	}
@@ -59,6 +64,11 @@ func Allow(method, secFetchSite, origin, host string, tls bool) (ok bool, reason
 	if origin != "" {
 		if origin == ourOrigin(host, tls) {
 			return true, ""
+		}
+		for _, o := range extra {
+			if o != "" && origin == o {
+				return true, ""
+			}
 		}
 		return false, fmt.Sprintf("%s refusé : origine %q, attendue %q", method, origin, ourOrigin(host, tls))
 	}
@@ -77,11 +87,13 @@ func ourOrigin(host string, tls bool) string {
 // page a essayé — ça mérite une trace.
 type Guard struct {
 	Logf func(format string, args ...any)
+	// ExtraOrigins : origines acceptées en plus de la nôtre (cf. Allow).
+	ExtraOrigins []string
 }
 
 func (g Guard) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ok, reason := Allow(r.Method, r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Origin"), r.Host, r.TLS != nil)
+		ok, reason := Allow(r.Method, r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Origin"), r.Host, r.TLS != nil, g.ExtraOrigins)
 		if !ok {
 			if g.Logf != nil {
 				g.Logf("webguard: %s %s : %s", r.Method, r.URL.Path, reason)

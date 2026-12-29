@@ -120,7 +120,10 @@ func (c *LocalConverter) soffice(ctx context.Context, work, src, to, infilter st
 	if profile == "" {
 		profile = filepath.Join(os.TempDir(), "jarvis-libreoffice")
 	}
-	outDir := filepath.Join(work, "out-"+to)
+	// to : une extension, ou « extension:filtre d'export » — le fichier
+	// produit porte l'extension seule.
+	ext := strings.SplitN(to, ":", 2)[0]
+	outDir := filepath.Join(work, "out-"+ext)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, fmt.Errorf("formats: out dir: %w", err)
 	}
@@ -139,7 +142,7 @@ func (c *LocalConverter) soffice(ctx context.Context, work, src, to, infilter st
 	// ("Error: source file could not be loaded") : c'est la présence du
 	// fichier produit qui fait foi.
 	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
-	out := filepath.Join(outDir, base+"."+to)
+	out := filepath.Join(outDir, base+"."+ext)
 	data, err := os.ReadFile(out)
 	if err == nil && len(data) > 0 {
 		return data, nil
@@ -149,9 +152,9 @@ func (c *LocalConverter) soffice(ctx context.Context, work, src, to, infilter st
 	}
 	detail := lastLines(output.String(), 3)
 	if runErr != nil {
-		return nil, fmt.Errorf("formats: libreoffice %s -> %s: %w: %s", filepath.Base(src), to, runErr, detail)
+		return nil, fmt.Errorf("formats: libreoffice %s -> %s: %w: %s", filepath.Base(src), ext, runErr, detail)
 	}
-	return nil, fmt.Errorf("formats: libreoffice produced no %s for %s: %s", to, filepath.Base(src), detail)
+	return nil, fmt.Errorf("formats: libreoffice produced no %s for %s: %s", ext, filepath.Base(src), detail)
 }
 
 // textToPDF met du texte (déjà en UTF-8) en page. L'import "Text
