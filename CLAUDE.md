@@ -155,8 +155,14 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      si la base locale est injoignable au démarrage — les exceptions 2 à 4
      restent donc vraies (les mêmes données sont dans Atlas).
      Installation et restauration : `docs/base-locale.md`.
-<<<<<<< HEAD
-  11. **Agendas (`internal/calendar`, ticket « Agenda ») : Jarvis télécharge
+  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
+     iPhone ») : les pages transitent de la machine vers les appareils du
+     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
+     L'application écoute toujours sur `127.0.0.1`. Le serveur de
+     coordination de Tailscale ne voit que des métadonnées (appareils,
+     clés). **Rien ne change tant que l'option est vide** ; elle est
+     refusée sans authentification. Mise en place : `docs/iphone.md`.
+  12. **Agendas (`internal/calendar`, ticket « Agenda ») : Jarvis télécharge
      les agendas ICS dont l'adresse a été configurée** (GET https seulement,
      toutes les 15 min — par exemple l'« adresse secrète au format iCal »
      d'un agenda Google). Décision explicite de l'utilisateur (ticket
@@ -168,15 +174,6 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      par instance, **visible du seul propriétaire** (barre latérale,
      réglages, fiche d'une tâche, outil de l'assistant).
      `--calendar-config ""` coupe tout.
-=======
-  11. **Accès depuis l'iPhone (`--public-url`, ticket « Version
-     iPhone ») : les pages transitent de la machine vers les appareils du
-     tailnet de l'utilisateur, par le proxy TLS local de Tailscale Serve.**
-     L'application écoute toujours sur `127.0.0.1`. Le serveur de
-     coordination de Tailscale ne voit que des métadonnées (appareils,
-     clés). **Rien ne change tant que l'option est vide** ; elle est
-     refusée sans authentification. Mise en place : `docs/iphone.md`.
->>>>>>> main
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -3770,11 +3767,10 @@ décisions : `docs/plan-multi-environnement.md`.
     offrir moins d'outils au modèle local. Contrat Mongo des réglages avec
     `model` à repasser sur Atlas (`-tags=integration`).
 
-<<<<<<< HEAD
 - **Ticket « Agenda : lire mon agenda (ICS) pour l'assistant et la barre
   latérale » : fait, testé sans réseau, en attente de validation
   utilisateur avec un vrai agenda Google.** Lecture seule, sans OAuth
-  (cf. contraintes, exception 11).
+  (cf. contraintes, exception 12).
   - **`internal/calendar`** (nouveau, bibliothèque standard ; `time/tzdata`
     embarqué pour que les fuseaux se résolvent sans tzdata système) :
     lecture RFC 5545 — lignes repliées (recollées octet par octet : un
@@ -3847,7 +3843,7 @@ décisions : `docs/plan-multi-environnement.md`.
     sans agenda) ; pages (barre latérale réservée au propriétaire et
     échappée, réglages, fiche de tâche). **Non validé** : un vrai agenda
     Google.
-=======
+
 - **Ticket « Assistant : déposer un fichier dans la conversation » : fait,
   testé, en attente de validation utilisateur.** Un fichier se glisse (ou se
   joint par « 📎 Joindre ») dans le champ de question de l'assistant.
@@ -4150,7 +4146,6 @@ décisions : `docs/plan-multi-environnement.md`.
     **Non validé** : le vrai `imap.gmail.com` (APPEND avec identifiants),
     l'attribut `\Drafts` sur un compte Gmail en français, et si Gmail veut
     `\Seen` en plus de `\Draft` pour afficher le brouillon sans gras.
->>>>>>> main
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
