@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -86,6 +87,15 @@ func (s *MongoStore) List(ctx context.Context, status Status) ([]Ticket, error) 
 		return nil, fmt.Errorf("tickets: list: %w", err)
 	}
 	return out, nil
+}
+
+func (s *MongoStore) HasTitlePrefix(ctx context.Context, prefix string) (bool, error) {
+	filter := bson.M{"title": bson.M{"$regex": "^" + regexp.QuoteMeta(prefix)}}
+	n, err := s.Collection.CountDocuments(ctx, filter, options.Count().SetLimit(1))
+	if err != nil {
+		return false, fmt.Errorf("tickets: title prefix: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (s *MongoStore) AppendEvent(ctx context.Context, id string, e Event) error {

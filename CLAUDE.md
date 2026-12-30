@@ -485,7 +485,10 @@ modèle, 1 ou 2 — ticket « Import en masse »), `--calendar-config`
 vide = aucun agenda téléchargé), `--calendar-interval` (15 min — ticket
 « Agenda »), `--notifications` (défaut vrai ; false = aucune notification),
 `--notifications-collection` et `--notification-settings-collection`
-(défauts `notifications`/`notification_settings` — ticket « Notifications »).
+(défauts `notifications`/`notification_settings` — ticket « Notifications »),
+`--audit-tickets` (défaut vrai ; false = aucun ticket d'audit créé) et
+`--audit-doc` (`docs/audit-securite-qualite.md` — ticket « Sécurité et
+qualité »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -4232,8 +4235,8 @@ décisions : `docs/plan-multi-environnement.md`.
   `internal/projectinfo/docs_norm_test.go` : **un nouveau paquet de `cmd/`
   ou `internal/` doit être ajouté au document d'architecture**, et chaque
   constat de l'audit garde gravité, emplacement existant, constat,
-  recommandation et sa ligne de synthèse (un constat corrigé se retire
-  avec sa correction). Priorités, tickets à créer : contrôle de l'en-tête
+  recommandation et sa ligne de synthèse (un constat corrigé est marqué
+  « (corrigé) », sa section reste — cf. ticket « Sécurité et qualité »). Priorités, tickets à créer : contrôle de l'en-tête
   `Host` et en-têtes anti-encadrement (SEC-01/02), environnement minimal
   pour Claude Code (SEC-03), pas de déploiement automatique sans
   authentification (SEC-05). Corrigé au passage : un test intermittent de
@@ -4680,6 +4683,45 @@ décisions : `docs/plan-multi-environnement.md`.
     avec `--availability-file=` (test de garde).
   - **Non validé** : les vrais compteurs de la machine (fixtures écrites au
     format du noyau), un vrai `nvidia-smi`, `$collStats` sur Atlas.
+
+- **Ticket « Sécurité et qualité » : un ticket par point de l'audit, créés
+  et lancés par Jarvis : fait, testé sans modèle.** L'agent n'a pas accès
+  à la base des tickets (exception 5) : c'est Jarvis qui les crée, au
+  démarrage suivant le déploiement.
+  - `projectinfo.ParseAuditPlan` lit « ## Plan de remédiation » de
+    `docs/audit-securite-qualite.md` : **20 lignes, donc 20 tickets**
+    (titre « Audit NN — titre [constats] », besoin = contexte et corps de
+    chaque constat cité, critères = ceux du plan + TDD, constat **marqué
+    « (corrigé) » sans retirer sa section ni la ligne du plan**, entrée
+    CLAUDE.md). Retirer des sections aurait cassé la norme (nombre minimum
+    de constats) et vidé le besoin des tickets suivants. Un constat cité
+    mais absent du document est signalé dans le besoin comme « reste à
+    faire ». SEC-08 (choix gardé) et QUA-11 (corrigé) n'ont pas de ligne,
+    donc pas de ticket.
+  - `tickets.Manager.Seed` : **idempotent par la clé « Audit NN — » du
+    titre**, tous statuts confondus — un ticket annulé ou déployé n'est
+    jamais recréé ; un redémarrage ne duplique rien. L'existence est
+    vérifiée par `Store.HasTitlePrefix` (préfixe littéral, sans borne ;
+    `List` s'arrête à 500 tickets et aurait fait recréer les plus anciens).
+    Une erreur de création (Atlas injoignable) est journalisée sans bloquer
+    le démarrage, la suite est créée au démarrage suivant ; un lancement
+    impossible n'arrête pas la création (le ticket reste brouillon, la
+    relève le prendra). Chaque ticket est lancé
+    (`StartAnalysis`) : le premier part en analyse, les autres attendent
+    « en file » dans l'ordre du plan. Appelé avant la relève.
+  - `--audit-tickets` (défaut vrai), `--audit-doc` ; coupé dans l'essai à
+    blanc et la relecture visuelle (test de garde). **Règle : ne jamais
+    renuméroter le plan** (une ligne renumérotée créerait un doublon) ;
+    une ligne ajoutée à la fin crée un ticket au démarrage suivant.
+  - **Limites assumées** : 20 tickets confiés à Claude, payants, l'un
+    après l'autre (des jours, avec relances et pauses) — annuler un ticket
+    le retire pour de bon. Les points 13 (Atlas réel), 14 (recette) et 15
+    (bac à sable) demandent la machine ou un humain : ils risquent de finir
+    en échec. **Le point 4 (SEC-05), une fois déployé sans `oauth.json`,
+    coupe le déploiement automatique** : les tickets suivants attendront
+    une validation, contrairement au mode « sans relecture » du 29/12 —
+    voulu par l'audit. Plusieurs points touchent `main.go`/`server.go` et
+    le document d'audit : conflits possibles, intégrés au développement.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

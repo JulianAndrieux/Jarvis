@@ -167,6 +167,8 @@ func main() {
 	ticketAgent := flag.String("ticket-default-agent", "claude", "Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable)")
 	ticketAutopilot := flag.Bool("ticket-autopilot", true, "Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il est en échec, puis relancé)")
 	ticketAutoPush := flag.Bool("ticket-auto-push", true, "Pousser main vers GitHub après chaque ticket déployé (jamais de push forcé)")
+	auditTickets := flag.Bool("audit-tickets", true, "Au démarrage, créer et lancer un ticket par ligne du plan de remédiation de l'audit (une seule fois par ligne)")
+	auditDoc := flag.String("audit-doc", projectinfo.AuditPath, "Document d'audit sécurité et qualité, relatif à la racine du module")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
 	ticketAutoRetry := flag.Int("ticket-auto-retry", 2, "Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand un nouveau plan est proposé) ; 0 = désactivées")
 	ticketRetryDelay := flag.Duration("ticket-retry-delay", 10*time.Minute, "Délai avant la relance automatique d'un ticket en échec, doublé à chaque relance")
@@ -1137,6 +1139,19 @@ func main() {
 		log.Printf("jarvisapp: tickets orphelins : %v", err)
 	} else if n > 0 {
 		log.Printf("jarvisapp: %d ticket(s) en cours au redémarrage (échec, revue ou déploiement repris : voir leur fil)", n)
+	}
+	if *auditTickets {
+		// Avant la relève : elle ne doit pas prendre un brouillon en cours
+		// de création.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		res, err := seedAuditTickets(ctx, ticketManager, filepath.Join(dir, *auditDoc))
+		cancel()
+		if len(res.Created) > 0 {
+			log.Printf("jarvisapp: tickets de l'audit : %d créé(s) (%d non lancé(s), laissés à la relève), %d déjà présent(s)", len(res.Created), len(res.NotStarted), len(res.Skipped))
+		}
+		if err != nil {
+			log.Printf("jarvisapp: tickets de l'audit : %v", err)
+		}
 	}
 	if scheduler != nil {
 		// Le premier passage rattrape ce qui a été manqué pendant l'arrêt

@@ -120,3 +120,39 @@ func TestFakeStore_PauseContract(t *testing.T) {
 func TestFakeStore_DeployStartedContract(t *testing.T) {
 	testStoreDeployStarted(t, NewFakeStore(), "t-deploy")
 }
+
+// testStoreHasTitlePrefix : contrat commun Fake/Mongo de la recherche par
+// début de titre (création idempotente des tickets d'audit) — sans borne,
+// tous statuts confondus, préfixe pris littéralement.
+func testStoreHasTitlePrefix(t *testing.T, s Store, prefix string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now()
+	id := "prefix-" + now.Format("150405.000000")
+	if err := s.Create(ctx, Ticket{ID: id, Title: prefix + " 10 — dix (a.b)", Status: Cancelled, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Delete(ctx, id)
+	for p, want := range map[string]bool{
+		prefix + " 10 —":           true,
+		prefix + " 10 — d":         true,
+		prefix + " 1 —":            false,
+		prefix + " 1":              true,
+		prefix + " 10 — dix (a.b)": true,
+		prefix + " 10 — dix (a.c)": false,
+		prefix + " 10 — dix (a?b)": false,
+		"dix":                      false,
+	} {
+		got, err := s.HasTitlePrefix(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("HasTitlePrefix(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestFakeStore_HasTitlePrefixContract(t *testing.T) {
+	testStoreHasTitlePrefix(t, NewFakeStore(), "Contrat")
+}

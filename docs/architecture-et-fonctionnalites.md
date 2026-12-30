@@ -158,7 +158,7 @@ jetables.
 | `internal/testrunner` | Exécution de `go test -json` et agrégation |
 | `internal/highlight` | Coloration Go aux couleurs de VS Code |
 | `internal/diagram` | Diagramme du modèle de données (SVG) |
-| `internal/projectinfo` | Page Architecture : CLAUDE.md, commits, sondes de l'infrastructure, Markdown échappé ; normes de la documentation |
+| `internal/projectinfo` | Page Architecture : CLAUDE.md, commits, sondes de l'infrastructure, Markdown échappé ; normes de la documentation ; lit aussi le plan de remédiation de l'audit |
 
 **Marchés et actualités**
 
@@ -326,6 +326,10 @@ pause Claude.
 - **Agents** : Claude Code (défaut) ou modèle local, choix par ticket.
   L'analyse lit un instantané git de main ; le développement et la
   relecture la copie de travail du ticket (branche `ticket/<id>`).
+- **Tickets de l'audit** : au démarrage, Jarvis crée et lance un ticket
+  par ligne du plan de remédiation de `docs/audit-securite-qualite.md`
+  (titre « Audit NN — … [constats] »), une seule fois par ligne, même si le
+  ticket a été annulé ; `--audit-tickets=false` coupe la création.
 - **Un ticket à la fois** : un ticket entamé tient la file jusqu'à être
   déployé, en échec ou annulé ; les autres attendent « en file ».
 - **Vérification par Jarvis** (le modèle ne se juge pas) : `templ

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -55,6 +56,17 @@ func (s *FakeStore) List(ctx context.Context, status Status) ([]Ticket, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (s *FakeStore) HasTitlePrefix(ctx context.Context, prefix string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tickets {
+		if strings.HasPrefix(t.Title, prefix) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *FakeStore) AppendEvent(ctx context.Context, id string, e Event) error {

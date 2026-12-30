@@ -279,6 +279,10 @@ type Store interface {
 	// SetDeployStarted : écriture ciblée de DeployStartedAt ; at nul
 	// l'efface. Erreur si le ticket n'existe pas.
 	SetDeployStarted(ctx context.Context, id string, at time.Time) error
+	// HasTitlePrefix : vrai si un ticket, quel que soit son statut, a un
+	// titre qui commence par prefix (pris littéralement). Sans borne,
+	// contrairement à List.
+	HasTitlePrefix(ctx context.Context, prefix string) (bool, error)
 	Delete(ctx context.Context, id string) error
 }
 

@@ -50,6 +50,9 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Jamais de push vers GitHub depuis une instance de contrôle.
 	overrides["ticket-auto-push"] = "false"
+	// Ni création ni lancement des tickets de l'audit (ticket « Sécurité et
+	// qualité »).
+	overrides["audit-tickets"] = "false"
 	overrides["mail-config"] = ""
 	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
 	// de contrôle.

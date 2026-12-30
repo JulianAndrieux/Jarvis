@@ -10,8 +10,9 @@ Ce document est gardé par une norme
 un emplacement qui existe, un constat et une recommandation, et figure dans
 la synthèse. Les numéros de ligne cités sont ceux du commit audité ; ils
 dériveront, seul le fichier est vérifié par le test. Quand un constat est
-corrigé, le retirer (ou le marquer « corrigé » dans son titre et sa
-synthèse) dans le même ticket que la correction.
+corrigé, le marquer « (corrigé) » dans son titre et sa synthèse, dans le
+même ticket que la correction, sans retirer sa section : la norme compte
+les constats et les tickets d'audit les lisent.
 
 Par prudence (le dépôt est poussé sur GitHub), les faiblesses sont décrites
 sans recette d'exploitation, et ce document ne contient ni secret, ni
@@ -489,7 +490,9 @@ position des éléments triés sur une date égale. Effort S.
 ## Plan de remédiation
 
 Chaque ligne est un titre de ticket prêt à créer, avec ses critères
-d'acceptation.
+d'acceptation. Jarvis crée et lance au démarrage un ticket par ligne (clé
+« Audit NN » dans le titre, une seule fois) : ne jamais renuméroter ces
+lignes, en ajouter seulement à la fin.
 
 **Vague 1 — immédiat**
 

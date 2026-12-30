@@ -119,3 +119,9 @@ func TestMongoStore_DeployStartedContract(t *testing.T) {
 	defer s.Delete(context.Background(), id)
 	testStoreDeployStarted(t, s, id)
 }
+
+// La recherche par début de titre : même contrat que la FakeStore.
+func TestMongoStore_HasTitlePrefixContract(t *testing.T) {
+	s := newTestMongoStore(t)
+	testStoreHasTitlePrefix(t, s, "Test préfixe "+time.Now().Format("150405.000000"))
+}
