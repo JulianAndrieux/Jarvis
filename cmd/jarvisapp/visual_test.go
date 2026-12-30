@@ -82,9 +82,11 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				"--accounts-prefix", "accounts_",
 				"--mail-config", "/Users/julian/.jarvis/mail.json",
 				"--calendar-config", "/Users/julian/.jarvis/calendar.json",
+				"--availability-file", "/Users/julian/.jarvis/availability.json",
 			}, "127.0.0.1:9999", "jobs", "tickets")
 			joined := strings.Join(got, " ")
 			for _, forbidden := range []string{
+				"/Users/julian/.jarvis/availability.json",
 				"/Users/julian/.jarvis/oauth.json",
 				"/Users/julian/.jarvis/mail.json",
 				"/Users/julian/.jarvis/calendar.json",
@@ -99,7 +101,8 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				"changeset_check",
 				"accounts_check_",
 				"emails_check",
-				"--calendar-config=", // vidé : aucun agenda téléchargé
+				"--calendar-config=",   // vidé : aucun agenda téléchargé
+				"--availability-file=", // vidé : la disponibilité réelle n'est pas faussée
 			} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("les options doivent contenir %q :\n%s", want, joined)

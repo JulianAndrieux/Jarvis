@@ -6,7 +6,7 @@ package templates
 // l'ergonomie ».
 var adminPages = map[string]bool{
 	"agents": true, "activity": true, "architecture": true, "classes": true,
-	"model": true, "tests": true, "environments": true,
+	"model": true, "tests": true, "environments": true, "monitoring": true,
 }
 
 func isAdmin(active string) bool { return adminPages[active] }

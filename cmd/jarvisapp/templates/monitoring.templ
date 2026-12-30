@@ -1,0 +1,277 @@
+package templates
+
+import "fmt"
+
+// Page Supervision de l'Admin (ticket « Page admin ») : charge de la
+// machine, disponibilité de Jarvis, bases MongoDB, volumes et dossiers.
+templ MonitoringPage() {
+	@Layout("Supervision", "monitoring") {
+		<div class="page-wide monitoring">
+			<style>
+				.monitoring .mon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+				.monitoring .mon-grid .card { margin: 0; }
+				.monitoring .mon-big { font-size: 1.6rem; font-weight: 600; }
+				.monitoring .gauge { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin: .35rem 0; }
+				.monitoring .gauge > span { display: block; height: 100%; background: var(--ok); }
+				.monitoring .gauge.warn > span { background: var(--warn); }
+				.monitoring .gauge.bad > span { background: var(--danger); }
+				.monitoring svg.spark { width: 100%; height: 40px; display: block; margin-top: .4rem; }
+				.monitoring svg.spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+				.monitoring svg.spark polyline.second { stroke: var(--muted); }
+				.monitoring table { width: 100%; }
+				.monitoring td.num, .monitoring th.num { text-align: right; white-space: nowrap; }
+				.monitoring .mon-errors { color: var(--warn); font-size: .85rem; }
+				.monitoring h3 { margin-top: 1.5rem; }
+			</style>
+			<div class="page-title"><h2>Supervision</h2></div>
+			<p class="muted">
+				La charge de la machine, la disponibilité de Jarvis, la place prise par
+				les bases et les dossiers. Tout est mesuré sur la machine ; rien ne sort.
+			</p>
+			<div hx-get="/admin/monitoring/live" hx-trigger="load" hx-swap="outerHTML">
+				<p class="muted">Chargement des mesures…</p>
+			</div>
+			<div hx-get="/admin/monitoring/storage" hx-trigger="load, every 60s" hx-swap="innerHTML">
+				<p class="muted">Chargement des tailles…</p>
+			</div>
+		</div>
+	}
+}
+
+templ MonitoringLive(v MonitoringLiveView) {
+	<div id="monitoring-live" hx-get="/admin/monitoring/live" hx-trigger="every 15s" hx-swap="outerHTML">
+		<h3>Charge de la machine</h3>
+		if !v.Enabled {
+			<p class="muted">Supervision désactivée (--monitor=false).</p>
+		} else if !v.HasSample {
+			<p class="muted">Première mesure dans quelques secondes (il faut deux lectures pour un débit).</p>
+		} else {
+			if v.WSL {
+				<p class="muted">Mesuré dans WSL2 : la mémoire et le processeur sont ceux alloués à la machine virtuelle, pas ceux de Windows.</p>
+			}
+			<div class="mon-grid">
+				<div class="card">
+					<div class="muted">Processeur</div>
+					<div class="mon-big">{ pct1(v.Sample.CPUPercent) }</div>
+					<div class={ "gauge", UsageClass(v.Sample.CPUPercent) }><span style={ barStyle(v.Sample.CPUPercent) }></span></div>
+					<div class="muted">
+						{ fmt.Sprint(v.Sample.Cores) } cœurs · charge { fmt.Sprintf("%.2f %.2f %.2f", v.Sample.Load[0], v.Sample.Load[1], v.Sample.Load[2]) }
+					</div>
+					<svg class="spark" viewBox="0 0 200 40" preserveAspectRatio="none"><polyline points={ v.CPUPoints }></polyline></svg>
+				</div>
+				<div class="card">
+					<div class="muted">Mémoire</div>
+					<div class="mon-big">{ u64(v.Sample.Memory.Used()) } <span class="muted">/ { u64(v.Sample.Memory.Total) }</span></div>
+					<div class={ "gauge", UsageClass(Percent(float64(v.Sample.Memory.Used()), float64(v.Sample.Memory.Total))) }><span style={ barStyle(Percent(float64(v.Sample.Memory.Used()), float64(v.Sample.Memory.Total))) }></span></div>
+					<div class="muted">swap { u64(v.Sample.Memory.SwapUsed()) } / { u64(v.Sample.Memory.SwapTotal) }</div>
+					<svg class="spark" viewBox="0 0 200 40" preserveAspectRatio="none"><polyline points={ v.MemPoints }></polyline></svg>
+				</div>
+				<div class="card">
+					<div class="muted">Disque</div>
+					<div class="mon-big">{ Rate(v.Sample.DiskReadBps + v.Sample.DiskWriteBps) }</div>
+					<div class="muted">lecture { Rate(v.Sample.DiskReadBps) } · écriture { Rate(v.Sample.DiskWriteBps) }</div>
+					<svg class="spark" viewBox="0 0 200 40" preserveAspectRatio="none"><polyline points={ v.DiskPoints }></polyline></svg>
+					<div class="muted">max sur la période : { Rate(v.DiskMax) }</div>
+				</div>
+				<div class="card">
+					<div class="muted">Réseau</div>
+					<div class="mon-big">{ Rate(v.Sample.NetRxBps + v.Sample.NetTxBps) }</div>
+					<div class="muted">reçu { Rate(v.Sample.NetRxBps) } · émis { Rate(v.Sample.NetTxBps) }</div>
+					<svg class="spark" viewBox="0 0 200 40" preserveAspectRatio="none"><polyline points={ v.NetPoints }></polyline></svg>
+					<div class="muted">max sur la période : { Rate(v.NetMax) }</div>
+				</div>
+				if len(v.Sample.GPUs) == 0 {
+					<div class="card">
+						<div class="muted">GPU</div>
+						<p class="muted">aucun GPU NVIDIA détecté</p>
+					</div>
+				}
+				for _, g := range v.Sample.GPUs {
+					<div class="card">
+						<div class="muted">GPU · { g.Name }</div>
+						<div class="mon-big">{ gpuValue(g.Util, " %") }</div>
+						if g.Util >= 0 {
+							<div class={ "gauge", UsageClass(g.Util) }><span style={ barStyle(g.Util) }></span></div>
+						}
+						<div class="muted">
+							mémoire { gpuValue(g.MemUsedMiB, "") } / { gpuValue(g.MemTotalMiB, " Mio") } · { gpuValue(g.TempC, " °C") }
+						</div>
+					</div>
+				}
+			</div>
+			<p class="muted">Mesure de { clock(v.Sample.At) } ; courbes sur { Duration(v.Span) }.</p>
+			if len(v.Sample.Errors) > 0 {
+				<ul class="mon-errors">
+					for _, e := range v.Sample.Errors {
+						<li>{ e }</li>
+					}
+				</ul>
+			}
+		}
+		<h3>Disponibilité de Jarvis</h3>
+		if v.Avail == nil {
+			<p class="muted">Disponibilité non suivie.</p>
+		} else {
+			<div class="mon-grid">
+				<div class="card">
+					<div class="muted">En service depuis</div>
+					<div class="mon-big">{ Duration(v.Avail.Uptime) }</div>
+					<div class="muted">démarré le { clock(v.Avail.CurrentSince) }</div>
+				</div>
+				@availWindow("24 heures", v.Avail.Day)
+				@availWindow("7 jours", v.Avail.Week)
+				@availWindow("30 jours", v.Avail.Month)
+				<div class="card">
+					<div class="muted">Sur 30 jours</div>
+					<div class="mon-big">{ fmt.Sprint(v.Avail.Starts30d) } démarrage(s)</div>
+					<div class="muted">plus longue interruption : { Duration(v.Avail.Longest) }</div>
+				</div>
+			</div>
+			if len(v.Avail.Recent) > 0 {
+				<table>
+					<thead><tr><th>Interruption</th><th>Reprise</th><th class="num">Durée</th></tr></thead>
+					<tbody>
+						for _, o := range v.Avail.Recent {
+							<tr><td>{ clock(o.From) }</td><td>{ clock(o.To) }</td><td class="num">{ Duration(o.Duration()) }</td></tr>
+						}
+					</tbody>
+				</table>
+			} else {
+				<p class="muted">Aucune interruption sur 30 jours.</p>
+			}
+		}
+	</div>
+}
+
+templ availWindow(label string, w sysmonWindow) {
+	<div class="card">
+		<div class="muted">Disponibilité · { label }</div>
+		<div class="mon-big">{ pct2(w.Percent) }</div>
+		<div class={ "gauge", availClass(w.Percent) }><span style={ barStyle(w.Percent) }></span></div>
+		if !w.Covered {
+			<div class="muted">historique incomplet : depuis le { clock(w.Since) }</div>
+		}
+	</div>
+}
+
+templ MonitoringStorage(v MonitoringStorageView) {
+	<h3>Bases MongoDB</h3>
+	if len(v.Servers) == 0 {
+		<p class="muted">Aucune base à mesurer.</p>
+	}
+	for _, s := range v.Servers {
+		<div class="card">
+			<h4>
+				{ s.Server.Name }
+				if s.Server.Role != "" {
+					<span class="chip">{ s.Server.Role }</span>
+				}
+			</h4>
+			if s.Err != "" {
+				<p class="warn-box">{ s.Err }</p>
+			}
+			if s.Jarvis != nil {
+				<p>
+					Base <code>{ s.DB }</code> : données { HumanSize(s.Jarvis.Data) }, stockage { HumanSize(s.Jarvis.Storage) }, index { HumanSize(s.Jarvis.Index) },
+					{ fmt.Sprint(s.Jarvis.Objects) } objets dans { fmt.Sprint(s.Jarvis.Collections) } collections.
+				</p>
+			}
+			if s.RemainingKnown {
+				<p>
+					Restant : <strong>{ HumanSize(s.Remaining) }</strong> sur { HumanSize(s.Capacity) } <span class="muted">({ s.RemainingLabel })</span>
+				</p>
+				<div class={ "gauge", s.Class }><span style={ barStyle(s.UsedPercent) }></span></div>
+			} else if s.RemainingLabel != "" {
+				<p class="muted">Restant : { s.RemainingLabel }</p>
+			}
+			if len(s.Databases) > 0 {
+				<details>
+					<summary>{ fmt.Sprint(len(s.Databases)) } base(s) sur ce serveur</summary>
+					<table>
+						<thead><tr><th>Base</th><th class="num">Taille sur disque</th></tr></thead>
+						<tbody>
+							for _, d := range s.Databases {
+								<tr><td>{ d.Name }</td><td class="num">{ HumanSize(d.Size) }</td></tr>
+							}
+						</tbody>
+					</table>
+				</details>
+			}
+			if len(s.Collections) > 0 {
+				<table>
+					<thead><tr><th>Collection</th><th class="num">Documents</th><th class="num">Données</th><th class="num">Stockage</th><th class="num">Index</th></tr></thead>
+					<tbody>
+						for _, c := range s.Collections {
+							<tr>
+								<td>
+									if c.Others {
+										<span class="muted">{ c.Name }</span>
+									} else {
+										{ c.Name }
+									}
+								</td>
+								<td class="num">{ fmt.Sprint(c.Count) }</td>
+								<td class="num">{ HumanSize(c.Data) }</td>
+								<td class="num">{ HumanSize(c.Storage) }</td>
+								<td class="num">{ HumanSize(c.Index) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+			if s.Note != "" {
+				<p class="muted">{ s.Note }</p>
+			}
+		</div>
+	}
+	<h3>Espace disque</h3>
+	if len(v.Volumes) == 0 {
+		<p class="muted">Aucun volume à mesurer.</p>
+	}
+	<div class="mon-grid">
+		for _, vol := range v.Volumes {
+			<div class="card">
+				<div class="muted">{ vol.Name }</div>
+				if vol.Err != "" {
+					<p class="warn-box">{ vol.Err }</p>
+				} else {
+					<div class="mon-big">{ u64(vol.Free) } <span class="muted">libres</span></div>
+					<div class={ "gauge", vol.Class }><span style={ barStyle(vol.Percent) }></span></div>
+					<div class="muted">{ u64(vol.Used) } utilisés sur { u64(vol.Total) } · <code>{ vol.Path }</code></div>
+				}
+				if vol.Note != "" {
+					<div class="muted">{ vol.Note }</div>
+				}
+			</div>
+		}
+	</div>
+	<h3>Dossiers de Jarvis</h3>
+	if v.DirsOff {
+		<p class="muted">Mesure des dossiers désactivée.</p>
+	} else if v.DirsPending {
+		<p class="muted">Taille des dossiers : calcul en cours…</p>
+	} else {
+		for _, d := range v.Dirs {
+			<div class="card">
+				<h4>{ d.Label } <span class="muted">{ HumanSize(d.Bytes) } · { fmt.Sprint(d.Files) } fichiers</span></h4>
+				<div class="muted"><code>{ d.Path }</code></div>
+				if d.Partial {
+					<p class="muted">Mesure partielle (dossiers illisibles ou délai dépassé) : la taille est un minimum.</p>
+				}
+				if d.Err != "" {
+					<p class="warn-box">{ d.Err }</p>
+				}
+				if len(d.Children) > 0 {
+					<table>
+						<tbody>
+							for _, c := range d.Children {
+								<tr><td>{ c.Label }</td><td class="num">{ HumanSize(c.Bytes) }</td><td class="num">{ fmt.Sprint(c.Files) } fichiers</td></tr>
+							}
+						</tbody>
+					</table>
+				}
+			</div>
+		}
+		<p class="muted">Mesuré le { clock(v.DirsAt) } (toutes les 10 minutes).</p>
+	}
+}

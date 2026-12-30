@@ -177,6 +177,7 @@ jetables.
 | `internal/watch` | Dossier surveillé récursif (sondage périodique, sans `fsnotify`) |
 | `internal/backup` | Sauvegarde `mongodump` quotidienne, rotation, envoi |
 | `internal/dbsync` | Choix de la base au démarrage, réplication local → Atlas, convergence |
+| `internal/sysmon` | Supervision : charge (`/proc`, `nvidia-smi`), espace des volumes, tailles des bases MongoDB et des dossiers, disponibilité de Jarvis |
 
 ## Chaîne de traitement des documents
 
@@ -431,6 +432,7 @@ Fichiers sous `~/.jarvis` :
 | `secret.key` | clé de chiffrement des identifiants |
 | `mail.json` | boîte mail (mot de passe chiffré) |
 | `deploy.json`, `db-fallback.json` | marqueurs |
+| `availability.json` | journal des sessions de Jarvis (démarrage, dernier signe de vie), pour la disponibilité ; local, jamais répliqué (0600) |
 | `logs/`, `backups/`, `worktrees/`, `signing/` | journaux, sauvegardes, copies de travail des tickets, identité de signature |
 
 Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
@@ -447,6 +449,7 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 | Marchés | `--polymarket`, `--collect`, `--news-feeds`, `--gdelt-url`, `--collect-tags` |
 | Sauvegarde | `--backup`, `--backup-time`, `--backup-keep`, `--backup-upload-cmd` |
 | Caméras | `--cameras-url` |
+| Supervision | `--monitor`, `--monitor-interval`, `--availability-file`, `--atlas-quota-mb`, `--nvidia-smi` |
 
 ## Tests et normes
 
@@ -509,6 +512,12 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 - **Environnements** : créer, inviter, retirer.
 - **Architecture** : infrastructure sondée en direct, choix techniques,
   jalons, commits et diffs.
+- **Supervision** : charge de la machine (processeur, mémoire, disque,
+  réseau, GPU) avec courbes sur l'heure passée, disponibilité de Jarvis
+  (24 h, 7 j, 30 j, interruptions), bases MongoDB (taille de chaque base,
+  collections les plus lourdes, espace restant — quota déclaré pour
+  Atlas), espace des volumes (disque Windows sous WSL) et taille des
+  dossiers de Jarvis.
 - **Classes**, **Modèle** : navigateur de types et diagramme du modèle de
   données.
 - **Tests** : exécution des tests par paquet ou unitairement.

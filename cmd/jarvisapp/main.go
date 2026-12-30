@@ -137,6 +137,12 @@ func main() {
 	mailFilesCollection := flag.String("mail-files-collection", "email_files", "Collection MongoDB du contenu des pièces jointes")
 	calendarConfig := flag.String("calendar-config", defaultCalendarConfig(), "Agendas ICS à lire (adresses secrètes chiffrées — fichier local 0600, rempli depuis Emails › Agenda) ; vide = aucun agenda téléchargé")
 	calendarInterval := flag.Duration("calendar-interval", calendar.DefaultInterval, "Intervalle de rafraîchissement des agendas")
+	// Supervision (ticket « Page admin ») : Admin › Supervision.
+	monitorOn := flag.Bool("monitor", true, "Supervision de la machine (charge, disponibilité, tailles) dans Admin › Supervision")
+	monitorInterval := flag.Duration("monitor-interval", 15*time.Second, "Intervalle des mesures de charge de la machine")
+	availabilityFile := flag.String("availability-file", defaultAvailabilityFile(), "Journal local de disponibilité de Jarvis (0600) ; vide = en mémoire seulement")
+	atlasQuotaMB := flag.Int64("atlas-quota-mb", 512, "Quota de stockage d'Atlas en Mo, pour l'espace restant (512 = palier M0 ; 0 = inconnu)")
+	nvidiaSMI := flag.String("nvidia-smi", "", "Chemin de nvidia-smi (vide = recherche dans le PATH puis WSL ; none = pas de GPU supervisé)")
 	mailConfig := flag.String("mail-config", defaultMailConfig(), "Configuration de la boîte mail (serveur, adresse, mot de passe d'application — fichier local 0600, jamais dans Atlas, rempli depuis l'onglet Emails) ; vide = pas de relève ni de tri")
 	mailInterval := flag.Duration("mail-interval", 5*time.Minute, "Intervalle entre deux relèves de la boîte mail")
 	mailDays := flag.Int("mail-days", 30, "Première relève : les emails des N derniers jours")
@@ -1086,6 +1092,17 @@ func main() {
 		AgentDev: *agentDev,
 		DBLocal:  choice.Local, DBFallback: choice.Fallback,
 	})
+	// Supervision : la session de disponibilité s'ouvre avant l'écoute.
+	if *monitorOn {
+		parts := startMonitoring(context.Background(), monitorConfig{
+			Enabled: true, Interval: *monitorInterval, AvailabilityFile: *availabilityFile,
+			Home: home, ModuleDir: dir, WorkDir: *workDir, NvidiaSMI: *nvidiaSMI,
+		}, log.Printf)
+		srv.SysMon, srv.Availability, srv.DirSizes = parts.SysMon, parts.Availability, parts.DirSizes
+		srv.Volumes, srv.WSL = parts.Volumes, parts.WSL
+		srv.DBSizers = monitorSizers(monitorServerPlan(localConn, atlasConn, choice.Local, choice.Fallback), *mongoDB, log.Printf)
+		srv.AtlasQuota = *atlasQuotaMB << 20
+	}
 	log.Printf("jarvisapp: analyse de %s...", dir)
 	if err := srv.Refresh(); err != nil {
 		log.Fatalf("jarvisapp: %v", err)
@@ -1187,6 +1204,16 @@ func persistJobLocally(outDir string) func(webapp.Job) {
 			fmt.Fprintf(os.Stderr, "jarvisapp: append run log for %s: %v\n", job.Filename, err)
 		}
 	}
+}
+
+// defaultAvailabilityFile : ~/.jarvis/availability.json ("" si le dossier
+// personnel est inconnu : disponibilité suivie en mémoire).
+func defaultAvailabilityFile() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".jarvis", "availability.json")
 }
 
 // defaultCalendarConfig : ~/.jarvis/calendar.json ("" si le dossier

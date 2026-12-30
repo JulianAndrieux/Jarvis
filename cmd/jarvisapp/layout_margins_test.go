@@ -92,11 +92,12 @@ func TestAdminPages_ContentInsideContainer(t *testing.T) {
 	s := spacesServer(t)
 	s.Journal = changes.NewFakeJournal()
 	for path, containers := range map[string][]string{
-		"/admin/activity": {"page-wide", "page-narrow"},
-		"/admin/agents":   {"page-wide", "page-narrow"},
-		"/admin/classes":  {"two-pane"},
-		"/admin/tests":    {"two-pane"},
-		"/admin/model":    {"model-page"},
+		"/admin/activity":   {"page-wide", "page-narrow"},
+		"/admin/agents":     {"page-wide", "page-narrow"},
+		"/admin/classes":    {"two-pane"},
+		"/admin/tests":      {"two-pane"},
+		"/admin/model":      {"model-page"},
+		"/admin/monitoring": {"page-wide"},
 	} {
 		if c := firstContentClass(t, page(t, s, path)); !hasAnyClass(c, containers...) {
 			t.Errorf("%s : contenu hors conteneur (classe %q)", path, c)

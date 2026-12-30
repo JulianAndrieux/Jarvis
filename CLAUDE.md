@@ -421,7 +421,7 @@ anciens binaires `cmd/jarvisweb` (upload/suivi) et `cmd/codebrowser`
 Documents · Tickets · Classes · Modèle · Tests · Architecture — renommée au jalon 22,
 Modèle ajouté au jalon 24, Tickets au jalon 26, Architecture au jalon 29 ; depuis
 le jalon 33, deux espaces : l'application — Importer, Documents, Emails (jalon 39), Notes, Tâches,
-Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Activité (ticket « Améliorer l'ergonomie »), Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
+Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Activité (ticket « Améliorer l'ergonomie »), Architecture, Supervision (ticket « Page admin »), Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
 fusion, et "Atelier de code" pour le détail du navigateur de code/tests
 lui-même (moteurs inchangés par la fusion). Une page **Raccourcis**
 (`/shortcuts`) explique la fenêtre Ctrl+K / ⌘K et le favori « Envoyer à
@@ -4653,6 +4653,33 @@ décisions : `docs/plan-multi-environnement.md`.
     (deux documents importés à la même milliseconde : l'un réapparaît au lot
     suivant). Avec un modèle local, 4 outils de plus pèsent sur 8k de
     contexte. **Non validé** : le vrai CLI de Claude sur un vrai tri.
+
+- **Ticket « Page admin » : supervision : fait, testé sans la vraie
+  machine, en attente de validation utilisateur.** Onglet **Supervision**
+  de l'Admin (`/admin/monitoring`, GET seulement, propriétaire seul).
+  - **`internal/sysmon`** (nouveau, bibliothèque standard + driver Mongo) :
+    charge lue dans `/proc` (CPU, charge moyenne, mémoire et swap, débits
+    disque — disques entiers seulement — et réseau, `lo` exclu) et GPU par
+    `nvidia-smi` (PATH puis `/usr/lib/wsl/lib`, délai de 5 s), un
+    échantillon toutes les 15 s gardé en mémoire sur une heure ; espace
+    des volumes (`statfs` : `~/.jarvis`, dépôt, dossier de travail, et
+    sous WSL le disque C:, l'espace réel) ; taille de `~/.jarvis` et de
+    ses sous-dossiers et du dépôt, en arrière-plan toutes les 10 min (liens
+    jamais suivis, mesure partielle dite) ; tailles MongoDB (`listDatabases`,
+    `dbStats`, `$collStats` — 15 plus lourdes puis « autres » —, en cache
+    60 s, serveurs interrogés en parallèle avec un délai de 10 s).
+  - **Disponibilité** : journal local des sessions
+    (`~/.jarvis/availability.json`, 0600, signe de vie chaque minute) —
+    disponibilité sur 24 h / 7 j / 30 j, démarrages, interruptions. Fichier
+    illisible : gardé en `.bad`, l'historique repart de zéro.
+  - **Espace restant** : base locale = disque du serveur (`dbStats`) ;
+    Atlas ≈ `--atlas-quota-mb` (512, palier M0, « quota déclaré ») −
+    (données + index).
+  - Flags `--monitor`, `--monitor-interval`, `--availability-file`,
+    `--atlas-quota-mb`, `--nvidia-smi`. Les instances de contrôle tournent
+    avec `--availability-file=` (test de garde).
+  - **Non validé** : les vrais compteurs de la machine (fixtures écrites au
+    format du noyau), un vrai `nvidia-smi`, `$collStats` sur Atlas.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

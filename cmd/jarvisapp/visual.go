@@ -54,6 +54,9 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
 	// de contrôle.
 	overrides["calendar-config"] = ""
+	// Supervision (ticket « Page admin ») : une instance de contrôle n'écrit
+	// pas le journal de disponibilité (elle y ajouterait des sessions).
+	overrides["availability-file"] = ""
 	overrides["mail-collection"] = "emails_check"
 	overrides["mail-files-collection"] = "email_files_check"
 	overrides["notes-collection"] = "notes_check"

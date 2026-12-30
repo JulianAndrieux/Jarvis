@@ -45,6 +45,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
 	"github.com/JulianAndrieux/Jarvis/internal/projects"
 	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
+	"github.com/JulianAndrieux/Jarvis/internal/sysmon"
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
@@ -145,6 +146,25 @@ type Server struct {
 	FullBackups interface{ Status() backup.Status }
 	// Unpushed : commits de main pas encore sur GitHub (tickets déployés).
 	Unpushed func(ctx context.Context) ([]string, error)
+
+	// Supervision (ticket « Page admin ») : charge de la machine (nil =
+	// désactivée), disponibilité, serveurs MongoDB, volumes et dossiers
+	// mesurés ; AtlasQuota : le quota déclaré d'Atlas en octets (0 =
+	// inconnu) ; WSL : les mesures viennent de la machine virtuelle WSL2.
+	SysMon interface {
+		Latest() (sysmon.Sample, bool)
+		History() []sysmon.Sample
+	}
+	Availability interface {
+		Stats() sysmon.AvailabilityStats
+	}
+	DBSizers []sysmon.DBSizer
+	Volumes  []sysmon.Volume
+	DirSizes interface {
+		Sizes() ([]sysmon.DirSize, time.Time)
+	}
+	AtlasQuota int64
+	WSL        bool
 
 	ModuleDir string
 
@@ -280,6 +300,7 @@ func (s *Server) Routes() chi.Router {
 	s.changesetRoutes(r)
 	s.environmentRoutes(r)
 	s.architectureRoutes(r)
+	s.monitoringRoutes(r)
 
 	// Jalon 33 : l'Admin vit sous /admin. Accueil de l'Admin, et les
 	// anciennes adresses (favoris) redirigées, paramètres compris.
