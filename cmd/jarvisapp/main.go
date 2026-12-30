@@ -19,6 +19,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
 	"github.com/JulianAndrieux/Jarvis/internal/news"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
+	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
 	"io/fs"
 	"log"
@@ -447,12 +448,15 @@ func main() {
 	jobs.Changes = recorder
 	jobs.Staged, jobs.Stager = changeset, stager
 	jobs.Renderer = parsing.PdftoppmRenderer{}
-	// Jalon 25 : conversion locale des fichiers non-PDF (LibreOffice,
-	// sips). Sans LibreOffice, ces fichiers échouent avec un message
+	// Jalon 25 : conversion locale des fichiers non-PDF (LibreOffice ;
+	// images : sips sur macOS, Go ailleurs). Sans LibreOffice, ces fichiers échouent avec un message
 	// explicite — signalé dès le démarrage.
 	jobs.Converter = &formats.LocalConverter{}
 	if _, err := exec.LookPath("soffice"); err != nil {
-		log.Printf("jarvisapp: ATTENTION — soffice (LibreOffice) introuvable : Word, Excel, PowerPoint, CSV et texte ne pourront pas être convertis (brew install --cask libreoffice)")
+		log.Printf("jarvisapp: ATTENTION — soffice (LibreOffice) introuvable : Word, Excel, PowerPoint, CSV et texte ne pourront pas être convertis (Linux : sudo apt install libreoffice ; macOS : brew install --cask libreoffice)")
+	}
+	if projectinfo.BinaryCheck("sips", "heif-convert")(context.Background()).Health != projectinfo.Up {
+		log.Printf("jarvisapp: ATTENTION — décodeur HEIC introuvable : les photos d'iPhone ne pourront pas être converties (sudo apt install libheif-examples)")
 	}
 	jobs.WorkDir = *workDir
 	if *outDir != "" {
