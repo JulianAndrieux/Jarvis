@@ -4511,6 +4511,7 @@ décisions : `docs/plan-multi-environnement.md`.
     réels (Ctrl+K n'est capté que si la page a le focus ; un favori
     `javascript:` est bloqué sur les sites à CSP stricte).
 
+<<<<<<< HEAD
 - **Ticket « Améliorer l'ergonomie » : fait, testé sur le balisage et le
   CSS, en attente de validation utilisateur sur un iPhone.**
   - **Onglet Changements retiré** de la navigation ; la page `/changes`
@@ -4544,6 +4545,20 @@ décisions : `docs/plan-multi-environnement.md`.
     page de l'application et de l'Admin, marges de sécurité, tableaux,
     Admin sur téléphone. **Non validé** : le rendu sur un vrai iPhone
     (portrait et paysage) et dans un navigateur.
+=======
+- **Conversions sous Linux : fait (30/12/2026).** Le serveur n'avait pas
+  LibreOffice, et les images passaient par `sips`, propre à macOS.
+  - **Images** (`internal/formats/image.go`) : sans `sips`, Go décode
+    (JPEG, PNG, GIF, TIFF, BMP, WebP), applique l'orientation EXIF des
+    photos, réduit à 2400 px et écrit le PDF d'une page. Le HEIC passe par
+    `heif-convert` (libheif).
+  - **Installation sur le serveur, sans sudo** : paquets Ubuntu dépliés
+    dans `~/.local/opt/libreoffice`, lanceurs `~/go/bin/soffice` et
+    `~/go/bin/heif-convert` (dossier du PATH du service). **Pas mis à jour
+    par apt.** Pour revenir à une installation normale : `sudo apt install
+    libreoffice-writer libreoffice-calc libreoffice-impress
+    libheif-examples`, puis supprimer ce dossier et ces deux lanceurs.
+>>>>>>> main
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

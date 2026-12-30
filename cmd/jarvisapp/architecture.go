@@ -127,7 +127,7 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 		{ID: "mongo", Title: mongoTitle(cfg), Role: cfg.MongoDB + " : " + cfg.JobsCollection + " · GridFS · " + cfg.TicketsCol, Col: 2, Row: 1,
 			Check: projectinfo.FuncCheck(s.mongoStatus)},
 
-		{ID: "convert", Title: "Conversions", Role: "LibreOffice · sips (→ PDF)", Col: 0, Row: 2, Check: projectinfo.BinaryCheck("soffice", "libreoffice")},
+		{ID: "convert", Title: "Conversions", Role: "LibreOffice · images (→ PDF)", Col: 0, Row: 2, Check: projectinfo.BinaryCheck("soffice", "libreoffice")},
 		{ID: "pipeline", Title: "Pipeline documents", Role: "triage → VLM → LLM", Col: 1, Row: 2, Check: projectinfo.FuncCheck(s.queueStatus)},
 		{ID: "agent", Title: "Agent des tickets", Role: "analyse, développe, vérifie", Col: 2, Row: 2,
 			Check: projectinfo.FuncCheck(func(context.Context) (string, error) {

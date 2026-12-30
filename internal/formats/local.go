@@ -18,12 +18,14 @@ import (
 
 // LocalConverter convertit localement, sans rien envoyer hors de la
 // machine : LibreOffice (soffice) pour les documents bureautiques, le
-// texte et les tableaux, sips (macOS) pour les images.
+// texte et les tableaux ; pour les images, sips sur macOS, sinon Go (et
+// heif-convert pour le HEIC).
 type LocalConverter struct {
-	// Soffice et Sips surchargent le chemin des binaires ("" : "soffice",
-	// "sips" sur le PATH).
-	Soffice string
-	Sips    string
+	// Soffice, Sips et HeifConvert surchargent le chemin des binaires
+	// ("" : "soffice", "sips", "heif-convert" sur le PATH).
+	Soffice     string
+	Sips        string
+	HeifConvert string
 	// ProfileDir est le profil LibreOffice dédié à Jarvis ("" : un
 	// dossier "jarvis-libreoffice" dans le répertoire temporaire). Sans
 	// profil dédié, une conversion échoue silencieusement si l'utilisateur
@@ -44,6 +46,9 @@ type LocalConverter struct {
 const (
 	imageLongSide = "2400"
 	imageDPI      = "205"
+	// Les mêmes, en nombres.
+	imageLongSidePx = 2400
+	imageDPIValue   = 205.0
 )
 
 // Convert produit la version PDF (et l'aperçu natif éventuel) de srcPath.
@@ -188,6 +193,17 @@ func (c *LocalConverter) convertImage(ctx context.Context, work string, f Format
 	bin := c.Sips
 	if bin == "" {
 		bin = "sips"
+		if _, err := exec.LookPath(bin); err != nil {
+			jpg, pdf, err := c.nativeImage(ctx, work, src)
+			if err != nil {
+				return Rendition{}, err
+			}
+			r := Rendition{PDF: pdf}
+			if !BrowserDisplayable(f.MIME) {
+				r.Preview, r.PreviewMIME = jpg, "image/jpeg"
+			}
+			return r, nil
+		}
 	}
 	jpg := filepath.Join(work, "image.jpg")
 	if err := run(ctx, bin, "-s", "format", "jpeg", "-s", "formatOptions", "90", "-Z", imageLongSide,
