@@ -85,14 +85,14 @@ func createTask(title string) func(ctx context.Context, req assistant.Request) (
 
 func TestAssistantPage_ReglageAfficheEtEnregistre(t *testing.T) {
 	s, _, _, _ := newValidationServer(t, nil)
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	for _, want := range []string{`action="/assistant/settings"`, `value="immediate" checked`, `value="validate"`, "tout de suite", "me les faire valider", "préparer un brouillon de réponse", "jamais envoyé"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
 		}
 	}
 	setValidateMode(t, s)
-	body = do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body = do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	if !strings.Contains(body, `value="validate" checked`) || strings.Contains(body, `value="immediate" checked`) {
 		t.Error("le choix enregistré n'est pas coché")
 	}
@@ -102,7 +102,7 @@ func TestAssistantPage_ReglageAfficheEtEnregistre(t *testing.T) {
 
 	// Sans changeset, la validation est indisponible.
 	s.Assistant.Validation = false
-	body = do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body = do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	if !strings.Contains(body, `value="validate" disabled`) || !strings.Contains(body, "indisponible") {
 		t.Error("sans changeset, le choix validation doit être désactivé et expliqué")
 	}

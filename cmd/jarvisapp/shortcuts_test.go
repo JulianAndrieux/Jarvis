@@ -276,7 +276,7 @@ func TestShortcutsPage_BookmarkletHasNoSessionData(t *testing.T) {
 
 func TestAssistantPage_OffersBookmarklet(t *testing.T) {
 	s, _, _ := countingAssistant(t)
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	for _, want := range []string{`id="bookmarklet"`, `href="/shortcuts"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page Assistant sans %s", want)

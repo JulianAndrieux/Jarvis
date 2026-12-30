@@ -112,7 +112,7 @@ func (s *Server) preferenceEdit(w http.ResponseWriter, r *http.Request, act func
 	err := act(chi.URLParam(r, "pref"))
 	switch {
 	case err == nil:
-		http.Redirect(w, r, "/assistant#preferences", http.StatusSeeOther)
+		http.Redirect(w, r, "/assistant/settings#preferences", http.StatusSeeOther)
 	case errors.Is(err, assistant.ErrPreferenceNotFound):
 		http.NotFound(w, r)
 	case errors.Is(err, assistant.ErrPreferenceEmpty), errors.Is(err, assistant.ErrPreferenceTooLong), errors.Is(err, assistant.ErrPreferenceDuplicate):
@@ -122,7 +122,7 @@ func (s *Server) preferenceEdit(w http.ResponseWriter, r *http.Request, act func
 			return
 		}
 		v.PreferenceError = err.Error()
-		renderPage(w, r, http.StatusBadRequest, templates.AssistantPage(v), "assistant")
+		renderPage(w, r, http.StatusBadRequest, templates.AssistantSettingsPage(v), "assistant settings")
 	default:
 		serverError(w, err)
 	}

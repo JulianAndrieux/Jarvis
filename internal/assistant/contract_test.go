@@ -150,6 +150,24 @@ func storeContract(t *testing.T, root Store, stamp string) {
 	}
 	_ = s.Delete(ctx, id4)
 
+	// Le modèle fixé à l'ouverture est gardé, jusque dans la liste.
+	id5 := "m-" + stamp
+	if err := s.Create(ctx, Conversation{ID: id5, Title: "Local", Model: "local-documents", CreatedAt: at(0), UpdatedAt: at(0)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.Get(ctx, id5); got.Model != "local-documents" {
+		t.Errorf("Get : modèle = %q", got.Model)
+	}
+	all5, _ := s.List(ctx)
+	kept := false
+	for _, c := range all5 {
+		kept = kept || (c.ID == id5 && c.Model == "local-documents")
+	}
+	if !kept {
+		t.Errorf("List : modèle perdu (%+v)", all5)
+	}
+	_ = s.Delete(ctx, id5)
+
 	for _, call := range []func() error{
 		func() error { return s.Append(ctx, "absent-"+stamp, Message{At: at(5)}) },
 		func() error { return s.Begin(ctx, "absent-"+stamp, Message{At: at(5)}, at(4)) },

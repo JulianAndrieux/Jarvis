@@ -48,7 +48,7 @@ func newModelChoiceServer(t *testing.T, localLabel string) (*Server, *assistant.
 
 func TestAssistant_ModelSettingsListsOptions(t *testing.T) {
 	s, _, _, _ := newModelChoiceServer(t, "qwen3-8b · local")
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	for _, want := range []string{
 		`action="/assistant/settings/model"`,
 		`name="model" value="claude" checked`,
@@ -69,14 +69,14 @@ func TestAssistant_ModelSettingsListsOptions(t *testing.T) {
 func TestAssistant_SetModel(t *testing.T) {
 	s, svc, claude, local := newModelChoiceServer(t, "qwen3-8b · local")
 	rec := do(s, http.MethodPost, "/assistant/settings/model", url.Values{"model": {"local-documents"}})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant/settings" {
 		t.Fatalf("POST = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	if !strings.Contains(body, `value="local-documents" checked`) {
 		t.Error("le choix n'est pas coché")
 	}
-	if !strings.Contains(body, "un modèle local") {
+	if body := do(s, http.MethodGet, "/assistant", nil).Body.String(); !strings.Contains(body, "un modèle local") {
 		t.Error("la présentation ne dit pas que le modèle est local")
 	}
 	rec = do(s, http.MethodPost, "/assistant", url.Values{"text": {"bonjour"}})
@@ -114,10 +114,10 @@ func TestAssistant_ReplyShowsModel(t *testing.T) {
 func TestAssistant_SingleModelHidesChoice(t *testing.T) {
 	s, svc, _ := newAssistantServer(t, nil)
 	svc.Models = []assistant.ModelOption{{ID: assistant.ModelLocalDocuments, Label: "qwen3-8b · local", Local: true, Runner: &countingModel{text: "x"}}}
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
-	if strings.Contains(body, `action="/assistant/settings/model"`) {
+	if body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String(); strings.Contains(body, `action="/assistant/settings/model"`) {
 		t.Error("choix proposé avec une seule option")
 	}
+	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
 	if !strings.Contains(body, "qwen3-8b · local") || !strings.Contains(body, "rien ne sort de la machine") {
 		t.Error("le modèle unique n'est pas présenté")
 	}

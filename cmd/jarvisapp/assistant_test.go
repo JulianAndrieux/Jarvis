@@ -54,7 +54,7 @@ func newAssistantServer(t *testing.T, script func(ctx context.Context, req assis
 
 func TestAssistant_DisabledWithoutService(t *testing.T) {
 	s, _ := newTestServer(t, &blockingRunner{})
-	for _, path := range []string{"/assistant", "/assistant/abc", "/assistant/abc/thread"} {
+	for _, path := range []string{"/assistant", "/assistant/settings", "/assistant/abc", "/assistant/abc/thread"} {
 		if rec := do(s, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("%s sans assistant = %d, veut 404", path, rec.Code)
 		}
@@ -71,10 +71,13 @@ func TestAssistant_PageAndNavTab(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/assistant = %d", rec.Code)
 	}
-	for _, want := range []string{`action="/assistant"`, `name="text"`, "Aucune conversation", "API d'Anthropic", `href="/assistant" class="active"`, "theme-user"} {
+	for _, want := range []string{`action="/assistant"`, `name="text"`, "API d'Anthropic", `href="/assistant" class="active"`, "theme-user"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
 		}
+	}
+	if settings := do(s, http.MethodGet, "/assistant/settings", nil).Body.String(); !strings.Contains(settings, "Aucune conversation") || !strings.Contains(settings, `href="/assistant" class="active"`) {
+		t.Error("onglet Paramètres sans « Aucune conversation » ou sans l'onglet Assistant actif")
 	}
 	// L'onglet est proposé depuis les autres pages de l'application.
 	if !strings.Contains(do(s, http.MethodGet, "/notes", nil).Body.String(), `href="/assistant"`) {
@@ -128,8 +131,12 @@ func TestAssistant_AskShowsAnswerAndWhatWasDone(t *testing.T) {
 		t.Errorf("tâches = %+v", tasks)
 	}
 	// Et la conversation figure dans la liste.
-	if list := do(s, http.MethodGet, "/assistant", nil).Body.String(); !strings.Contains(list, `href="`+path+`"`) || !strings.Contains(list, "Rappelle-moi le plombier") {
+	if list := do(s, http.MethodGet, "/assistant/settings", nil).Body.String(); !strings.Contains(list, `href="`+path+`"`) || !strings.Contains(list, "Rappelle-moi le plombier") {
 		t.Error("conversation absente de la liste")
+	}
+	// Et l'onglet Discussion l'affiche, à continuer.
+	if chat := do(s, http.MethodGet, "/assistant", nil).Body.String(); !strings.Contains(chat, `action="`+path+`/messages"`) || !strings.Contains(chat, "Rappelle-moi le plombier") {
+		t.Error("la dernière conversation n'est pas affichée dans l'onglet Discussion")
 	}
 }
 
@@ -155,7 +162,7 @@ func TestAssistant_WhileAnswering(t *testing.T) {
 	if strings.Contains(frag, "<html") || strings.Contains(frag, "<textarea") {
 		t.Error("le fragment en cours porte la page entière ou une zone de saisie")
 	}
-	if list := do(s, http.MethodGet, "/assistant", nil).Body.String(); !strings.Contains(list, "réponse en cours") {
+	if list := do(s, http.MethodGet, "/assistant/settings", nil).Body.String(); !strings.Contains(list, "réponse en cours") {
 		t.Error("la liste ne dit pas qu'une réponse est en cours")
 	}
 	rec := do(s, http.MethodPost, path+"/messages", url.Values{"text": {"et demain ?"}})
@@ -226,7 +233,7 @@ func TestAssistant_Delete(t *testing.T) {
 	path := do(s, http.MethodPost, "/assistant", url.Values{"text": {"à supprimer"}}).Header().Get("Location")
 	svc.Wait()
 	rec := do(s, http.MethodPost, path+"/delete", nil)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant/settings#conversations" {
 		t.Errorf("suppression = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if rec := do(s, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {

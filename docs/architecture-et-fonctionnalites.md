@@ -237,8 +237,10 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
   retrier, tâche, note, brouillon, pièces jointes), `/emails/settings`,
   `/emails/sync`.
 - Notes : `/notes`, `/notes/{id}` ; Tâches : `/tasks`, `/tasks/{id}`.
-- Assistant : `/assistant`, `/assistant/{id}` (+ `thread`, `messages`,
-  modifications à valider), réglages, `/assistant/schedules…`.
+- Assistant : `/assistant` (onglet Discussion ; `?new=<modèle>` pour une
+  nouvelle discussion), `/assistant/settings` (onglet Paramètres et
+  historique), `/assistant/{id}` (+ `thread`, `messages`, modifications à
+  valider), réglages, `/assistant/schedules…`.
 - Marchés : `/markets`, `/markets/{slug}` (+ suivre, note).
 - Caméras : `/cameras`, `/cameras/{name}/…`.
 - Tickets : `/tickets`, `/tickets/{id}` et ses actions (analyser,
@@ -348,7 +350,15 @@ pause Claude.
   par conversation.
 - Cerveau : Claude Code (outils de Jarvis servis par MCP, aucun outil
   intégré) ou un modèle local (`internal/assistantlocal`, rien ne sort),
-  au choix par user.
+  au choix par user (modèle par défaut) ou par discussion : le modèle
+  choisi à l'ouverture (`Conversation.Model`) est gardé, le web suit ce
+  modèle ; une discussion locale dont le modèle disparaît ne retombe que
+  sur un autre modèle local.
+- Deux onglets : **Discussion** (la dernière conversation ordinaire, à
+  continuer sur place ; « Nouvelle discussion · Claude / · modèle local »)
+  et **Paramètres et historique** (modèle par défaut, mode des actions,
+  préférences, historique, consignes planifiées, favori « Envoyer à
+  Jarvis »).
 - Outils : chercher et lire documents, emails, notes, tâches, dossiers ;
   créer et modifier tâches et notes ; taguer, commenter, ranger un
   document ; archiver un email, marquer payé, préparer un brouillon de
@@ -471,9 +481,10 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
   deviennent des tâches, documents liés.
 - **Tâches** : saisie rapide (« demain », « 15/10 », « ! »), groupes en
   retard / aujourd'hui / à venir.
-- **Assistant** : conversations, actions visibles, modifications à
-  valider, web sur autorisation, fichiers joints, consignes planifiées,
-  choix du modèle.
+- **Assistant** : onglet Discussion (dernière conversation, nouvelle
+  discussion avec Claude ou un modèle local) et onglet Paramètres et
+  historique ; actions visibles, modifications à valider, web sur
+  autorisation, fichiers joints, consignes planifiées, choix du modèle.
 - **Marchés** : recherche, suivi, fiche, état de la collecte.
 - **Caméras** : image fixe et direct à la demande.
 - **Tickets** : création, file, état, résumé une fois déployé.

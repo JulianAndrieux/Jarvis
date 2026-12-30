@@ -374,7 +374,7 @@ func TestDocuments_AssistantLinkWithCurrentFolder(t *testing.T) {
 		t.Errorf("lien vers l'assistant avec le dossier absent")
 	}
 	s.Assistant = nil
-	if body := do(s, http.MethodGet, "/documents", nil).Body.String(); strings.Contains(body, `href="/assistant?`) || strings.Contains(body, "Demander à l'assistant") {
+	if body := do(s, http.MethodGet, "/documents", nil).Body.String(); strings.Contains(body, `href="/assistant?folder=`) || strings.Contains(body, "Demander à l'assistant") {
 		t.Error("lien vers l'assistant alors qu'il est désactivé")
 	}
 }

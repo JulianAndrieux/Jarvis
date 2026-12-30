@@ -829,7 +829,7 @@ templ Layout(title string, active string) {
 				<div class="app-shell">
 				<aside class="app-rail" id="app-rail">
 					<a href="/" class="brand"><span class="brand-mark">J</span>Jarvis</a>
-					<a href="/assistant" class="rail-new">＋ Nouvelle conversation</a>
+					<a href="/assistant?new=1" class="rail-new">＋ Nouvelle conversation</a>
 					<nav class="app-nav" id="app-nav">
 						<a href="/" class={ templ.KV("active", active == "dashboard") }><span class="nav-icon">📊</span>Tableau de bord</a>
 						<a href="/assistant" class={ templ.KV("active", active == "assistant") }><span class="nav-icon">💬</span>Assistant</a>

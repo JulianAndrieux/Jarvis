@@ -228,7 +228,7 @@ func Layout(title string, active string) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "   <div class=\"app-shell\"><aside class=\"app-rail\" id=\"app-rail\"><a href=\"/\" class=\"brand\"><span class=\"brand-mark\">J</span>Jarvis</a> <a href=\"/assistant\" class=\"rail-new\">＋ Nouvelle conversation</a><nav class=\"app-nav\" id=\"app-nav\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "   <div class=\"app-shell\"><aside class=\"app-rail\" id=\"app-rail\"><a href=\"/\" class=\"brand\"><span class=\"brand-mark\">J</span>Jarvis</a> <a href=\"/assistant?new=1\" class=\"rail-new\">＋ Nouvelle conversation</a><nav class=\"app-nav\" id=\"app-nav\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

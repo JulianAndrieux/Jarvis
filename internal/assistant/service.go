@@ -47,6 +47,10 @@ type Question struct {
 	// ProjectID : le projet de la conversation, à son ouverture seulement
 	// ("" : aucun ; ignoré pour une question suivante).
 	ProjectID string
+	// Model : le modèle de la conversation, à son ouverture seulement
+	// ("" : le réglage du user à chaque réponse ; ignoré pour une question
+	// suivante). Inconnu : ErrUnknownModel, rien n'est créé.
+	Model string
 }
 
 // WebAvailable : le modèle en vigueur pour la portée du contexte peut lire
@@ -174,6 +178,60 @@ func (s *Service) modelFor(ctx context.Context, scope tenancy.Scope) (ModelOptio
 		return ModelOption{}, fmt.Errorf("assistant: modèle %s sans moteur", opt.ID)
 	}
 	return opt, nil
+}
+
+// findModel : l'option proposée d'identifiant id.
+func (s *Service) findModel(id string) (ModelOption, bool) {
+	for _, o := range s.Models {
+		if o.ID == id {
+			return o, true
+		}
+	}
+	return ModelOption{}, false
+}
+
+// ConversationModel : le modèle qui répond dans la conversation — celui
+// fixé à son ouverture s'il est encore proposé, sinon le réglage du user.
+// Une discussion ouverte en local dont le modèle a disparu ne retombe que
+// sur un autre modèle local : jamais un envoi chez Anthropic qu'elle
+// n'avait pas choisi (erreur s'il n'y en a aucun).
+func (s *Service) ConversationModel(ctx context.Context, c Conversation) (ModelOption, error) {
+	return s.conversationModel(ctx, s.scope(ctx), c)
+}
+
+func (s *Service) conversationModel(ctx context.Context, scope tenancy.Scope, c Conversation) (ModelOption, error) {
+	if c.Model == "" {
+		return s.modelFor(ctx, scope)
+	}
+	if opt, ok := s.findModel(c.Model); ok && opt.Runner != nil {
+		return opt, nil
+	}
+	if isLocalModelID(c.Model) {
+		def, err := s.modelFor(ctx, scope)
+		if err == nil && def.Local {
+			s.logf("assistant: modèle %s plus proposé : %s", c.Model, def.ID)
+			return def, nil
+		}
+		for _, o := range s.Models {
+			if o.Local && o.Runner != nil {
+				s.logf("assistant: modèle %s plus proposé : %s", c.Model, o.ID)
+				return o, nil
+			}
+		}
+		return ModelOption{}, errors.New("assistant: modèle local indisponible (discussion ouverte en local)")
+	}
+	s.logf("assistant: modèle %s plus proposé : modèle du réglage", c.Model)
+	return s.modelFor(ctx, scope)
+}
+
+// isLocalModelID : l'identifiant désigne un modèle local (les options
+// locales portent le préfixe « local- », cf. ModelLocalDocuments).
+func isLocalModelID(id string) bool { return strings.HasPrefix(id, "local-") }
+
+// WebAvailableFor : le modèle de la conversation peut lire le web.
+func (s *Service) WebAvailableFor(ctx context.Context, c Conversation) bool {
+	opt, err := s.ConversationModel(ctx, c)
+	return err == nil && opt.Web
 }
 
 // SetModel enregistre le modèle choisi pour la portée du contexte, sans
@@ -378,7 +436,17 @@ func (s *Service) StartInProject(ctx context.Context, projectID, text string) (C
 // contexte : projects.ErrNotFound, rien n'est créé.
 func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, error) {
 	text, att := q.Text, q.Attachments
-	if q.Web && !s.WebAvailable(ctx) {
+	webOK := false
+	if q.Model != "" {
+		opt, ok := s.findModel(q.Model)
+		if !ok {
+			return Conversation{}, fmt.Errorf("%w : %q", ErrUnknownModel, q.Model)
+		}
+		webOK = opt.Web
+	} else if q.Web {
+		webOK = s.WebAvailable(ctx)
+	}
+	if q.Web && !webOK {
 		return Conversation{}, ErrWebUnavailable
 	}
 	title := text
@@ -405,7 +473,7 @@ func (s *Service) StartQuestion(ctx context.Context, q Question) (Conversation, 
 		return Conversation{}, err
 	}
 	now := s.now()
-	c := Conversation{ID: id, Title: titleOf(title), ProjectID: q.ProjectID, CreatedAt: now, UpdatedAt: now}
+	c := Conversation{ID: id, Title: titleOf(title), ProjectID: q.ProjectID, Model: q.Model, CreatedAt: now, UpdatedAt: now}
 	if err := s.db(ctx).Create(ctx, c); err != nil {
 		return Conversation{}, err
 	}
@@ -440,8 +508,18 @@ func (s *Service) AskQuestion(ctx context.Context, id string, q Question) error 
 	if s.Runner == nil && len(s.Models) == 0 {
 		return errors.New("assistant: aucun modèle configuré")
 	}
-	if q.Web && !s.WebAvailable(ctx) {
-		return ErrWebUnavailable
+	if q.Web {
+		// Le web suit le modèle de la conversation, pas le réglage.
+		conv, ok, err := s.db(ctx).Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		if !s.WebAvailableFor(ctx, conv) {
+			return ErrWebUnavailable
+		}
 	}
 	scope := s.scope(ctx)
 	now := s.now()
@@ -722,7 +800,13 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	scancel()
 	origin := changes.Origin{By: changes.ByAssistant, Ref: id + "/" + replyID, Hold: hold}
 	mctx, mcancel := context.WithTimeout(base, 15*time.Second)
-	opt, optErr := s.modelFor(mctx, scope)
+	var opt ModelOption
+	var optErr error
+	if convOK {
+		opt, optErr = s.conversationModel(mctx, scope, conv)
+	} else {
+		opt, optErr = s.modelFor(mctx, scope)
+	}
 	mcancel()
 	web := wantWeb && optErr == nil && opt.Web
 	if web {

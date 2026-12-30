@@ -64,7 +64,7 @@ func scheduleForm(text, kind, hhmm string, days ...string) url.Values {
 
 func TestAssistant_SchedulesHiddenWithoutScheduler(t *testing.T) {
 	s, _, _ := newAssistantServer(t, nil)
-	if body := do(s, http.MethodGet, "/assistant", nil).Body.String(); strings.Contains(body, "Planifiées") {
+	if body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String(); strings.Contains(body, "Planifiées") {
 		t.Error("section Planifiées sans planificateur")
 	}
 	if rec := do(s, http.MethodPost, "/assistant/schedules", scheduleForm("x", "daily", "07:30")); rec.Code != http.StatusNotFound {
@@ -74,7 +74,7 @@ func TestAssistant_SchedulesHiddenWithoutScheduler(t *testing.T) {
 
 func TestAssistant_SchedulesSection(t *testing.T) {
 	s, sched, _, _ := newScheduleServer(t)
-	body := do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	for _, want := range []string{"Planifiées", `action="/assistant/schedules"`, `name="kind"`, `type="time"`, `name="weekday"`, "Aucune consigne planifiée"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
@@ -83,7 +83,7 @@ func TestAssistant_SchedulesSection(t *testing.T) {
 	if _, err := sched.Create(context.Background(), "Résume ce que je dois payer", assistant.Frequency{Kind: assistant.FreqDaily, Hour: 7, Minute: 30}, true); err != nil {
 		t.Fatal(err)
 	}
-	body = do(s, http.MethodGet, "/assistant", nil).Body.String()
+	body = do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
 	for _, want := range []string{"Résume ce que je dois payer", "Chaque jour à 07:30", "24/12 07:30", "Jamais exécutée", "Lancer maintenant", "Désactiver"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ligne sans %q", want)
@@ -94,7 +94,7 @@ func TestAssistant_SchedulesSection(t *testing.T) {
 func TestAssistant_CreateSchedule(t *testing.T) {
 	s, sched, _, _ := newScheduleServer(t)
 	rec := do(s, http.MethodPost, "/assistant/schedules", scheduleForm("Résumé du lundi", "weekdays", "08:15", "1", "3"))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/assistant/settings#schedules" {
 		t.Fatalf("création = %d %q : %s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
 	}
 	list, _ := sched.List(context.Background())
@@ -146,7 +146,7 @@ func TestAssistant_EditToggleDeleteSchedule(t *testing.T) {
 	if got, _, _ := sched.Get(context.Background(), sc.ID); got.Active {
 		t.Error("toujours active")
 	}
-	if !strings.Contains(do(s, http.MethodGet, "/assistant", nil).Body.String(), "Activer") {
+	if !strings.Contains(do(s, http.MethodGet, "/assistant/settings", nil).Body.String(), "Activer") {
 		t.Error("pas de bouton Activer pour une consigne inactive")
 	}
 	do(s, http.MethodPost, path+"/toggle", nil)
@@ -175,7 +175,7 @@ func TestAssistant_RunScheduleNow(t *testing.T) {
 	if !strings.Contains(body, "Rien à payer cette semaine.") || !strings.Contains(body, "Consigne planifiée") {
 		t.Errorf("conversation : %s", body)
 	}
-	if !strings.Contains(do(s, http.MethodGet, "/assistant", nil).Body.String(), "Réussie") {
+	if !strings.Contains(do(s, http.MethodGet, "/assistant/settings", nil).Body.String(), "Réussie") {
 		t.Error("dernière exécution non affichée")
 	}
 }
@@ -197,7 +197,7 @@ func TestAssistant_ScheduleOfAnotherUserIs404(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(do(s, http.MethodGet, "/assistant", nil).Body.String(), "secret de bob") {
+	if strings.Contains(do(s, http.MethodGet, "/assistant/settings", nil).Body.String(), "secret de bob") {
 		t.Error("la consigne de bob est listée")
 	}
 	got, _, _ := other.GetSchedule(context.Background(), "de-bob")
@@ -209,7 +209,7 @@ func TestAssistant_ScheduleOfAnotherUserIs404(t *testing.T) {
 func TestAssistant_ScheduleTextEscaped(t *testing.T) {
 	s, sched, _, _ := newScheduleServer(t)
 	sc, _ := sched.Create(context.Background(), "<script>alert(1)</script>", assistant.Frequency{Kind: assistant.FreqDaily, Hour: 7}, true)
-	for _, path := range []string{"/assistant", "/assistant/schedules/" + sc.ID} {
+	for _, path := range []string{"/assistant/settings", "/assistant/schedules/" + sc.ID} {
 		body := do(s, http.MethodGet, path, nil).Body.String()
 		if strings.Contains(body, "<script>alert(1)") || !strings.Contains(body, "&lt;script&gt;") {
 			t.Errorf("%s : texte non échappé", path)

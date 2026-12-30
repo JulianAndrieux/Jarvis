@@ -26,6 +26,7 @@ func (s *Server) assistantRoutes(r chi.Router) {
 	r.Post("/assistant", s.handleAssistantStart)
 	// Déclarée avant /assistant/{id}/… : chi préfère de toute façon le
 	// segment statique, mais l'ordre dit l'intention.
+	r.Get("/assistant/settings", s.handleAssistantSettingsPage)
 	r.Post("/assistant/settings", s.handleAssistantSettings)
 	r.Post("/assistant/settings/model", s.handleAssistantModel)
 	r.Post("/assistant/preferences/{pref}/update", s.handleAssistantPreferenceUpdate)
@@ -74,10 +75,14 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		v.Model, v.ModelLabel, v.ModelLocal = opt.ID, opt.Label, opt.Local
 	}
 	for _, c := range list {
-		v.Conversations = append(v.Conversations, templates.AssistantConvRow{
+		row := templates.AssistantConvRow{
 			ID: c.ID, Title: c.Title, When: c.UpdatedAt.Local().Format("02/01 15:04"),
-			Running: c.Active(now, s.Assistant.BusyLimit()),
-		})
+			Running: c.Active(now, s.Assistant.BusyLimit()), Scheduled: c.ScheduleID != "",
+		}
+		if o, ok := s.modelOption(c.Model); ok {
+			row.Model = o.Label
+		}
+		v.Conversations = append(v.Conversations, row)
 	}
 	if err := s.withSchedules(r, &v); err != nil {
 		return templates.AssistantView{}, err
@@ -111,7 +116,101 @@ func (s *Server) handleAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Shared, v.SharedTruncated = shared, truncated
+	q := r.URL.Query()
+	if s.openNewForm(r, shared) {
+		s.withNewModel(&v, q.Get("new"))
+	} else {
+		// La dernière conversation ordinaire (pas celle d'une consigne
+		// planifiée), à continuer sur place.
+		cur, ok, err := s.latestConversation(r)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if ok {
+			t, ok := s.threadWithPending(w, r, cur, nil)
+			if !ok {
+				return
+			}
+			v.Current = &t
+			// La présentation suit le modèle de cette conversation.
+			v.WebAvailable = t.WebAvailable
+			if t.ModelLabel != "" {
+				v.ModelLabel, v.ModelLocal = t.ModelLabel, t.ModelLocal
+			}
+		}
+	}
 	renderPage(w, r, http.StatusOK, templates.AssistantPage(v), "assistant")
+}
+
+// openNewForm : la page doit ouvrir le formulaire d'une nouvelle discussion
+// plutôt que la dernière conversation — « Nouvelle discussion » (?new=),
+// un brouillon partagé (favori, Ctrl+K), ou un lien depuis un dossier ou
+// un projet.
+func (s *Server) openNewForm(r *http.Request, shared bool) bool {
+	q := r.URL.Query()
+	for _, k := range []string{"new", "folder", "project"} {
+		if strings.TrimSpace(q.Get(k)) != "" {
+			return true
+		}
+	}
+	return shared
+}
+
+// modelOption : l'option de modèle proposée d'identifiant id.
+func (s *Server) modelOption(id string) (assistant.ModelOption, bool) {
+	if id == "" {
+		return assistant.ModelOption{}, false
+	}
+	for _, o := range s.Assistant.ModelOptions() {
+		if o.ID == id {
+			return o, true
+		}
+	}
+	return assistant.ModelOption{}, false
+}
+
+// withNewModel : le formulaire vierge ouvre la discussion avec ce modèle,
+// s'il est proposé (sinon : le modèle par défaut, sans champ caché).
+func (s *Server) withNewModel(v *templates.AssistantView, id string) {
+	o, ok := s.modelOption(id)
+	if !ok {
+		return
+	}
+	v.NewModel, v.NewModelLabel = o.ID, o.Label
+	v.ModelLabel, v.ModelLocal, v.WebAvailable = o.Label, o.Local, o.Web
+}
+
+// latestConversation : ma conversation ordinaire la plus récente, relue
+// avec ses messages (List ne les porte pas).
+func (s *Server) latestConversation(r *http.Request) (assistant.Conversation, bool, error) {
+	list, err := s.Assistant.List(r.Context())
+	if err != nil {
+		return assistant.Conversation{}, false, err
+	}
+	for _, c := range list {
+		if c.ScheduleID != "" {
+			continue
+		}
+		conv, ok, err := s.Assistant.Get(r.Context(), c.ID)
+		if err != nil || ok {
+			return conv, ok, err
+		}
+	}
+	return assistant.Conversation{}, false, nil
+}
+
+// handleAssistantSettingsPage : l'onglet « Paramètres et historique ».
+func (s *Server) handleAssistantSettingsPage(w http.ResponseWriter, r *http.Request) {
+	if !s.assistantEnabled(w, r) {
+		return
+	}
+	v, err := s.assistantView(r, "", "")
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	renderPage(w, r, http.StatusOK, templates.AssistantSettingsPage(v), "assistant settings")
 }
 
 // currentFolder : le dossier courant (chemin) passé à la page de
@@ -151,10 +250,26 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	in, status, err := s.parseAsk(w, r)
+	// Le modèle de la nouvelle discussion (vide : le réglage du user). Un
+	// modèle inconnu est refusé avant tout import ; le web suit ce modèle.
+	model := strings.TrimSpace(r.FormValue("model"))
+	webOK := s.Assistant.WebAvailable(r.Context())
+	var err error
+	status := http.StatusBadRequest
+	in := askInput{Text: r.FormValue("text")}
+	if model != "" {
+		if o, ok := s.modelOption(model); ok {
+			webOK = o.Web
+		} else {
+			err = fmt.Errorf("%w : %q", assistant.ErrUnknownModel, model)
+		}
+	}
+	if err == nil {
+		in, status, err = s.parseAsk(w, r, webOK)
+	}
 	var conv assistant.Conversation
 	if err == nil {
-		conv, err = s.Assistant.StartQuestion(r.Context(), assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web, ProjectID: projectID})
+		conv, err = s.Assistant.StartQuestion(r.Context(), assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web, ProjectID: projectID, Model: model})
 		if errors.Is(err, projects.ErrNotFound) {
 			http.NotFound(w, r)
 			return
@@ -169,6 +284,7 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.Folder, v.ProjectID = in.Folder, projectID
+		s.withNewModel(&v, model)
 		renderPage(w, r, status, templates.AssistantPage(v), "assistant")
 		return
 	}
@@ -183,7 +299,7 @@ const attachField = "file"
 // conversion, file, doublons), tag « assistant », dans le dossier courant
 // si les dossiers existent. status : le code à rendre avec err. Le web
 // demandé alors qu'il n'est pas disponible est refusé avant tout import.
-func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (in askInput, status int, err error) {
+func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request, webOK bool) (in askInput, status int, err error) {
 	status = http.StatusBadRequest
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		in = askInput{Text: r.FormValue("text"), Web: r.FormValue("web") != ""}
@@ -191,7 +307,7 @@ func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (in askInput, 
 			// La fenêtre Ctrl+K pose sa saisie sous le nom q.
 			in.Text = r.FormValue("q")
 		}
-		if in.Web && !s.Assistant.WebAvailable(r.Context()) {
+		if in.Web && !webOK {
 			return in, status, assistant.ErrWebUnavailable
 		}
 		return in, status, nil
@@ -205,7 +321,7 @@ func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (in askInput, 
 	if s.foldersEnabled() {
 		in.Folder = strings.TrimSpace(first(r.MultipartForm.Value["folder"]))
 	}
-	if in.Web && !s.Assistant.WebAvailable(r.Context()) {
+	if in.Web && !webOK {
 		return in, status, assistant.ErrWebUnavailable
 	}
 	files := r.MultipartForm.File[attachField]
@@ -300,7 +416,12 @@ func (s *Server) threadWithPending(w http.ResponseWriter, r *http.Request, conv 
 	}
 	t.ClaudePause = s.claudePause()
 	t.Folder = s.currentFolder(r)
-	t.WebAvailable = s.Assistant.WebAvailable(r.Context())
+	// Le modèle et le web suivent la conversation (modèle fixé à son
+	// ouverture), pas seulement le réglage du user.
+	t.WebAvailable = s.Assistant.WebAvailableFor(r.Context(), conv)
+	if opt, err := s.Assistant.ConversationModel(r.Context(), conv); err == nil {
+		t.ModelLabel, t.ModelLocal = opt.Label, opt.Local
+	}
 	if conv.ProjectID != "" {
 		t.ProjectID, t.ProjectName = conv.ProjectID, "(projet supprimé)"
 		if s.Projects != nil {
@@ -393,10 +514,10 @@ func (s *Server) handleAssistantSettings(w http.ResponseWriter, r *http.Request)
 			serverError(w, lerr)
 			return
 		}
-		renderPage(w, r, http.StatusBadRequest, templates.AssistantPage(v), "assistant")
+		renderPage(w, r, http.StatusBadRequest, templates.AssistantSettingsPage(v), "assistant settings")
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, "/assistant/settings", http.StatusSeeOther)
 }
 
 // handleAssistantModel : le modèle de l'assistant, au choix de l'utilisateur.
@@ -414,10 +535,10 @@ func (s *Server) handleAssistantModel(w http.ResponseWriter, r *http.Request) {
 			serverError(w, lerr)
 			return
 		}
-		renderPage(w, r, status, templates.AssistantPage(v), "assistant")
+		renderPage(w, r, status, templates.AssistantSettingsPage(v), "assistant settings")
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, "/assistant/settings", http.StatusSeeOther)
 }
 
 // assistantOps : la conversation de l'URL et mes opérations en attente
@@ -601,14 +722,16 @@ func (s *Server) handleAssistantAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 	// Conversation inconnue (ou d'un autre) : 404 avant tout import.
-	if _, ok, err := s.Assistant.Get(r.Context(), id); err != nil {
+	conv, ok, err := s.Assistant.Get(r.Context(), id)
+	if err != nil {
 		serverError(w, err)
 		return
 	} else if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	in, status, err := s.parseAsk(w, r)
+	// Le web suit le modèle de la conversation.
+	in, status, err := s.parseAsk(w, r, s.Assistant.WebAvailableFor(r.Context(), conv))
 	if err == nil {
 		err = s.Assistant.AskQuestion(r.Context(), id, assistant.Question{Text: in.Text, Attachments: in.Att, Web: in.Web})
 		status = http.StatusBadRequest
@@ -639,5 +762,5 @@ func (s *Server) handleAssistantDelete(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, "/assistant/settings#conversations", http.StatusSeeOther)
 }

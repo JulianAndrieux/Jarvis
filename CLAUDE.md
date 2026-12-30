@@ -4571,6 +4571,27 @@ décisions : `docs/plan-multi-environnement.md`.
     donne sous WSL).
   - `patientPing` : une minute d'attente de mongod au démarrage.
 
+- **Ticket « Page assistant : deux onglets » : fait, testé (contrat Mongo
+  passé sur la vraie base), en attente de validation utilisateur.**
+  - **Discussion** (`/assistant`) : la dernière conversation ordinaire
+    (celles des consignes planifiées exclues), continuable sur place ;
+    boutons « Nouvelle discussion · Claude » / « · <modèle local> »
+    (`?new=<modèle>`, un seul bouton `?new=1` sans choix). Le formulaire
+    vierge s'ouvre aussi sans conversation, avec un brouillon partagé, ou
+    depuis un dossier ou un projet. **Paramètres et historique**
+    (`/assistant/settings`) : modèle par défaut, mode des actions,
+    préférences, historique, consignes planifiées, favori ; les réglages
+    y redirigent (ancres `#preferences`, `#schedules`, `#conversations`).
+  - **Modèle fixé à l'ouverture** (`Conversation.Model`, `Question.Model`) :
+    vide (anciennes conversations, Ctrl+K, projets, consignes planifiées)
+    = le réglage du user à chaque réponse, aucune migration ; inconnu à
+    l'ouverture : 400, rien de créé. Le web suit le modèle de la
+    conversation (jamais en local). Un modèle fixé qui n'est plus proposé
+    retombe sur le réglage — sauf une discussion locale, qui ne retombe que
+    sur un autre modèle local, sinon erreur : jamais d'envoi chez Anthropic
+    qu'elle n'avait pas choisi (exception 9 inchangée).
+  - **Non validé** : le rendu dans un navigateur.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

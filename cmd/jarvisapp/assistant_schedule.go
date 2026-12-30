@@ -133,11 +133,15 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.ScheduleForm = form
-		renderPage(w, r, http.StatusBadRequest, templates.AssistantPage(v), "assistant")
+		renderPage(w, r, http.StatusBadRequest, templates.AssistantSettingsPage(v), "assistant settings")
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, schedulesURL, http.StatusSeeOther)
 }
+
+// schedulesURL : la section des consignes planifiées, dans l'onglet
+// Paramètres et historique de l'assistant.
+const schedulesURL = "/assistant/settings#schedules"
 
 // schedule charge la consigne de l'URL ; false : la réponse (404 ou
 // erreur) est déjà écrite.
@@ -179,7 +183,7 @@ func (s *Server) handleScheduleSave(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err == nil:
-		http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+		http.Redirect(w, r, schedulesURL, http.StatusSeeOther)
 	case errors.Is(err, assistant.ErrScheduleNotFound):
 		http.NotFound(w, r)
 	default:
@@ -200,7 +204,7 @@ func (s *Server) handleScheduleToggle(w http.ResponseWriter, r *http.Request) {
 		scheduleError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, schedulesURL, http.StatusSeeOther)
 }
 
 func (s *Server) handleScheduleRun(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +227,7 @@ func (s *Server) handleScheduleDelete(w http.ResponseWriter, r *http.Request) {
 		scheduleError(w, r, err)
 		return
 	}
-	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+	http.Redirect(w, r, schedulesURL, http.StatusSeeOther)
 }
 
 func scheduleError(w http.ResponseWriter, r *http.Request, err error) {

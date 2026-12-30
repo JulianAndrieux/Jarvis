@@ -113,8 +113,11 @@ type Conversation struct {
 	// ProjectID : le projet de la conversation (vide : aucun). Ses
 	// consignes s'ajoutent à celles de l'assistant, et ses outils de
 	// recherche sont limités au projet par défaut.
-	ProjectID string    `bson:"project_id"`
-	Messages  []Message `bson:"messages"`
+	ProjectID string `bson:"project_id"`
+	// Model : l'option de modèle fixée à l'ouverture (ModelOption.ID) ;
+	// vide : le réglage du user, relu à chaque réponse.
+	Model    string    `bson:"model"`
+	Messages []Message `bson:"messages"`
 	// Running : une réponse est en préparation depuis RunStartedAt ; Live :
 	// ses étapes au fil de l'eau (vidées quand la réponse est enregistrée).
 	Running      bool      `bson:"running"`

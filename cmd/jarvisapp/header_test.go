@@ -65,7 +65,7 @@ func TestSpaces_UserRailNavigation(t *testing.T) {
 			continue
 		}
 		r := railOf(t, body)
-		for _, want := range []string{`class="brand"`, `href="/assistant" class="rail-new"`, "Nouvelle conversation", `<nav class="app-nav" id="app-nav"`} {
+		for _, want := range []string{`class="brand"`, `href="/assistant?new=1" class="rail-new"`, "Nouvelle conversation", `<nav class="app-nav" id="app-nav"`} {
 			if !strings.Contains(r, want) {
 				t.Errorf("%s: %s not in the rail", path, want)
 			}

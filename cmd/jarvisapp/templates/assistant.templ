@@ -1,6 +1,9 @@
 package templates
 
-import "fmt"
+import (
+	"fmt"
+	"net/url"
+)
 
 // Jalon 55 : l'assistant. Le texte de Claude est rendu en Markdown échappé
 // (c'est la sortie d'un modèle qui a lu des emails et des documents) ; la
@@ -102,6 +105,10 @@ type AssistantThread struct {
 	ProjectName string
 	// PreferenceError : « Retenir » a été refusé (limite, doublon).
 	PreferenceError string
+	// ModelLabel : le modèle qui répond dans cette conversation ("" : pas
+	// de libellé) ; ModelLocal : rien ne sort de la machine.
+	ModelLabel string
+	ModelLocal bool
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -110,6 +117,10 @@ type AssistantConvRow struct {
 	Title   string
 	When    string
 	Running bool
+	// Model : le libellé du modèle fixé à l'ouverture ("" : le réglage) ;
+	// Scheduled : la conversation d'une consigne planifiée.
+	Model     string
+	Scheduled bool
 }
 
 // AssistantView : la page d'accueil de l'assistant.
@@ -158,6 +169,13 @@ type AssistantView struct {
 	PreferenceMax   int
 	PreferenceChars int
 	PreferenceError string
+	// Current : la conversation affichée dans l'onglet Discussion (nil : le
+	// formulaire d'une nouvelle discussion) ; NewModel : le modèle de cette
+	// nouvelle discussion ("" : le modèle par défaut), NewModelLabel son
+	// libellé.
+	Current       *AssistantThread
+	NewModel      string
+	NewModelLabel string
 }
 
 // assistantWebOption : la case « autoriser le web pour cette question »,
@@ -299,6 +317,25 @@ templ assistantStyle() {
 		}
 		.page-title a {
 			white-space: nowrap;
+		}
+		.assistant-tabs a.tab {
+			text-decoration: none;
+			display: inline-block;
+		}
+		.assistant-new {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .5rem;
+			margin: .5rem 0 1rem;
+		}
+		.assistant-current {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: .5rem;
+		}
+		.assistant-current h3 {
+			margin: 0;
 		}
 		.assistant-ask.dragging {
 			outline: 2px dashed var(--accent);
@@ -511,7 +548,7 @@ templ scheduleFormFields(f AssistantScheduleForm) {
 
 // assistantSchedules : la section « Planifiées » de la page d'accueil.
 templ assistantSchedules(v AssistantView) {
-	<section>
+	<section id="schedules">
 		<h3>Planifiées <span class="count">{ fmt.Sprint(len(v.Schedules)) }</span></h3>
 		<p class="muted">
 			Des consignes que Jarvis fait exécuter par l'assistant à heure fixe, avec tes droits, dans une conversation
@@ -585,7 +622,7 @@ templ AssistantSchedulePage(f AssistantScheduleForm) {
 		<div class="page-wide">
 			<div class="page-title">
 				<h2>Consigne planifiée</h2>
-				<a href="/assistant">← Assistant</a>
+				<a href="/assistant/settings#schedules">← Consignes planifiées</a>
 			</div>
 			<form class="card assistant-ask schedule-form" method="post" action={ templ.SafeURL(f.Action) }>
 				@scheduleFormFields(f)
@@ -632,7 +669,7 @@ templ assistantSettings(v AssistantView) {
 templ assistantModelSettings(v AssistantView) {
 	if len(v.Models) > 1 {
 		<form class="card assistant-settings" method="post" action="/assistant/settings/model">
-			<strong>Modèle de l'assistant</strong>
+			<strong>Modèle par défaut</strong>
 			for _, o := range v.Models {
 				<label>
 					<input type="radio" name="model" value={ o.ID } checked?={ o.ID == v.Model }/>
@@ -641,7 +678,9 @@ templ assistantModelSettings(v AssistantView) {
 			}
 			<button type="submit" class="button">Enregistrer</button>
 			<p class="muted">
-				Pour toi, dans cet environnement. Avec un modèle local, rien ne sort de la machine, mais la réponse
+				Pour toi, dans cet environnement : utilisé pour les discussions ouvertes sans choix, Ctrl+K, les projets
+				et les consignes planifiées (une discussion ouverte par « Nouvelle discussion » garde son modèle).
+				Avec un modèle local, rien ne sort de la machine, mais la réponse
 				attend que les modèles locaux soient libres (documents, emails) et un petit modèle appelle moins bien
 				les outils. Avec Claude, ce que l'assistant lit pour répondre part à l'API d'Anthropic.
 			</p>
@@ -737,11 +776,97 @@ templ assistantPreferences(v AssistantView) {
 	</section>
 }
 
+// assistantTabs : les deux onglets de l'assistant — deux adresses, pas
+// du JavaScript (une redirection après un réglage reste simple).
+templ assistantTabs(active string) {
+	<nav class="tabs assistant-tabs" role="tablist">
+		<a class="tab" href="/assistant" aria-selected={ fmt.Sprint(active == "chat") }>💬 Discussion</a>
+		<a class="tab" href="/assistant/settings" aria-selected={ fmt.Sprint(active == "settings") }>⚙ Paramètres et historique</a>
+	</nav>
+}
+
+// assistantNewButtons : ouvrir une nouvelle discussion, avec chacun des
+// modèles proposés (un seul bouton sans choix).
+templ assistantNewButtons(v AssistantView) {
+	<div class="assistant-new">
+		if len(v.Models) > 1 {
+			for _, o := range v.Models {
+				<a class="button" href={ templ.SafeURL("/assistant?new=" + url.QueryEscape(o.ID)) }>＋ Nouvelle discussion · { o.Label }</a>
+			}
+		} else {
+			<a class="button" href="/assistant?new=1">＋ Nouvelle discussion</a>
+		}
+	</div>
+}
+
+// assistantModelChip : le modèle qui répond dans la discussion.
+templ assistantModelChip(label string, local bool) {
+	if label != "" {
+		<span class="chip assistant-model-chip">
+			💬 { label }
+			if local {
+				· rien ne sort de la machine
+			}
+		</span>
+	}
+}
+
+// assistantNewForm : la question qui ouvre une nouvelle discussion.
+templ assistantNewForm(v AssistantView) {
+	<form class="card assistant-ask" method="post" action="/assistant" enctype="multipart/form-data">
+		if v.Error != "" {
+			<p class="error">{ v.Error }</p>
+		}
+		if v.Shared {
+			<p class="assistant-shared">
+				Texte reçu d'une autre page, pré-rempli ci-dessous — rien n'a été envoyé : relis puis clique sur Demander.
+				if v.SharedTruncated {
+					(tronqué à 10 000 caractères)
+				}
+			</p>
+		}
+		if v.NewModel != "" {
+			<input type="hidden" name="model" value={ v.NewModel }/>
+			<p class="muted">Nouvelle discussion avec { v.NewModelLabel }.</p>
+		}
+		<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
+		if len(v.Projects) > 0 {
+			<label class="assistant-project">
+				🗂 Projet :
+				<select name="project_id">
+					<option value="">aucun (toute la base)</option>
+					for _, p := range v.Projects {
+						<option value={ p.ID } selected?={ p.ID == v.ProjectID }>{ p.Label }</option>
+					}
+				</select>
+			</label>
+		}
+		@assistantWebOption(v.WebAvailable)
+		<div class="row">
+			<span class="muted">
+				Glisse un fichier ici : il est importé dans Documents (tag assistant)
+				if v.Folder != "" {
+					, dans { v.Folder }
+				}
+				.
+			</span>
+			<span class="assistant-attach-row">
+				@assistantAttachInput(v.Folder)
+				<button type="submit" class="button-primary">Demander</button>
+			</span>
+		</div>
+	</form>
+	@assistantDropScript()
+}
+
+// AssistantPage : l'onglet Discussion — la dernière conversation, à
+// continuer, ou une nouvelle discussion.
 templ AssistantPage(v AssistantView) {
 	@Layout("Assistant", "assistant") {
 		@assistantStyle()
 		<div class="page-wide">
 			<div class="page-title"><h2>Assistant</h2></div>
+			@assistantTabs("chat")
 			@claudePauseBanner(v.ClaudePause)
 			<p class="muted">
 				Pose une question sur tes documents, tes emails, tes notes et tes tâches, ou demande une action :
@@ -756,53 +881,41 @@ templ AssistantPage(v AssistantView) {
 					Il ne va sur le web que pour une question où tu coches la case.
 				}
 			</p>
-			<form class="card assistant-ask" method="post" action="/assistant" enctype="multipart/form-data">
-				if v.Error != "" {
-					<p class="error">{ v.Error }</p>
-				}
-				if v.Shared {
-					<p class="assistant-shared">
-						Texte reçu d'une autre page, pré-rempli ci-dessous — rien n'a été envoyé : relis puis clique sur Demander.
-						if v.SharedTruncated {
-							(tronqué à 10 000 caractères)
-						}
-					</p>
-				}
-				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
-				if len(v.Projects) > 0 {
-					<label class="assistant-project">
-						🗂 Projet :
-						<select name="project_id">
-							<option value="">aucun (toute la base)</option>
-							for _, p := range v.Projects {
-								<option value={ p.ID } selected?={ p.ID == v.ProjectID }>{ p.Label }</option>
-							}
-						</select>
-					</label>
-				}
-				@assistantWebOption(v.WebAvailable)
-				<div class="row">
-					<span class="muted">
-						Une nouvelle conversation à chaque question posée ici. Glisse un fichier ici : il est importé dans Documents (tag assistant)
-						if v.Folder != "" {
-							, dans { v.Folder }
-						}
-						.
-					</span>
-					<span class="assistant-attach-row">
-						@assistantAttachInput(v.Folder)
-						<button type="submit" class="button-primary">Demander</button>
-					</span>
+			@assistantNewButtons(v)
+			if v.Current != nil {
+				<div class="assistant-current">
+					<h3><a href={ templ.SafeURL("/assistant/" + v.Current.ID) }>{ v.Current.Title }</a></h3>
+					if v.Current.ProjectID != "" {
+						<a class="chip" href={ templ.SafeURL("/projects/" + v.Current.ProjectID) } title="Les recherches de l'assistant portent d'abord sur ce projet">🗂 Projet : { v.Current.ProjectName }</a>
+					}
+					@assistantModelChip(v.Current.ModelLabel, v.Current.ModelLocal)
 				</div>
-			</form>
-			@assistantDropScript()
+				@AssistantThreadFragment(*v.Current)
+			} else {
+				@assistantNewForm(v)
+			}
+		</div>
+	}
+}
+
+// AssistantSettingsPage : l'onglet Paramètres et historique — modèle par
+// défaut, actions, préférences, conversations, consignes planifiées, favori.
+templ AssistantSettingsPage(v AssistantView) {
+	@Layout("Assistant · paramètres", "assistant") {
+		@assistantStyle()
+		<div class="page-wide">
+			<div class="page-title"><h2>Assistant</h2></div>
+			@assistantTabs("settings")
+			if v.Error != "" {
+				<p class="error">{ v.Error }</p>
+			}
 			@assistantModelSettings(v)
 			@assistantSettings(v)
 			if v.PreferencesOn {
 				@assistantPreferences(v)
 			}
-			<section>
-				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
+			<section id="conversations">
+				<h3>Historique <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
 				if len(v.Conversations) == 0 {
 					<p class="muted">Aucune conversation pour l'instant.</p>
 				} else {
@@ -810,6 +923,12 @@ templ AssistantPage(v AssistantView) {
 						for _, c := range v.Conversations {
 							<li>
 								<a class="title" href={ templ.SafeURL("/assistant/" + c.ID) }>{ c.Title }</a>
+								if c.Scheduled {
+									<span class="chip">☀ planifiée</span>
+								}
+								if c.Model != "" {
+									<span class="chip">{ c.Model }</span>
+								}
 								if c.Running {
 									<span class="chip">réponse en cours…</span>
 								}
@@ -843,11 +962,15 @@ templ AssistantConversationPage(t AssistantThread) {
 		<div class="page-wide">
 			<div class="page-title">
 				<h2>{ t.Title }</h2>
-				<a href="/assistant">← Toutes les conversations</a>
+				<a href="/assistant/settings#conversations">← Historique</a>
 			</div>
-			if t.ProjectID != "" {
+			@assistantTabs("chat")
+			if t.ProjectID != "" || t.ModelLabel != "" {
 				<p>
-					<a class="chip" href={ templ.SafeURL("/projects/" + t.ProjectID) } title="Les recherches de l'assistant portent d'abord sur ce projet">🗂 Projet : { t.ProjectName }</a>
+					if t.ProjectID != "" {
+						<a class="chip" href={ templ.SafeURL("/projects/" + t.ProjectID) } title="Les recherches de l'assistant portent d'abord sur ce projet">🗂 Projet : { t.ProjectName }</a>
+					}
+					@assistantModelChip(t.ModelLabel, t.ModelLocal)
 				</p>
 			}
 			@claudePauseBanner(t.ClaudePause)

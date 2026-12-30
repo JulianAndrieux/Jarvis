@@ -72,7 +72,7 @@ func TestAssistantRetain(t *testing.T) {
 	if strings.Contains(get(t, s, conv).Body.String(), "/preferences/"+p.ID+"/retain") {
 		t.Error("la proposition est encore affichée")
 	}
-	page := get(t, s, "/assistant").Body.String()
+	page := get(t, s, "/assistant/settings").Body.String()
 	if !strings.Contains(page, "Préférences retenues") || !strings.Contains(page, "montants au format 1 234,56 €") {
 		t.Error("préférence absente de la page Assistant")
 	}
@@ -183,7 +183,7 @@ func TestAssistantPreferences_HiddenWithoutStore(t *testing.T) {
 	s, _, _ := newAssistantServer(t, func(ctx context.Context, req assistant.Request) (assistant.Reply, error) {
 		return assistant.Reply{Text: "ok"}, nil
 	})
-	if strings.Contains(get(t, s, "/assistant").Body.String(), "Préférences retenues") {
+	if strings.Contains(get(t, s, "/assistant/settings").Body.String(), "Préférences retenues") {
 		t.Error("section affichée sans store")
 	}
 	for _, path := range []string{"/assistant/preferences/x/update", "/assistant/preferences/x/delete", "/assistant/abc/preferences/x/retain", "/assistant/abc/preferences/x/ignore"} {
