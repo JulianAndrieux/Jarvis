@@ -243,9 +243,11 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
 - Caméras : `/cameras`, `/cameras/{name}/…`.
 - Tickets : `/tickets`, `/tickets/{id}` et ses actions (analyser,
   valider, développer, accepter, annuler, reprendre, ressusciter, pousser).
-- Changements : `/changes…` ; Activité : `/activity` ; barre latérale :
-  `/sidebar` ; environnement : `POST /env/switch`.
-- Admin : `/admin/agents…`, `/admin/environments…`,
+- Changements : `/changes…` (atteint depuis la barre latérale et
+  l'assistant, plus d'onglet) ; barre latérale : `/sidebar` ;
+  environnement : `POST /env/switch`.
+- Admin : `/admin/agents…`, `/admin/activity` (ex-`/activity`, redirigée),
+  `/admin/environments…`,
   `/admin/architecture…`, `/admin/classes…`, `/admin/model`,
   `/admin/tests`, `POST /admin/tests/run`, `POST /admin/refresh`.
 
@@ -475,8 +477,11 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 - **Marchés** : recherche, suivi, fiche, état de la collecte.
 - **Caméras** : image fixe et direct à la demande.
 - **Tickets** : création, file, état, résumé une fois déployé.
-- **Changements** : modifications en attente, commit, abandon, conflits.
-- **Activité** : journal des modifications.
+- **Changements** (sans onglet, ouvert depuis la barre latérale ou une
+  réponse de l'assistant) : modifications en attente, commit, abandon,
+  conflits.
+- **Mise en page** : sections dans un rail à gauche (repliable, tiroir sur
+  téléphone), en-tête fin avec ☰, recherche Ctrl+K et barre latérale.
 - **Barre latérale** : tâches de la semaine, emails à traiter, à payer,
   en cours, erreurs, changements en attente, résumés du jour, pause de
   Claude, environnement.
@@ -484,6 +489,8 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 **Admin**
 
 - **Agents** : prompts de chaque agent, historique, rétablissement.
+- **Activité** : journal des modifications (réservé au propriétaire avec
+  l'authentification).
 - **Environnements** : créer, inviter, retirer.
 - **Architecture** : infrastructure sondée en direct, choix techniques,
   jalons, commits et diffs.

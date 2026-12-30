@@ -26,6 +26,7 @@ type ActivityView struct {
 
 templ ActivityPage(v ActivityView) {
 	@Layout("Activité", "activity") {
+		<div class="page-wide">
 		<div class="page-title"><h2>Activité</h2></div>
 		<p class="muted">
 			Ce qui a été modifié dans { v.EnvName }. Les lectures de documents
@@ -34,11 +35,11 @@ templ ActivityPage(v ActivityView) {
 		</p>
 		<div class="filters">
 			if v.Everyone {
-				<a class="chip" href="/activity">Mes modifications</a>
+				<a class="chip" href="/admin/activity">Mes modifications</a>
 				<span class="chip active">Tout l'environnement</span>
 			} else {
 				<span class="chip active">Mes modifications</span>
-				<a class="chip" href="/activity?tout=1">Tout l'environnement</a>
+				<a class="chip" href="/admin/activity?tout=1">Tout l'environnement</a>
 			}
 		</div>
 		if len(v.Entries) == 0 {
@@ -78,5 +79,6 @@ templ ActivityPage(v ActivityView) {
 			table.activity td { padding: .45rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; font-size: .92rem; }
 			table.activity .nowrap { white-space: nowrap; }
 		</style>
+		</div>
 	}
 }

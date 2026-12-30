@@ -12,6 +12,7 @@ import (
 
 templ MarketsPage(v MarketsView) {
 	@Layout("Marchés", "markets") {
+		<div class="page-wide">
 		<div class="page-title"><h2>Marchés</h2></div>
 		<p class="muted">
 			Marchés de prédiction Polymarket, en lecture seule. Les prix sont la
@@ -91,6 +92,7 @@ templ MarketsPage(v MarketsView) {
 				}
 			</section>
 		}
+		</div>
 	}
 }
 
@@ -145,6 +147,7 @@ templ marketRow(m polymarket.Market, watched bool, q string) {
 
 templ MarketDetailPage(v MarketDetailView) {
 	@Layout(v.Market.Question, "markets") {
+		<div class="page-wide">
 		<p><a href="/markets">← Marchés</a></p>
 		<div class="page-title">
 			<h2>{ v.Market.Question }</h2>
@@ -267,6 +270,7 @@ templ MarketDetailPage(v MarketDetailView) {
 				}
 			</p>
 		</section>
+		</div>
 	}
 }
 

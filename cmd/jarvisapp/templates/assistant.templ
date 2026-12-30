@@ -618,7 +618,7 @@ templ assistantSettings(v AssistantView) {
 		<button type="submit" class="button">Enregistrer</button>
 		<p class="muted">
 			Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents)
-			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements.
+			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse.
 			Archiver un email, le marquer payé, préparer un brouillon de réponse et créer un fichier dans Documents s'appliquent toujours tout de suite (le brouillon est déposé dans la boîte, jamais envoyé).
 			if !v.ValidationAvailable {
 				<br/>Validation indisponible : aucun changeset n'est configuré (--changeset-collection).
@@ -681,7 +681,7 @@ templ assistantPending(convID string, m AssistantMessage) {
 					</li>
 				}
 			</ul>
-			<a href="/changes">Voir dans Changements</a>
+			<a href="/changes">Voir toutes mes modifications en attente</a>
 		</div>
 	}
 }

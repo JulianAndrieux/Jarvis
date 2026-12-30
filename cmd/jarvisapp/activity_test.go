@@ -28,7 +28,7 @@ func TestActivityPage(t *testing.T) {
 
 	// Tout l'environnement : les deux lignes.
 	rec := httptest.NewRecorder()
-	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/activity?tout=1", nil))
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity?tout=1", nil))
 	body := rec.Body.String()
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
@@ -49,7 +49,7 @@ func TestActivityPage(t *testing.T) {
 	// « Mes modifications » : en mode mono-utilisateur, je suis l'utilisateur
 	// local — je vois les miennes, pas celles inscrites au nom d'un autre.
 	rec = httptest.NewRecorder()
-	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/activity", nil))
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity", nil))
 	body = rec.Body.String()
 	if !strings.Contains(body, "Courses") {
 		t.Error("mes modifications doivent apparaître")
@@ -79,7 +79,7 @@ func TestActivityPage_MesModifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	s.Routes().ServeHTTP(rec, withSession(httptest.NewRequest("GET", "http://127.0.0.1:8090/activity", nil), token))
+	s.Routes().ServeHTTP(rec, withSession(httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity", nil), token))
 	body := rec.Body.String()
 	if !strings.Contains(body, "Ma note") {
 		t.Error("mes modifications doivent apparaître")
@@ -89,7 +89,7 @@ func TestActivityPage_MesModifications(t *testing.T) {
 	}
 	// Et la vue de tout l'environnement les montre.
 	rec = httptest.NewRecorder()
-	s.Routes().ServeHTTP(rec, withSession(httptest.NewRequest("GET", "http://127.0.0.1:8090/activity?tout=1", nil), token))
+	s.Routes().ServeHTTP(rec, withSession(httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity?tout=1", nil), token))
 	if !strings.Contains(rec.Body.String(), "Sa note") {
 		t.Error("la vue de tout l'environnement doit montrer les modifications des autres")
 	}
@@ -100,9 +100,45 @@ func TestActivityPage_MesModifications(t *testing.T) {
 func TestActivityPage_SansJournal(t *testing.T) {
 	s, _ := newTestServer(t, &blockingRunner{})
 	rec := httptest.NewRecorder()
-	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/activity", nil))
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity", nil))
 	if rec.Code != 404 {
 		t.Errorf("code = %d, veut 404", rec.Code)
+	}
+}
+
+// Ticket « Améliorer l'ergonomie » : Activité vit dans l'Admin.
+func TestActivityPage_IsAdmin(t *testing.T) {
+	s, _ := newTestServer(t, &blockingRunner{})
+	s.Journal = changes.NewFakeJournal()
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/admin/activity", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if !strings.Contains(body, `class="theme-admin"`) {
+		t.Error("Activité doit avoir le thème de l'Admin")
+	}
+	if !strings.Contains(navLinks(body), `href="/admin/activity" class="active"`) {
+		t.Error("l'onglet Activité de l'Admin doit être actif")
+	}
+	for _, want := range []string{`href="/admin/activity"`, `href="/admin/activity?tout=1"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filtre %s absent", want)
+		}
+	}
+	if strings.Contains(body, `href="/activity`) {
+		t.Error("plus de lien vers l'ancienne adresse")
+	}
+}
+
+func TestActivity_OldAddressRedirects(t *testing.T) {
+	s, _ := newTestServer(t, &blockingRunner{})
+	s.Journal = changes.NewFakeJournal()
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1:8090/activity?tout=1", nil))
+	if rec.Code != 301 || rec.Header().Get("Location") != "/admin/activity?tout=1" {
+		t.Errorf("GET /activity?tout=1 = %d %q, veut 301 /admin/activity?tout=1", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

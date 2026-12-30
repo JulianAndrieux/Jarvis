@@ -52,7 +52,7 @@ func CamerasPage(v CamerasView) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<style>\n\t\t\t.cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 1rem; }\n\t\t\t.cam { padding: 0; overflow: hidden; }\n\t\t\t.cam.live { grid-column: 1 / -1; }\n\t\t\t.cam-view { position: relative; aspect-ratio: 16 / 9; background: var(--code-bg); }\n\t\t\t.cam-view video { width: 100%; height: 100%; object-fit: contain; display: block; }\n\t\t\t.cam-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--code-text); }\n\t\t\t.cam-state:empty { display: none; }\n\t\t\t.cam-bar { display: flex; align-items: center; justify-content: space-between; padding: .6rem .9rem; }\n\t\t</style> <div class=\"page-title\"><h2>Caméras</h2></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<style>\n\t\t\t.cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 1rem; }\n\t\t\t.cam { padding: 0; overflow: hidden; }\n\t\t\t.cam.live { grid-column: 1 / -1; }\n\t\t\t.cam-view { position: relative; aspect-ratio: 16 / 9; background: var(--code-bg); }\n\t\t\t.cam-view video { width: 100%; height: 100%; object-fit: contain; display: block; }\n\t\t\t.cam-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--code-text); }\n\t\t\t.cam-state:empty { display: none; }\n\t\t\t.cam-bar { display: flex; align-items: center; justify-content: space-between; padding: .6rem .9rem; }\n\t\t</style> <div class=\"page-wide\"><div class=\"page-title\"><h2>Caméras</h2></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -64,7 +64,7 @@ func CamerasPage(v CamerasView) templ.Component {
 				var templ_7745c5c3_Var3 string
 				templ_7745c5c3_Var3, templ_7745c5c3_Err = templ.JoinStringErrs(v.Error)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 28, Col: 29}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 29, Col: 29}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var3))
 				if templ_7745c5c3_Err != nil {
@@ -80,7 +80,7 @@ func CamerasPage(v CamerasView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, " <div class=\"cam-grid\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<div class=\"cam-grid\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -92,7 +92,7 @@ func CamerasPage(v CamerasView) templ.Component {
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.ResolveAttributeValue(c.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 34, Col: 43}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 35, Col: 43}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 				if templ_7745c5c3_Err != nil {
@@ -105,7 +105,7 @@ func CamerasPage(v CamerasView) templ.Component {
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(c.Label)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 40, Col: 23}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `cmd/jarvisapp/templates/cameras.templ`, Line: 41, Col: 23}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
@@ -116,7 +116,7 @@ func CamerasPage(v CamerasView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><script>\n\t\t\t(function () {\n\t\t\t\tvar tiles = Array.prototype.slice.call(document.querySelectorAll(\".cam\"));\n\t\t\t\t// Safari lit le direct en HLS, les autres en MP4 continu.\n\t\t\t\tvar apple = /^Apple/.test(navigator.vendor || \"\");\n\t\t\t\tfunction load(t, file) {\n\t\t\t\t\tvar v = t.querySelector(\"video\");\n\t\t\t\t\tt.querySelector(\".cam-state\").textContent = \"Chargement…\";\n\t\t\t\t\tv.src = \"/cameras/\" + t.dataset.cam + \"/\" + file;\n\t\t\t\t\tvar p = v.play();\n\t\t\t\t\tif (p) { p.catch(function () {}); }\n\t\t\t\t}\n\t\t\t\tfunction still(t) {\n\t\t\t\t\tt.classList.remove(\"live\");\n\t\t\t\t\tt.querySelector(\"button\").textContent = \"Voir en direct\";\n\t\t\t\t\tload(t, \"frame.mp4\");\n\t\t\t\t}\n\t\t\t\tfunction live(t) {\n\t\t\t\t\ttiles.forEach(function (o) { if (o !== t && o.classList.contains(\"live\")) { still(o); } });\n\t\t\t\t\tt.classList.add(\"live\");\n\t\t\t\t\tt.querySelector(\"button\").textContent = \"Arrêter\";\n\t\t\t\t\tload(t, apple ? \"stream.m3u8\" : \"stream.mp4\");\n\t\t\t\t}\n\t\t\t\ttiles.forEach(function (t) {\n\t\t\t\t\tvar v = t.querySelector(\"video\"), state = t.querySelector(\".cam-state\");\n\t\t\t\t\tv.addEventListener(\"loadeddata\", function () { state.textContent = \"\"; });\n\t\t\t\t\tv.addEventListener(\"error\", function () { state.textContent = \"Caméra indisponible\"; });\n\t\t\t\t\tt.querySelector(\"button\").addEventListener(\"click\", function () {\n\t\t\t\t\t\tif (t.classList.contains(\"live\")) { still(t); } else { live(t); }\n\t\t\t\t\t});\n\t\t\t\t\tstill(t);\n\t\t\t\t});\n\t\t\t\t// Onglet caché : le direct s'arrête.\n\t\t\t\tdocument.addEventListener(\"visibilitychange\", function () {\n\t\t\t\t\tif (document.hidden) { tiles.forEach(function (t) { if (t.classList.contains(\"live\")) { still(t); } }); }\n\t\t\t\t});\n\t\t\t})();\n\t\t</script>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><script>\n\t\t\t(function () {\n\t\t\t\tvar tiles = Array.prototype.slice.call(document.querySelectorAll(\".cam\"));\n\t\t\t\t// Safari lit le direct en HLS, les autres en MP4 continu.\n\t\t\t\tvar apple = /^Apple/.test(navigator.vendor || \"\");\n\t\t\t\tfunction load(t, file) {\n\t\t\t\t\tvar v = t.querySelector(\"video\");\n\t\t\t\t\tt.querySelector(\".cam-state\").textContent = \"Chargement…\";\n\t\t\t\t\tv.src = \"/cameras/\" + t.dataset.cam + \"/\" + file;\n\t\t\t\t\tvar p = v.play();\n\t\t\t\t\tif (p) { p.catch(function () {}); }\n\t\t\t\t}\n\t\t\t\tfunction still(t) {\n\t\t\t\t\tt.classList.remove(\"live\");\n\t\t\t\t\tt.querySelector(\"button\").textContent = \"Voir en direct\";\n\t\t\t\t\tload(t, \"frame.mp4\");\n\t\t\t\t}\n\t\t\t\tfunction live(t) {\n\t\t\t\t\ttiles.forEach(function (o) { if (o !== t && o.classList.contains(\"live\")) { still(o); } });\n\t\t\t\t\tt.classList.add(\"live\");\n\t\t\t\t\tt.querySelector(\"button\").textContent = \"Arrêter\";\n\t\t\t\t\tload(t, apple ? \"stream.m3u8\" : \"stream.mp4\");\n\t\t\t\t}\n\t\t\t\ttiles.forEach(function (t) {\n\t\t\t\t\tvar v = t.querySelector(\"video\"), state = t.querySelector(\".cam-state\");\n\t\t\t\t\tv.addEventListener(\"loadeddata\", function () { state.textContent = \"\"; });\n\t\t\t\t\tv.addEventListener(\"error\", function () { state.textContent = \"Caméra indisponible\"; });\n\t\t\t\t\tt.querySelector(\"button\").addEventListener(\"click\", function () {\n\t\t\t\t\t\tif (t.classList.contains(\"live\")) { still(t); } else { live(t); }\n\t\t\t\t\t});\n\t\t\t\t\tstill(t);\n\t\t\t\t});\n\t\t\t\t// Onglet caché : le direct s'arrête.\n\t\t\t\tdocument.addEventListener(\"visibilitychange\", function () {\n\t\t\t\t\tif (document.hidden) { tiles.forEach(function (t) { if (t.classList.contains(\"live\")) { still(t); } }); }\n\t\t\t\t});\n\t\t\t})();\n\t\t</script></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

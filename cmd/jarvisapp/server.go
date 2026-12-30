@@ -282,7 +282,8 @@ func (s *Server) Routes() chi.Router {
 	r.Get("/admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/architecture", http.StatusSeeOther)
 	})
-	for _, old := range []string{"/agents", "/architecture", "/classes", "/model", "/tests"} {
+	// /activity : déplacée dans l'Admin par le ticket « Améliorer l'ergonomie ».
+	for _, old := range []string{"/agents", "/architecture", "/classes", "/model", "/tests", "/activity"} {
 		r.Get(old, redirectToAdmin)
 		r.Get(old+"/*", redirectToAdmin)
 	}

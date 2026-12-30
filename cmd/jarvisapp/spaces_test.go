@@ -126,6 +126,20 @@ func TestSpaces_AdminPagesAreDarkWithAdminNav(t *testing.T) {
 	}
 }
 
+// /admin/environments est une page de l'Admin : thème sombre et barre de
+// l'Admin (elle s'affichait avec ceux de l'application).
+func TestSpaces_EnvironmentsIsAdmin(t *testing.T) {
+	s, mgr, _ := newAuthServer(t)
+	owner := signIn(t, mgr, "julian@example.test")
+	rec := getAs(s, owner, "/admin/environments")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `class="theme-admin"`) {
+		t.Error("Environnements doit avoir le thème de l'Admin")
+	}
+}
+
 // Les anciennes adresses (favoris) mènent à l'Admin, paramètres compris.
 func TestSpaces_OldAdminURLsRedirect(t *testing.T) {
 	s := spacesServer(t)

@@ -3,7 +3,7 @@ package templates
 import "testing"
 
 func TestIsMobileMoreActive(t *testing.T) {
-	for _, a := range []string{"markets", "tickets", "upload", "changes", "activity"} {
+	for _, a := range []string{"markets", "tickets", "upload", "changes"} {
 		if !isMobileMoreActive(a) {
 			t.Errorf("%s : hors de la barre du bas, « Plus » doit être actif", a)
 		}

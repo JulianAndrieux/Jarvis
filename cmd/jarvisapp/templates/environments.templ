@@ -30,6 +30,7 @@ type EnvironmentsView struct {
 
 templ EnvironmentsPage(v EnvironmentsView) {
 	@Layout("Environnements", "environments") {
+		<div class="page-wide">
 		<div class="page-title"><h2>Environnements</h2></div>
 		<p class="muted">
 			Un environnement est un espace cloisonné : ses documents, ses
@@ -104,5 +105,6 @@ templ EnvironmentsPage(v EnvironmentsView) {
 			.env-card td { padding: .35rem .5rem; border-bottom: 1px solid var(--border); font-size: .9rem; }
 			.env-card form { margin: 0; }
 		</style>
+		</div>
 	}
 }

@@ -23,6 +23,7 @@ templ CamerasPage(v CamerasView) {
 			.cam-state:empty { display: none; }
 			.cam-bar { display: flex; align-items: center; justify-content: space-between; padding: .6rem .9rem; }
 		</style>
+		<div class="page-wide">
 		<div class="page-title"><h2>Caméras</h2></div>
 		if v.Error != "" {
 			<p class="error">{ v.Error }</p>
@@ -81,5 +82,6 @@ templ CamerasPage(v CamerasView) {
 				});
 			})();
 		</script>
+		</div>
 	}
 }

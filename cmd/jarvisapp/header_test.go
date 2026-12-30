@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// Ticket "Barre sections" : l'en-tête de l'application tient sur deux lignes
-// fixes — la marque et les actions, puis les sections sur une ligne qui
-// défile au lieu de passer à la ligne.
+// Ticket « Améliorer l'ergonomie » : les sections de l'application sont dans
+// un rail vertical à gauche (inspiré de Claude desktop) ; l'en-tête du haut
+// ne garde que les actions, sur une ligne fine.
 
 // appHeader : l'en-tête de la page.
 func appHeader(t *testing.T, body string) string {
@@ -31,54 +31,127 @@ func cssRule(t *testing.T, body, selector string) string {
 	return body[i : i+j]
 }
 
-func TestSpaces_UserHeaderHasTwoRows(t *testing.T) {
+// railOf : le rail de gauche de l'application.
+func railOf(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, `<aside class="app-rail" id="app-rail">`)
+	if i < 0 {
+		t.Fatal("no left rail")
+	}
+	j := strings.Index(body[i:], "</aside>")
+	return body[i : i+j]
+}
+
+func TestSpaces_UserNavHasNoChangesTab(t *testing.T) {
 	s := spacesServer(t)
-	for _, path := range []string{"/", "/documents", "/notes", "/emails", "/tickets", "/import"} {
-		body := page(t, s, path)
-		h := appHeader(t, body)
-		top, nav := strings.Index(h, `class="header-top"`), strings.Index(h, `class="app-nav"`)
-		if top < 0 || nav < 0 || top > nav {
-			t.Errorf("%s: want the header-top row before the section bar", path)
-			continue
-		}
-		row := h[top:nav]
-		for _, want := range []string{`class="brand"`, "sidebar-toggle", `href="/admin"`} {
-			if !strings.Contains(row, want) {
-				t.Errorf("%s: %s not in the first row", path, want)
+	for _, path := range []string{"/", "/notes", "/documents"} {
+		links := navLinks(page(t, s, path))
+		for _, gone := range []string{`href="/changes"`, `href="/activity"`, `href="/admin/activity"`} {
+			if strings.Contains(links, gone) {
+				t.Errorf("%s: %s still in the sections", path, gone)
 			}
-		}
-		links := navLinks(body)
-		if strings.Contains(links, "sidebar-toggle") || strings.Contains(links, `href="/admin"`) {
-			t.Errorf("%s: actions inside the section bar", path)
-		}
-		for _, href := range []string{"/", "/assistant", "/notes", "/emails", "/documents", "/markets", "/cameras", "/tickets", "/import", "/changes", "/activity"} {
-			if !strings.Contains(links, `href="`+href+`"`) {
-				t.Errorf("%s: section %s missing", path, href)
-			}
-		}
-		// Ticket « Enlever tâches et simplifier notes » : plus d'onglet
-		// Tâches, elles sont dans « À faire » de la page Notes.
-		if strings.Contains(links, `href="/tasks"`) {
-			t.Errorf("%s: l'onglet Tâches est encore dans la navigation", path)
 		}
 	}
 }
 
-// La barre des sections ne passe jamais à la ligne, et la hauteur déclarée
-// (barre latérale collante, fiche document) est celle des deux lignes.
-func TestSpaces_UserSectionBarNeverWraps(t *testing.T) {
-	body := page(t, spacesServer(t), "/")
-	nav := cssRule(t, body, "html.theme-user .app-nav")
-	for _, want := range []string{"flex-wrap: nowrap", "overflow-x: auto", "height: 48px"} {
-		if !strings.Contains(nav, want) {
-			t.Errorf("section bar rule lacks %q: %s", want, nav)
+func TestSpaces_UserRailNavigation(t *testing.T) {
+	s := spacesServer(t)
+	for _, path := range []string{"/", "/documents", "/notes", "/emails", "/tickets", "/import"} {
+		body := page(t, s, path)
+		rail := strings.Index(body, `<aside class="app-rail" id="app-rail">`)
+		head := strings.Index(body, `<header class="app-header">`)
+		if rail < 0 || head < 0 || rail > head {
+			t.Errorf("%s: want the rail before the header", path)
+			continue
+		}
+		r := railOf(t, body)
+		for _, want := range []string{`class="brand"`, `href="/assistant" class="rail-new"`, "Nouvelle conversation", `<nav class="app-nav" id="app-nav"`} {
+			if !strings.Contains(r, want) {
+				t.Errorf("%s: %s not in the rail", path, want)
+			}
+		}
+		end := strings.Index(r, "</nav>")
+		if end < 0 || !strings.Contains(r[end:], `href="/admin"`) {
+			t.Errorf("%s: the Admin link must sit after the sections, at the bottom of the rail", path)
+		}
+		links := navLinks(body)
+		for _, href := range []string{"/", "/assistant", "/projects", "/notes", "/emails", "/documents", "/markets", "/cameras", "/tickets", "/import", "/notifications"} {
+			if !strings.Contains(links, `href="`+href+`"`) {
+				t.Errorf("%s: section %s missing", path, href)
+			}
+		}
+		for _, gone := range []string{"/changes", "/activity", "/tasks", "/admin"} {
+			if strings.Contains(links, `href="`+gone+`"`) {
+				t.Errorf("%s: %s must not be a section", path, gone)
+			}
+		}
+		h := appHeader(t, body)
+		for _, want := range []string{"sidebar-toggle", "quick-open-btn", "rail-toggle"} {
+			if !strings.Contains(h, want) {
+				t.Errorf("%s: %s not in the header", path, want)
+			}
+		}
+		if strings.Contains(h, `class="app-nav"`) {
+			t.Errorf("%s: the sections left the header", path)
 		}
 	}
-	if theme := cssRule(t, body, "html.theme-user"); !strings.Contains(theme, "--header-h: 104px") {
-		t.Errorf("header height must be both rows (56+48): %s", theme)
+}
+
+func TestSpaces_UserRailCSS(t *testing.T) {
+	body := page(t, spacesServer(t), "/")
+	theme := cssRule(t, body, "html.theme-user")
+	for _, want := range []string{"--header-h: calc(56px + env(safe-area-inset-top))", "--rail-w: 248px"} {
+		if !strings.Contains(theme, want) {
+			t.Errorf("theme lacks %q: %s", want, theme)
+		}
 	}
-	if top := cssRule(t, body, "html.theme-user .header-top"); !strings.Contains(top, "height: 56px") {
-		t.Errorf("first row height: %s", top)
+	rail := cssRule(t, body, ".app-rail")
+	for _, want := range []string{"position: sticky", "height: 100dvh", "overflow-y: auto", "width: var(--rail-w)"} {
+		if !strings.Contains(rail, want) {
+			t.Errorf("rail rule lacks %q: %s", want, rail)
+		}
+	}
+	if nav := cssRule(t, body, "html.theme-user .app-nav"); !strings.Contains(nav, "flex-direction: column") {
+		t.Errorf("sections stacked vertically: %s", nav)
+	}
+	if strings.Contains(body, "104px") {
+		t.Error("the two-row header height (104px) is gone")
+	}
+}
+
+func TestSpaces_RailCollapsePreference(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	for _, want := range []string{
+		`localStorage.setItem("jarvis.railCollapsed"`, `localStorage.getItem("jarvis.railCollapsed")`,
+		`toggle("rail-collapsed")`, `html.rail-collapsed .app-rail {`, `html.nav-open .app-rail {`,
+		`<div class="rail-backdrop" onclick="jarvisToggleNav()"></div>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rail collapse / drawer: %s missing", want)
+		}
+	}
+}
+
+func TestSpaces_ActiveSectionMarked(t *testing.T) {
+	body := page(t, spacesServer(t), "/tickets")
+	if !strings.Contains(navLinks(body), `href="/tickets" class="active"`) {
+		t.Error("active section not marked")
+	}
+	if strings.Contains(body, "nav.scrollLeft") {
+		t.Error("the horizontal-scroll script has no purpose in a vertical rail")
+	}
+}
+
+func TestSpaces_UserPalette(t *testing.T) {
+	body := page(t, spacesServer(t), "/")
+	theme := cssRule(t, body, "html.theme-user")
+	for _, want := range []string{"--bg: #faf9f5", "--accent: #b5522c"} {
+		if !strings.Contains(theme, want) {
+			t.Errorf("palette lacks %q: %s", want, theme)
+		}
+	}
+	if !strings.Contains(cssRule(t, body, ".page-title h2"), "ui-serif") {
+		t.Error("page titles in serif")
 	}
 }
 
@@ -86,29 +159,14 @@ func TestSpaces_AdminHeaderUnchanged(t *testing.T) {
 	s := spacesServer(t)
 	for _, path := range []string{"/admin/architecture", "/admin/classes"} {
 		body := page(t, s, path)
-		if strings.Contains(appHeader(t, body), "header-top") {
-			t.Errorf("%s: the admin header stays on one row", path)
+		if strings.Contains(appHeader(t, body), "header-top") || strings.Contains(body, `class="app-rail"`) {
+			t.Errorf("%s: the admin header stays on one row, without rail", path)
 		}
 		links := navLinks(body)
-		for _, href := range []string{"/admin/agents", "/admin/architecture", "/admin/classes", "/admin/model", "/admin/tests"} {
+		for _, href := range []string{"/admin/agents", "/admin/activity", "/admin/architecture", "/admin/classes", "/admin/model", "/admin/tests"} {
 			if !strings.Contains(links, `href="`+href+`"`) {
 				t.Errorf("%s: %s missing", path, href)
 			}
 		}
-	}
-}
-
-// Sur une page étroite, la barre défile : l'onglet actif est ramené en vue.
-func TestSpaces_ActiveSectionScrolledIntoView(t *testing.T) {
-	body := page(t, spacesServer(t), "/tickets")
-	if !strings.Contains(body, `id="app-nav"`) {
-		t.Fatal("section bar has no id")
-	}
-	if !strings.Contains(navLinks(body), `href="/tickets" class="active"`) {
-		t.Error("active section not marked")
-	}
-	end := strings.Index(body, "</nav>")
-	if !strings.Contains(body[end:], "nav.scrollLeft") {
-		t.Error("no script bringing the active section into view")
 	}
 }

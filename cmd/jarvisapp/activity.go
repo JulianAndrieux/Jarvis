@@ -14,7 +14,9 @@ import (
 )
 
 func (s *Server) activityRoutes(r chi.Router) {
-	r.Get("/activity", s.handleActivity)
+	// Ticket « Améliorer l'ergonomie » : Activité est une page de l'Admin
+	// (l'ancienne adresse /activity y est redirigée, cf. Routes).
+	r.Get("/admin/activity", s.handleActivity)
 }
 
 func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {

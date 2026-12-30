@@ -2,7 +2,12 @@ package templates
 
 // Jalon 33 : deux espaces. adminPages : les onglets de l'Admin (thème
 // sombre, sous /admin) ; toutes les autres pages sont l'application.
-var adminPages = map[string]bool{"agents": true, "architecture": true, "classes": true, "model": true, "tests": true}
+// Activité et Environnements les rejoignent au ticket « Améliorer
+// l'ergonomie ».
+var adminPages = map[string]bool{
+	"agents": true, "activity": true, "architecture": true, "classes": true,
+	"model": true, "tests": true, "environments": true,
+}
 
 func isAdmin(active string) bool { return adminPages[active] }
 

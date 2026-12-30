@@ -52,6 +52,7 @@ templ conflictStyle() {
 
 templ ChangesPage(v ChangesView) {
 	@Layout("Changements", "changes") {
+		<div class="page-wide">
 		<div class="page-title"><h2>Changements</h2></div>
 		if v.AutoCommit {
 			<p class="muted">
@@ -142,5 +143,6 @@ templ ChangesPage(v ChangesView) {
 			table.activity td form { display: inline-block; }
 		</style>
 		@conflictStyle()
+		</div>
 	}
 }

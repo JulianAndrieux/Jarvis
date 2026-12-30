@@ -215,7 +215,7 @@ func TestDocuments_FolderMoveGoesThroughChangesetAndActivity(t *testing.T) {
 	if strings.Contains(changesBody, a) {
 		t.Errorf("la page des changements montre l'identifiant brut %q", a)
 	}
-	activity := do(s, http.MethodGet, "/activity", nil).Body.String()
+	activity := do(s, http.MethodGet, "/admin/activity", nil).Body.String()
 	if !strings.Contains(activity, "dossier") || !strings.Contains(activity, "/A") {
 		t.Errorf("l'onglet Activité doit montrer « dossier : / → /A »")
 	}

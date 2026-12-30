@@ -20,7 +20,7 @@ var pwaHeadTags = []string{
 	`<meta name="mobile-web-app-capable" content="yes">`,
 	`<meta name="apple-mobile-web-app-title" content="Jarvis">`,
 	`<meta name="apple-mobile-web-app-status-bar-style" content="default">`,
-	`<meta name="theme-color" content="#f7f8fb">`,
+	`<meta name="theme-color" content="#faf9f5">`,
 	`viewport-fit=cover`,
 }
 
@@ -113,6 +113,78 @@ func TestMobileTabs_MoreOpensFullNav(t *testing.T) {
 	if !strings.Contains(tag, `class="active"`) {
 		t.Errorf("sur Tickets, « Plus » est l'onglet actif : %s", tag)
 	}
+	// Ticket « Améliorer l'ergonomie » : « Plus » ouvre le rail en tiroir.
+	if !strings.Contains(tag, `onclick="jarvisToggleNav(); return false;"`) {
+		t.Errorf("« Plus » doit ouvrir le rail des sections : %s", tag)
+	}
+}
+
+// Les marges de sécurité de l'iPhone valent à toute largeur : un iPhone en
+// paysage dépasse 700 px, avec l'encoche sur le côté.
+func TestMobile_SafeAreaAtAllWidths(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	firstMedia := strings.Index(body, "@media (max-width: 700px)")
+	for _, sel := range []string{".page-wide", ".page-narrow"} {
+		i := strings.Index(body, sel+" {")
+		rule := cssRule(t, body, sel)
+		if i > firstMedia {
+			t.Errorf("%s : la règle doit précéder les règles mobiles (hors @media)", sel)
+		}
+		for _, want := range []string{"env(safe-area-inset-left)", "env(safe-area-inset-right)"} {
+			if !strings.Contains(rule, want) {
+				t.Errorf("%s : %s absent : %s", sel, want, rule)
+			}
+		}
+	}
+	if h := cssRule(t, body, "html.theme-user .app-header"); !strings.Contains(h, "padding-top: env(safe-area-inset-top)") {
+		t.Errorf("en-tête sous l'encoche : %s", h)
+	}
+	// L'encoche n'est comptée qu'une fois : --header-h l'inclut (barre
+	// latérale et fiche document s'y calent) et l'en-tête prend exactement
+	// cette hauteur, sans la rajouter.
+	vars := cssRule(t, body, "html.theme-user")
+	if !strings.Contains(vars, "--header-h: calc(56px + env(safe-area-inset-top))") {
+		t.Errorf("--header-h doit inclure l'encoche : %s", vars)
+	}
+	h := cssRule(t, body, "html.theme-user .app-header")
+	if !strings.Contains(h, "height: var(--header-h);") {
+		t.Errorf("l'en-tête doit avoir la hauteur --header-h : %s", h)
+	}
+	if hi := strings.Index(h, "height:"); hi >= 0 {
+		decl := h[hi:]
+		decl = decl[:strings.Index(decl+";", ";")]
+		if strings.Contains(decl, "safe-area-inset-top") {
+			t.Errorf("encoche comptée deux fois dans la hauteur de l'en-tête : %s", decl)
+		}
+	}
+	drawer := cssRule(t, body, "html.nav-open .app-rail")
+	rail := cssRule(t, body, ".app-rail")
+	for _, want := range []string{"env(safe-area-inset-top)", "env(safe-area-inset-bottom)"} {
+		if !strings.Contains(rail+drawer, want) {
+			t.Errorf("rail : %s absent", want)
+		}
+	}
+}
+
+func TestMobile_TablesScroll(t *testing.T) {
+	body := page(t, spacesServer(t), "/notes")
+	if !strings.Contains(body, ".page-wide table, .page-narrow table { display: block; overflow-x: auto; }") {
+		t.Error("sur téléphone, un tableau large défile au lieu d'élargir la page")
+	}
+}
+
+func TestMobile_AdminUsable(t *testing.T) {
+	body := page(t, spacesServer(t), "/admin/agents")
+	i := strings.LastIndex(body, "@media (max-width: 700px)")
+	if i < 0 {
+		t.Fatal("règles mobiles absentes")
+	}
+	mobile := body[i:]
+	for _, want := range []string{"html.theme-admin .app-header { height: auto;", "flex-wrap: wrap", "main.two-pane { flex-direction: column; height: auto; }"} {
+		if !strings.Contains(mobile, want) {
+			t.Errorf("Admin sur téléphone : %s absent", want)
+		}
+	}
 }
 
 func TestMobileTabs_CSSOnlyOnSmallScreens(t *testing.T) {
@@ -169,7 +241,7 @@ func TestManifest_ServedWithoutSession(t *testing.T) {
 	str := func(k string) string { v, _ := raw[k].(string); return v }
 	for k, want := range map[string]string{
 		"name": "Jarvis", "short_name": "Jarvis", "start_url": "/", "scope": "/", "display": "standalone",
-		"background_color": "#f7f8fb", "theme_color": "#f7f8fb", "lang": "fr",
+		"background_color": "#faf9f5", "theme_color": "#faf9f5", "lang": "fr",
 	} {
 		if str(k) != want {
 			t.Errorf("%s = %q, veut %q", k, str(k), want)

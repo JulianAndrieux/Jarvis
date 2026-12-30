@@ -416,7 +416,7 @@ anciens binaires `cmd/jarvisweb` (upload/suivi) et `cmd/codebrowser`
 Documents · Tickets · Classes · Modèle · Tests · Architecture — renommée au jalon 22,
 Modèle ajouté au jalon 24, Tickets au jalon 26, Architecture au jalon 29 ; depuis
 le jalon 33, deux espaces : l'application — Importer, Documents, Emails (jalon 39), Notes, Tâches,
-Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
+Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Activité (ticket « Améliorer l'ergonomie »), Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
 fusion, et "Atelier de code" pour le détail du navigateur de code/tests
 lui-même (moteurs inchangés par la fusion). Une page **Raccourcis**
 (`/shortcuts`) explique la fenêtre Ctrl+K / ⌘K et le favori « Envoyer à
@@ -4510,6 +4510,40 @@ décisions : `docs/plan-multi-environnement.md`.
     GET seulement et sans écriture. **Non validé** : Chrome et Firefox
     réels (Ctrl+K n'est capté que si la page a le focus ; un favori
     `javascript:` est bloqué sur les sites à CSP stricte).
+
+- **Ticket « Améliorer l'ergonomie » : fait, testé sur le balisage et le
+  CSS, en attente de validation utilisateur sur un iPhone.**
+  - **Onglet Changements retiré** de la navigation ; la page `/changes`
+    reste : la barre latérale y mène dès qu'une modification attend
+    (conflit du commit automatique, action de l'assistant à valider), comme
+    la réponse de l'assistant. Avec `--changeset-auto-commit=false`, seul ce
+    compteur y mène.
+  - **Activité dans l'Admin** : `/admin/activity`, thème sombre, lien dans
+    la barre de l'Admin ; `/activity` redirige en 301, paramètres compris.
+    Avec l'authentification, l'Admin est réservé au propriétaire : un
+    membre simple n'a plus « Mes modifications ». `/admin/environments`
+    prend aussi le thème et la barre de l'Admin (il avait ceux de
+    l'application).
+  - **Mise en page de l'application (inspirée de Claude desktop)** : rail
+    vertical à gauche (marque, « ＋ Nouvelle conversation », sections,
+    « ⚙ Admin » en bas), repliable sur le bureau (préférence
+    `jarvis.railCollapsed`), en tiroir sous 1000 px (☰ de l'en-tête,
+    « ⋯ Plus » de la barre du bas) ; en-tête d'une ligne de 56 px (☰,
+    Ctrl K, ◫ pour la barre latérale) ; palette ivoire et terre cuite
+    (`#faf9f5`, accent `#b5522c`, aussi en `theme-color` et dans le
+    manifeste), titres de page en serif système. L'Admin garde son thème
+    sombre et son en-tête horizontal.
+  - **Marges** : chaque page pose son contenu dans un conteneur
+    (Activité, Changements, Environnements, Marchés et fiche d'un marché,
+    Caméras n'en avaient pas) ; marges de sécurité de l'iPhone
+    (`env(safe-area-inset-*)`) à toute largeur, paysage compris ; sous
+    700 px, tableaux qui défilent, en-tête de l'Admin qui passe à la ligne,
+    Classes et Tests empilés.
+  - Testé : rail, en-tête, palette, repli et tiroir, Activité (adresse,
+    thème, redirection), Environnements dans l'Admin, conteneur de chaque
+    page de l'application et de l'Admin, marges de sécurité, tableaux,
+    Admin sur téléphone. **Non validé** : le rendu sur un vrai iPhone
+    (portrait et paysage) et dans un navigateur.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
