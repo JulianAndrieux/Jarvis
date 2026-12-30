@@ -2,6 +2,7 @@ package dbsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -129,6 +130,76 @@ func mirrorCollection(ctx context.Context, src, dst *mongo.Collection, batch int
 
 	indexes, err = copyIndexes(ctx, src, dst)
 	return upserted, deleted, indexes, err
+}
+
+// Fill copie de src vers dst les documents des collections names que dst
+// n'a pas, sans rien remplacer ni supprimer : pour les collections gardées
+// en local seulement, dont la copie de src est ancienne et incomplète.
+func Fill(ctx context.Context, src, dst *mongo.Database, names []string, batch int) (inserted int64, err error) {
+	if batch <= 0 {
+		batch = DefaultMirrorBatch
+	}
+	for _, name := range names {
+		n, err := fillCollection(ctx, src.Collection(name), dst.Collection(name), batch)
+		inserted += n
+		if err != nil {
+			return inserted, fmt.Errorf("dbsync: %s : %w", name, err)
+		}
+	}
+	return inserted, nil
+}
+
+func fillCollection(ctx context.Context, src, dst *mongo.Collection, batch int) (inserted int64, err error) {
+	cur, err := src.Find(ctx, bson.D{})
+	if err != nil {
+		return 0, err
+	}
+	defer cur.Close(ctx)
+	var docs []any
+	flush := func() error {
+		if len(docs) == 0 {
+			return nil
+		}
+		res, err := dst.InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
+		if res != nil {
+			inserted += int64(len(res.InsertedIDs))
+		}
+		docs = docs[:0]
+		if err != nil && !onlyDuplicates(err) {
+			return err
+		}
+		return nil
+	}
+	for cur.Next(ctx) {
+		docs = append(docs, append(bson.Raw(nil), cur.Current...))
+		if len(docs) >= batch {
+			if err := flush(); err != nil {
+				return inserted, err
+			}
+		}
+	}
+	if err := cur.Err(); err != nil {
+		return inserted, err
+	}
+	if err := flush(); err != nil {
+		return inserted, err
+	}
+	_, err = copyIndexes(ctx, src, dst)
+	return inserted, err
+}
+
+// onlyDuplicates : l'écriture n'a échoué que sur des documents déjà là.
+func onlyDuplicates(err error) bool {
+	var bulk mongo.BulkWriteException
+	if !errors.As(err, &bulk) || bulk.WriteConcernError != nil || len(bulk.WriteErrors) == 0 {
+		return false
+	}
+	for _, e := range bulk.WriteErrors {
+		if e.Code != 11000 {
+			return false
+		}
+	}
+	return true
 }
 
 // copyIndexes pose sur dst les index de src (sauf _id_). Un index déjà

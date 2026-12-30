@@ -35,6 +35,18 @@ func Due(now, lastSuccess time.Time, hour, minute int) bool {
 	return lastSuccess.Before(LastSlot(now, hour, minute))
 }
 
+// DueEvery : comme Due, mais seulement tous les days jours (compté en jours
+// de calendrier depuis la dernière réussite).
+func DueEvery(now, lastSuccess time.Time, hour, minute, days int) bool {
+	if days <= 1 || lastSuccess.IsZero() {
+		return Due(now, lastSuccess, hour, minute)
+	}
+	slot := LastSlot(now, hour, minute)
+	y, m, d := lastSuccess.In(now.Location()).Date()
+	sy, sm, sd := slot.Date()
+	return !time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC).Before(time.Date(y, m, d+days, 0, 0, 0, 0, time.UTC))
+}
+
 // ParseClock lit une heure "HH:MM".
 func ParseClock(s string) (hour, minute int, err error) {
 	h, m, ok := strings.Cut(strings.TrimSpace(s), ":")

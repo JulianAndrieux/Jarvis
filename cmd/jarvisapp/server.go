@@ -141,6 +141,8 @@ type Server struct {
 	DBSync interface{ Status() dbsync.Status }
 	// Backups : les sauvegardes du soir (jalon 57) ; nil = désactivées.
 	Backups interface{ Status() backup.Status }
+	// FullBackups : les sauvegardes complètes, fichiers compris.
+	FullBackups interface{ Status() backup.Status }
 	// Unpushed : commits de main pas encore sur GitHub (tickets déployés).
 	Unpushed func(ctx context.Context) ([]string, error)
 

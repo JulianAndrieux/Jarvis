@@ -280,3 +280,28 @@ func TestBuildInfra_WithoutLocalDatabaseUnchanged(t *testing.T) {
 		t.Error("nœuds de la base locale sans base locale")
 	}
 }
+
+// mongod démarre après Jarvis : attendu, sans retarder l'autre base.
+func TestPatientPing_WaitsForTheLocalDatabaseOnly(t *testing.T) {
+	calls := map[string]int{}
+	ping := func(_ context.Context, uri string) error {
+		calls[uri]++
+		if uri == "local" && calls[uri] >= 3 {
+			return nil
+		}
+		return errors.New("injoignable")
+	}
+	p := patientPing(ping, "local", time.Second, time.Millisecond)
+	if err := p(context.Background(), "local"); err != nil || calls["local"] != 3 {
+		t.Errorf("local : %v après %d essais", err, calls["local"])
+	}
+	if err := p(context.Background(), "atlas"); err == nil || calls["atlas"] != 1 {
+		t.Errorf("atlas : %v après %d essais", err, calls["atlas"])
+	}
+}
+
+func TestSplitNames(t *testing.T) {
+	if got := splitNames(" jobs, ,jobs_files.files"); len(got) != 2 || got[1] != "jobs_files.files" {
+		t.Errorf("splitNames = %q", got)
+	}
+}

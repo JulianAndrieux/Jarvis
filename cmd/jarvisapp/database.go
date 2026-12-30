@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -113,6 +115,37 @@ func pingMongo(ctx context.Context, uri string) error {
 	return c.Disconnect(context.Background())
 }
 
+// patientPing : ping, retenté pendant wait pour uri seulement. Au démarrage
+// de la machine, mongod peut répondre après Jarvis : sans attendre, Jarvis
+// partirait sur Atlas, où les documents ne sont pas tous.
+func patientPing(ping func(context.Context, string) error, uri string, wait, every time.Duration) func(context.Context, string) error {
+	return func(ctx context.Context, u string) error {
+		err := ping(ctx, u)
+		if u != uri {
+			return err
+		}
+		for deadline := time.Now().Add(wait); err != nil && time.Now().Before(deadline); err = ping(ctx, u) {
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(every):
+			}
+		}
+		return err
+	}
+}
+
+// splitNames : « a, b » → [a b].
+func splitNames(s string) []string {
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // loadSyncState lit l'état de la réplication dans la base locale.
 func loadSyncState(uri, db string) func(ctx context.Context) (*dbsync.State, error) {
 	return func(ctx context.Context) (*dbsync.State, error) {
@@ -130,7 +163,7 @@ func loadSyncState(uri, db string) func(ctx context.Context) (*dbsync.State, err
 // données est sauvegardée d'abord : des écritures jamais répliquées
 // seraient sinon perdues. Puis un point de départ du flux est enregistré :
 // la réplication reprend là, sans rejouer le seed vers Atlas.
-func seedLocal(ctx context.Context, atlasURI, localURI, dbName string, plan dbsync.Plan, backupNow func(ctx context.Context) (backup.Result, error), logf func(string, ...any)) error {
+func seedLocal(ctx context.Context, atlasURI, localURI, dbName string, localOnly []string, plan dbsync.Plan, backupNow func(ctx context.Context) (backup.Result, error), logf func(string, ...any)) error {
 	local, err := connectMongo(ctx, localURI)
 	if err != nil {
 		return err
@@ -169,13 +202,20 @@ func seedLocal(ctx context.Context, atlasURI, localURI, dbName string, plan dbsy
 
 	start := time.Now()
 	logf("jarvisapp: base locale : initialisation depuis Atlas…")
-	rep, err := dbsync.Mirror(ctx, adb, ldb, nil, 0, logf)
+	rep, err := dbsync.Mirror(ctx, adb, ldb, dbsync.Online(localOnly), 0, logf)
 	if err != nil {
 		return fmt.Errorf("seed depuis Atlas : %w", err)
 	}
+	// Les documents ne sont plus tenus à jour sur Atlas : on n'y prend que ce
+	// qui manque, sans jamais remplacer ni supprimer les documents locaux.
+	n, err := dbsync.Fill(ctx, adb, ldb, localOnly, 50)
+	if err != nil {
+		return fmt.Errorf("seed des documents depuis Atlas : %w", err)
+	}
+	logf("jarvisapp: documents absents de la base locale repris d'Atlas : %d enregistrement(s)", n)
 	logf("jarvisapp: base locale initialisée depuis Atlas : %d collection(s), %d document(s) copiés, %d supprimé(s), %d index, en %s",
 		rep.Collections, rep.Upserted, rep.Deleted, rep.Indexes, time.Since(start).Round(time.Second))
-	token, err := dbsync.CurrentToken(ctx, dbsync.MongoOpener{DB: ldb})
+	token, err := dbsync.CurrentToken(ctx, dbsync.MongoOpener{DB: ldb, LocalOnly: localOnly})
 	if err != nil {
 		// Sans point de départ, le réplicateur fera une convergence complète
 		// local → Atlas dès que le flux sera disponible : rien ne se perd.
@@ -186,7 +226,7 @@ func seedLocal(ctx context.Context, atlasURI, localURI, dbName string, plan dbsy
 }
 
 // startReplication lance le réplicateur local → Atlas en arrière-plan.
-func startReplication(ctx context.Context, localURI, atlasURI, dbName string, logf func(string, ...any)) (*dbsync.Replicator, error) {
+func startReplication(ctx context.Context, localURI, atlasURI, dbName string, localOnly []string, logf func(string, ...any)) (*dbsync.Replicator, error) {
 	local, err := mongo.Connect(options.Client().ApplyURI(localURI))
 	if err != nil {
 		return nil, err
@@ -200,11 +240,11 @@ func startReplication(ctx context.Context, localURI, atlasURI, dbName string, lo
 	}
 	ldb, adb := local.Database(dbName), atlas.Database(dbName)
 	r := &dbsync.Replicator{
-		Opener: dbsync.MongoOpener{DB: ldb},
+		Opener: dbsync.MongoOpener{DB: ldb, LocalOnly: localOnly},
 		Target: dbsync.MongoTarget{DB: adb},
 		State:  dbsync.NewMongoStateStore(ldb),
 		Resync: func(ctx context.Context) error {
-			rep, err := dbsync.Mirror(ctx, ldb, adb, nil, 0, nil)
+			rep, err := dbsync.Mirror(ctx, ldb, adb, dbsync.Online(localOnly), 0, nil)
 			if err == nil {
 				logf("jarvisapp: Atlas remis en accord avec la base locale : %d document(s), %d supprimé(s)", rep.Upserted, rep.Deleted)
 			}
@@ -217,8 +257,9 @@ func startReplication(ctx context.Context, localURI, atlasURI, dbName string, lo
 }
 
 // newBackupService : les sauvegardes de la base uri (la base en service).
-// mongodump introuvable : nil et la raison.
-func newBackupService(uri, dbName, dir string, keep, hour, minute int, mongodumpBin, uploadCmd string, logf func(string, ...any)) (*backup.Service, error) {
+// mongodump introuvable : nil et la raison. skip : collections laissées de
+// côté en plus de celles des instances de contrôle.
+func newBackupService(uri, dbName, dir string, skip []string, keep, hour, minute int, mongodumpBin, uploadCmd string, logf func(string, ...any)) (*backup.Service, error) {
 	bin := mongodumpBin
 	if bin == "" {
 		bin = "mongodump"
@@ -233,7 +274,7 @@ func newBackupService(uri, dbName, dir string, keep, hour, minute int, mongodump
 	}
 	s := &backup.Service{
 		Dir: dir, Keep: keep, Hour: hour, Minute: minute,
-		Dumper: backup.MongodumpDumper{Bin: bin, URI: uri, Database: dbName, Exclude: excludedCollections(uri, dbName)},
+		Dumper: backup.MongodumpDumper{Bin: bin, URI: uri, Database: dbName, Exclude: excludedCollections(uri, dbName, skip)},
 		Logf:   logf,
 	}
 	if args != nil {
@@ -244,7 +285,7 @@ func newBackupService(uri, dbName, dir string, keep, hour, minute int, mongodump
 
 // excludedCollections : les collections de la base à laisser hors des
 // sauvegardes (instances de contrôle), relues à chaque sauvegarde.
-func excludedCollections(uri, dbName string) func(ctx context.Context) ([]string, error) {
+func excludedCollections(uri, dbName string, skip []string) func(ctx context.Context) ([]string, error) {
 	return func(ctx context.Context) ([]string, error) {
 		c, err := connectMongo(ctx, uri)
 		if err != nil {
@@ -257,7 +298,7 @@ func excludedCollections(uri, dbName string) func(ctx context.Context) ([]string
 		}
 		var out []string
 		for _, n := range names {
-			if !dbsync.Replicated(n) && n != dbsync.StateCollection {
+			if slices.Contains(skip, n) || !dbsync.Replicated(n) && n != dbsync.StateCollection {
 				out = append(out, n)
 			}
 		}

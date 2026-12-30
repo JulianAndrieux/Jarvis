@@ -163,7 +163,7 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 	// sauvegardes du soir ont leur nœud.
 	if cfg.DBLocal || cfg.DBFallback {
 		sync, fallback := s.DBSync, cfg.DBFallback
-		nodes = append(nodes, projectinfo.Node{ID: "atlas", Title: "Atlas (réplique)", Role: "tenue à jour par les change streams", Col: 3, Row: 1,
+		nodes = append(nodes, projectinfo.Node{ID: "atlas", Title: "Atlas (réplique)", Role: "tout sauf les documents", Col: 3, Row: 1,
 			Check: projectinfo.FuncCheck(func(context.Context) (string, error) {
 				var st dbsync.Status
 				if sync != nil {
@@ -179,6 +179,11 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 		nodes = append(nodes, projectinfo.Node{ID: "backups", Title: fmt.Sprintf("Sauvegardes %02d:%02d", st.Hour, st.Minute), Role: "mongodump · archive compressée", Col: 3, Row: 0,
 			Check: projectinfo.FuncCheck(func(context.Context) (string, error) { return backupDetail(backups.Status()) })})
 		edges = append(edges, projectinfo.Edge{From: "mongo", To: "backups", Label: "chaque soir"})
+	}
+	if full := s.FullBackups; full != nil {
+		nodes = append(nodes, projectinfo.Node{ID: "fullbackups", Title: "Sauvegarde complète", Role: "avec les fichiers des documents", Col: 4, Row: 0,
+			Check: projectinfo.FuncCheck(func(context.Context) (string, error) { return backupDetail(full.Status()) })})
+		edges = append(edges, projectinfo.Edge{From: "mongo", To: "fullbackups", Label: "chaque semaine"})
 	}
 	// Agent servi par un autre modèle (la machine dédiée) : son propre nœud.
 	if cfg.AgentURL != "" && cfg.AgentURL != cfg.LLMURL {

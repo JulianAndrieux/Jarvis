@@ -42,6 +42,8 @@ type StreamOpener interface {
 // serveur (l'enregistrement de l'état ne produit donc aucun événement).
 type MongoOpener struct {
 	DB *mongo.Database
+	// LocalOnly : collections qui restent dans la base locale.
+	LocalOnly []string
 }
 
 func (o MongoOpener) Open(ctx context.Context, resume bson.Raw) (Stream, error) {
@@ -53,6 +55,9 @@ func (o MongoOpener) Open(ctx context.Context, resume bson.Raw) (Stream, error) 
 	pipeline := mongo.Pipeline{{{Key: "$match", Value: bson.D{
 		{Key: "ns.coll", Value: bson.D{{Key: "$not", Value: bson.Regex{Pattern: ExcludedPattern()}}}},
 	}}}}
+	if len(o.LocalOnly) > 0 {
+		pipeline = append(pipeline, bson.D{{Key: "$match", Value: bson.D{{Key: "ns.coll", Value: bson.D{{Key: "$nin", Value: o.LocalOnly}}}}}})
+	}
 	cs, err := o.DB.Watch(ctx, pipeline, opts)
 	if err != nil {
 		return nil, err

@@ -173,11 +173,15 @@ func main() {
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
 	mongoLocalFlag := flag.String("mongo-local-uri", "", "URI de la base MongoDB locale du serveur (replica set, cf. docs/base-locale.md), utilisée en priorité, Atlas devenant sa réplique (jalon 57) ; vide = variable MONGO_LOCAL_URI ; vide aussi = Atlas seul")
 	dbSync := flag.Bool("db-sync", true, "Réplication base locale → Atlas (change streams) et resynchronisation après un repli ; sans effet sans base locale")
+	dbLocalOnly := flag.String("db-local-only", "jobs,jobs_files.files,jobs_files.chunks", "Collections gardées dans la base locale, jamais envoyées à Atlas (les documents : trop gros pour lui) ; sans effet sans base locale")
 	dbFallbackMarker := flag.String("db-fallback-marker", "", "Marqueur d'un repli sur Atlas (base locale injoignable au démarrage) ; vide = ~/.jarvis/db-fallback.json")
 	backupOn := flag.Bool("backup", true, "Sauvegarde quotidienne de la base en service (mongodump, archive compressée)")
 	backupDir := flag.String("backup-dir", "", "Dossier des sauvegardes ; vide = ~/.jarvis/backups")
 	backupTime := flag.String("backup-time", "22:00", "Heure de la sauvegarde quotidienne (HH:MM, heure locale du serveur) ; un créneau manqué est rattrapé au démarrage")
 	backupKeep := flag.Int("backup-keep", backup.DefaultKeep, "Sauvegardes gardées sur le serveur")
+	backupLight := flag.String("backup-light-skip", "jobs_files.files,jobs_files.chunks", "Collections absentes de la sauvegarde quotidienne (les fichiers des documents), présentes dans la sauvegarde complète")
+	backupFullDays := flag.Int("backup-full-days", 7, "Jours entre deux sauvegardes complètes, fichiers compris (dossier complet/) ; 0 = désactivées, la quotidienne contient alors tout")
+	backupFullKeep := flag.Int("backup-full-keep", 2, "Sauvegardes complètes gardées sur le serveur")
 	backupUpload := flag.String("backup-upload-cmd", "", "Commande d'envoi de chaque sauvegarde vers un service cloud, lancée sans shell ({file} : chemin de l'archive, {name} : son nom), ex. rclone copyto {file} remote:jarvis/{name} — exception n° 10 ; vide = rien ne part")
 	mongodumpBin := flag.String("mongodump-bin", "", "mongodump (paquet mongodb-database-tools) ; vide = cherché sur le PATH")
 	flag.Parse()
@@ -201,9 +205,9 @@ func main() {
 		*dbFallbackMarker = filepath.Join(home, ".jarvis", "db-fallback.json")
 	}
 	marker := dbsync.FallbackMarker{Path: *dbFallbackMarker}
-	dbCtx, cancelDB := context.WithTimeout(context.Background(), 30*time.Second)
+	dbCtx, cancelDB := context.WithTimeout(context.Background(), 90*time.Second)
 	choice, err := resolveDatabase(dbCtx, dbConfig{AtlasURI: atlasConn, LocalURI: localConn, Sync: *dbSync, Marker: marker},
-		pingMongo, loadSyncState(localConn, *mongoDB))
+		patientPing(pingMongo, localConn, time.Minute, 2*time.Second), loadSyncState(localConn, *mongoDB))
 	cancelDB()
 	if err != nil {
 		log.Fatalf("jarvisapp: base de données : %v", err)
@@ -219,7 +223,8 @@ func main() {
 	default:
 		log.Printf("jarvisapp: base : Atlas (pas de base locale configurée)")
 	}
-	var backups *backup.Service
+	localOnly := splitNames(*dbLocalOnly)
+	var backups, fullBackups *backup.Service
 	if *backupOn {
 		hour, minute, err := backup.ParseClock(*backupTime)
 		if err != nil {
@@ -229,11 +234,24 @@ func main() {
 		if dir == "" {
 			dir = filepath.Join(home, ".jarvis", "backups")
 		}
+		var lightSkip []string
+		if *backupFullDays > 0 {
+			lightSkip = splitNames(*backupLight)
+		}
 		// La base en service est celle qu'on sauvegarde (Atlas pendant un repli).
-		backups, err = newBackupService(mongoConn, *mongoDB, dir, *backupKeep, hour, minute, *mongodumpBin, *backupUpload, log.Printf)
+		backups, err = newBackupService(mongoConn, *mongoDB, dir, lightSkip, *backupKeep, hour, minute, *mongodumpBin, *backupUpload, log.Printf)
 		if err != nil {
 			log.Printf("jarvisapp: ATTENTION — sauvegardes désactivées : %v", err)
 			backups = nil
+		} else if *backupFullDays > 0 {
+			// Une heure plus tard : jamais deux mongodump de front.
+			fullBackups, err = newBackupService(mongoConn, *mongoDB, filepath.Join(dir, "complet"), nil, *backupFullKeep, (hour+1)%24, minute, *mongodumpBin, "", log.Printf)
+			if err != nil {
+				log.Printf("jarvisapp: ATTENTION — sauvegardes complètes désactivées : %v", err)
+				fullBackups = nil
+			} else {
+				fullBackups.EveryDays = *backupFullDays
+			}
 		}
 	}
 	if choice.Plan.SeedFromAtlas {
@@ -241,7 +259,7 @@ func main() {
 		if backups != nil {
 			backupNow = backups.RunOnce
 		}
-		if err := seedLocal(context.Background(), atlasConn, localConn, *mongoDB, choice.Plan, backupNow, log.Printf); err != nil {
+		if err := seedLocal(context.Background(), atlasConn, localConn, *mongoDB, localOnly, choice.Plan, backupNow, log.Printf); err != nil {
 			log.Fatalf("jarvisapp: initialisation de la base locale depuis Atlas : %v (rien n'est supprimé d'Atlas ; relancer reprend la copie)", err)
 		}
 	}
@@ -252,10 +270,14 @@ func main() {
 	}
 	var replicator *dbsync.Replicator
 	if choice.Plan.StartReplication {
-		replicator, err = startReplication(context.Background(), localConn, atlasConn, *mongoDB, log.Printf)
+		replicator, err = startReplication(context.Background(), localConn, atlasConn, *mongoDB, localOnly, log.Printf)
 		if err != nil {
 			log.Printf("jarvisapp: ATTENTION — réplication vers Atlas : %v", err)
 		}
+	}
+	if fullBackups != nil {
+		go fullBackups.Run(context.Background())
+		log.Printf("jarvisapp: sauvegarde complète tous les %d jours dans %s (%d gardées)", *backupFullDays, fullBackups.Dir, fullBackups.Keep)
 	}
 	if backups != nil {
 		go backups.Run(context.Background())
@@ -1050,6 +1072,9 @@ func main() {
 	}
 	if backups != nil {
 		srv.Backups = backups
+	}
+	if fullBackups != nil {
+		srv.FullBackups = fullBackups
 	}
 	srv.Infra = srv.buildInfra(InfraConfig{
 		Addr:   *addr,

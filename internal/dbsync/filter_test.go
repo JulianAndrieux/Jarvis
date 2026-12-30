@@ -30,3 +30,16 @@ func TestReplicated(t *testing.T) {
 		}
 	}
 }
+
+// Les documents restent sur le serveur ; le reste part vers la réplique.
+func TestOnline_KeepsLocalOnlyCollectionsHome(t *testing.T) {
+	online := Online([]string{"jobs", "jobs_files.files", "jobs_files.chunks"})
+	for name, want := range map[string]bool{"jobs": false, "jobs_files.chunks": false, "emails": true, "folders": true, "jobs_test": true, "emails_check": false} {
+		if online(name) != want {
+			t.Errorf("Online(%q) = %v, want %v", name, !want, want)
+		}
+	}
+	if !Online(nil)("jobs") {
+		t.Error("no local-only collection: jobs must be replicated")
+	}
+}

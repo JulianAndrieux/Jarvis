@@ -1,6 +1,9 @@
 package dbsync
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+)
 
 // StateCollection : la collection, dans la base locale, où le réplicateur
 // garde son jeton de reprise. Jamais répliquée.
@@ -24,3 +27,10 @@ func Replicated(name string) bool {
 // ExcludedPattern : le motif des collections jamais répliquées, pour un
 // filtre côté serveur ($match du change stream).
 func ExcludedPattern() string { return excludedPattern }
+
+// Online : le filtre des collections tenues à jour sur la réplique —
+// celles de Jarvis, moins localOnly (les documents de la bibliothèque :
+// trop gros pour Atlas, gardés sur le serveur et dans ses sauvegardes).
+func Online(localOnly []string) func(string) bool {
+	return func(name string) bool { return Replicated(name) && !slices.Contains(localOnly, name) }
+}

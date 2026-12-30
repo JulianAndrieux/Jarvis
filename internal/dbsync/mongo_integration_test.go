@@ -40,8 +40,27 @@ func connect(t *testing.T, env string) *mongo.Client {
 func freshDB(t *testing.T, c *mongo.Client, name string) *mongo.Database {
 	t.Helper()
 	db := c.Database(name)
-	db.Drop(context.Background())
-	t.Cleanup(func() { db.Drop(context.Background()) })
+	// Atlas refuse parfois de supprimer une base (droits, suppression
+	// précédente en cours) : les collections, une à une, sinon les restes d'un
+	// passage faussent le suivant.
+	empty := func() {
+		ctx := context.Background()
+		if err := db.Drop(ctx); err != nil {
+			t.Logf("suppression de %s : %v", name, err)
+		}
+		names, err := db.ListCollectionNames(ctx, bson.D{})
+		if err != nil {
+			t.Errorf("collections de %s : %v", name, err)
+		}
+		for _, n := range names {
+			t.Logf("%s.%s restait après la suppression", name, n)
+			if err := db.Collection(n).Drop(ctx); err != nil {
+				t.Errorf("suppression de %s.%s : %v", name, n, err)
+			}
+		}
+	}
+	empty()
+	t.Cleanup(empty)
 	return db
 }
 
@@ -79,7 +98,7 @@ func TestMirror_ConvergesDestination(t *testing.T) {
 	insert(t, src, "jobs_files.chunks", bson.D{{Key: "_id", Value: oid}, {Key: "data", Value: bson.Binary{Data: []byte("%PDF-1.4")}}})
 	insert(t, src, "jobs_deploycheck", bson.D{{Key: "_id", Value: "X"}})
 	insert(t, dst, "jobs", bson.D{{Key: "_id", Value: "B"}, {Key: "v", Value: 99}}, bson.D{{Key: "_id", Value: "D"}})
-	if _, err := src.Collection("jobs").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "env_id", Value: 1}, {Key: "name_key", Value: 1}}, Options: options.Index().SetUnique(true).SetName("env_name")}); err != nil {
+	if _, err := src.Collection("jobs").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "v", Value: 1}}, Options: options.Index().SetUnique(true).SetName("env_name")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,4 +198,48 @@ func TestReplicator_LocalToAtlas_EndToEnd(t *testing.T) {
 	cancel, done = start()
 	defer func() { cancel(); <-done }()
 	waitFor("rattrapage", func() bool { return count(t, dst, "notes") == 1 })
+}
+
+// Fill complète sans rien remplacer ni supprimer : la copie d'Atlas des
+// documents est ancienne, la base locale fait foi.
+func TestFill_OnlyAddsWhatIsMissing(t *testing.T) {
+	c := connect(t, "MONGO_LOCAL_URI")
+	src, dst := freshDB(t, c, "jarvis_fill_test_src"), freshDB(t, c, "jarvis_fill_test_dst")
+	ctx := context.Background()
+	id := func(s string, v int) bson.D { return bson.D{{Key: "_id", Value: s}, {Key: "v", Value: v}} }
+	insert(t, src, "jobs", id("A", 1), id("B", 1), id("C", 1))
+	insert(t, dst, "jobs", id("B", 2), id("LOCAL", 2))
+	for pass, want := range []int64{2, 0} {
+		n, err := Fill(ctx, src, dst, []string{"jobs", "absente"}, 2)
+		if err != nil || n != want {
+			t.Fatalf("passe %d : %d ajoutés, %v ; want %d", pass, n, err, want)
+		}
+	}
+	var b bson.M
+	dst.Collection("jobs").FindOne(ctx, bson.D{{Key: "_id", Value: "B"}}).Decode(&b)
+	if b["v"] != int32(2) || count(t, dst, "jobs") != 4 {
+		t.Errorf("B = %v, %d documents", b, count(t, dst, "jobs"))
+	}
+}
+
+// Une écriture dans une collection locale ne produit aucun événement.
+func TestMongoOpener_LocalOnlyCollectionsAreSilent(t *testing.T) {
+	c := connect(t, "MONGO_LOCAL_URI")
+	db := freshDB(t, c, "jarvis_localonly_test")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s, err := MongoOpener{DB: db, LocalOnly: []string{"jobs", "jobs_files.chunks"}}.Open(ctx, nil)
+	if err != nil {
+		t.Skipf("change streams indisponibles : %v", err)
+	}
+	defer s.Close(ctx)
+	insert(t, db, "jobs", bson.D{{Key: "_id", Value: "j"}})
+	insert(t, db, "jobs_files.chunks", bson.D{{Key: "_id", Value: "c"}})
+	insert(t, db, "notes", bson.D{{Key: "_id", Value: "n"}})
+	if !s.Next(ctx) {
+		t.Fatal(s.Err())
+	}
+	if ev, err := DecodeEvent(s.Current()); err != nil || ev.Collection != "notes" {
+		t.Errorf("premier événement : %+v, %v ; want notes", ev, err)
+	}
 }

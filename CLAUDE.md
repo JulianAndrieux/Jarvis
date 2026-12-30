@@ -4558,6 +4558,19 @@ décisions : `docs/plan-multi-environnement.md`.
     libreoffice-writer libreoffice-calc libreoffice-impress
     libheif-examples`, puis supprimer ce dossier et ces deux lanceurs.
 
+- **Base locale, documents gardés sur le serveur : fait (30/12/2026).**
+  Décision de l'utilisateur, pour importer tout son Google Drive (Atlas ne
+  peut pas contenir ces documents).
+  - `--db-local-only` (`jobs`, `jobs_files.*`) : jamais répliqués
+    (`dbsync.Online`, `MongoOpener.LocalOnly`) ; un seed depuis Atlas ne
+    fait que les compléter (`dbsync.Fill`). **Ne jamais passer ces
+    collections à `Mirror` depuis Atlas : il supprimerait la bibliothèque.**
+  - Sauvegarde quotidienne sans les fichiers, complète tous les 7 jours
+    (`backup.Service.EveryDays`, `complet/`, 2 gardées) : 14 complètes
+    rempliraient le disque (vrai espace : celui de C:, pas celui que `df`
+    donne sous WSL).
+  - `patientPing` : une minute d'attente de mongod au démarrage.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

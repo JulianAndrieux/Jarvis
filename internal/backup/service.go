@@ -54,7 +54,9 @@ type Service struct {
 	Dir          string
 	Keep         int
 	Hour, Minute int
-	Dumper       Dumper
+	// EveryDays : jours entre deux sauvegardes (0 ou 1 : chaque jour).
+	EveryDays int
+	Dumper    Dumper
 	// Uploader : nil = envoi non configuré (rien ne part).
 	Uploader Uploader
 	Now      func() time.Time
@@ -246,7 +248,7 @@ func (s *Service) Run(ctx context.Context) {
 			last = st.LastSuccess.At
 		}
 		now := s.now()
-		if Due(now, last, s.Hour, s.Minute) {
+		if DueEvery(now, last, s.Hour, s.Minute, s.EveryDays) {
 			if _, err := s.RunOnce(ctx); err != nil {
 				s.logf("backup: sauvegarde en échec : %v", err)
 				if ctx.Err() != nil {

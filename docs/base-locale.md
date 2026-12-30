@@ -37,7 +37,18 @@ MONGO_LOCAL_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0
 
 `MONGO_URI` (Atlas) reste requis : c'est la réplique, et le repli.
 
+## Ce qui reste sur le serveur
+
+Les documents (`--db-local-only` : `jobs`, `jobs_files.*`) **ne sont pas
+envoyés à Atlas**, trop petit pour eux. La copie qu'Atlas en avait à la mise
+en service y reste, figée. Pendant un repli sur Atlas, la bibliothèque est
+donc incomplète ; au retour, Jarvis ajoute les documents déposés entre-temps
+sans remplacer ni supprimer ceux de la base locale (un document supprimé
+localement mais encore présent sur Atlas réapparaît alors).
+
 ## 2. Ce qui se passe au démarrage
+
+Jarvis attend la base locale jusqu'à une minute avant de se replier.
 
 | Situation | Base utilisée | Action |
 |---|---|---|
@@ -70,6 +81,16 @@ ni sauvegardées.
   `--backup-time` (22:00 par défaut, heure locale du serveur — vérifier
   `timedatectl` sous WSL2) ; un créneau manqué (PC éteint) est rattrapé au
   démarrage.
+- **Sans les fichiers des documents** (`--backup-light-skip`) : la fiche, le
+  texte et le classement y sont, pas les PDF.
+- **Sauvegarde complète**, fichiers compris, tous les 7 jours une heure plus
+  tard, dans `~/.jarvis/backups/complet/`, 2 gardées (`--backup-full-days`,
+  `--backup-full-keep`). Jamais envoyée par `--backup-upload-cmd`.
+- **Restaurer la bibliothèque** : d'abord la dernière complète, puis la
+  quotidienne la plus récente par-dessus (`--drop` ne touche que les
+  collections présentes dans l'archive).
+- Tout est sur le disque du serveur : aucune ne protège d'une panne de ce
+  disque sans copie ailleurs.
 - Fichiers `~/.jarvis/backups/jarvis-AAAA-MM-JJ-HHMM.archive.gz`, les
   `--backup-keep` (14) plus récents gardés. État : `last.json`.
 - L'URI passe par un fichier `--config` 0600 temporaire, jamais en argument.

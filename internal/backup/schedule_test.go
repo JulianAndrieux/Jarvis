@@ -74,3 +74,25 @@ func TestParseClock(t *testing.T) {
 		}
 	}
 }
+
+func TestDueEvery_WeeklyFullBackup(t *testing.T) {
+	at := func(day, h int) time.Time { return time.Date(2026, 12, day, h, 0, 0, 0, time.Local) }
+	for _, c := range []struct {
+		now, last time.Time
+		want      bool
+	}{
+		{at(10, 12), time.Time{}, true}, // jamais faite
+		{at(11, 23), at(10, 12), false}, // le lendemain
+		{at(16, 23), at(10, 12), false}, // 6 jours
+		{at(17, 12), at(10, 23), false}, // 7e jour, avant l'heure
+		{at(17, 23), at(10, 23), true},  // 7e jour, à l'heure
+		{at(25, 8), at(10, 23), true},   // PC éteint : rattrapée
+	} {
+		if got := DueEvery(c.now, c.last, 23, 0, 7); got != c.want {
+			t.Errorf("DueEvery(%v, %v) = %v", c.now, c.last, got)
+		}
+	}
+	if !DueEvery(at(11, 23), at(10, 23), 23, 0, 1) {
+		t.Error("daily backup not due the next day")
+	}
+}
