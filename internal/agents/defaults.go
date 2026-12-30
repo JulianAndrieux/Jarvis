@@ -102,7 +102,7 @@ func Defaults(m Models) []Definition {
 			Tools:         assistant.ToolNames(),
 			DefaultPrompt: assistant.DefaultInstructions,
 			Placeholders:  []Placeholder{{Name: "date", Meaning: "la date du jour, en toutes lettres"}},
-			Appended:      "Ajoutés par le code aux consignes : la notice de validation (si active), la règle des préférences et les préférences retenues par l'utilisateur (30 au plus). Puis la conversation passée (ses tours les plus récents, avec les actions déjà faites) et la dernière question. Les consignes utilisées sont conservées avec chaque réponse.",
+			Appended:      "Ajoutés par le code aux consignes : la notice de validation (si active), la règle de suppression des doublons (toujours à valider), la règle des préférences et les préférences retenues par l'utilisateur (30 au plus). Puis la conversation passée (ses tours les plus récents, avec les actions déjà faites) et la dernière question. Les consignes utilisées sont conservées avec chaque réponse.",
 		},
 	}
 }

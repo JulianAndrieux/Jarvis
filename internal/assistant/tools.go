@@ -23,7 +23,9 @@ import (
 // Toolbox : ce que l'assistant peut lire et faire dans Jarvis. Un service
 // nil retire ses outils.
 //
-// Ce qui n'y est pas, délibérément : supprimer quoi que ce soit, créer un
+// Ce qui n'y est pas, délibérément : supprimer — sauf un doublon avéré
+// (contrôle déterministe, webapp.SameContent), toujours soumis à la
+// validation de l'utilisateur (alwaysHold) —, créer un
 // ticket (un ticket fait écrire du code et le déploie — un email piégé lu
 // par l'assistant ne doit jamais pouvoir en créer un), envoyer un email
 // (préparer un brouillon de réponse à l'expéditeur : oui ; l'envoyer :
@@ -86,7 +88,12 @@ type toolDef struct {
 	// ciblée, comme dans l'interface) — donc tout de suite, même en mode
 	// validation.
 	direct bool
-	run    func(ctx context.Context, raw json.RawMessage) (any, outcome, error)
+	// alwaysHold : l'action attend toujours la validation de
+	// l'utilisateur, même hors mode validation (supprimer un doublon :
+	// irréversible, et un texte piégé ne doit pas pouvoir faire effacer un
+	// document). Refusée hors d'une conversation. Implique !direct.
+	alwaysHold bool
+	run        func(ctx context.Context, raw json.RawMessage) (any, outcome, error)
 }
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
@@ -114,6 +121,17 @@ func (t *Toolbox) Tools(record func(Step)) []mcp.Tool {
 		}
 		out = append(out, mcp.Tool{Name: d.name, Description: d.desc, Schema: schema, Call: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			step := Step{Tool: d.name, Action: d.action, At: t.now()}
+			if d.alwaysHold {
+				org, ok := changes.OriginFrom(ctx)
+				if !ok {
+					err := fmt.Errorf("%s appelé hors d'une conversation", d.name)
+					step.Summary, step.Failed, step.Error = d.name, true, err.Error()
+					record(step)
+					return "", err
+				}
+				org.Hold = true
+				ctx = changes.WithOrigin(ctx, org)
+			}
 			res, oc, err := d.run(ctx, raw)
 			if err != nil {
 				step.Summary, step.Failed, step.Error = d.name, true, err.Error()
@@ -147,6 +165,7 @@ func (t *Toolbox) defs() []toolDef {
 	var defs []toolDef
 	if t.Jobs != nil {
 		defs = append(defs, t.documentTools()...)
+		defs = append(defs, t.sortTools()...)
 	}
 	if t.Mail != nil {
 		defs = append(defs, t.mailTools()...)
@@ -347,8 +366,8 @@ func docOf(j webapp.Job, tree *webapp.FolderTree) docSummary {
 }
 
 // resolveFolder : l'identifiant du dossier au chemin donné (sans casse ;
-// « / » ou "" : la racine). Un dossier inexistant est une erreur — les
-// outils de l'assistant ne créent jamais de dossier.
+// « / » ou "" : la racine). Un dossier inexistant est une erreur — seul
+// create_folder crée un dossier, explicitement.
 func resolveFolder(tree *webapp.FolderTree, path string) (string, error) {
 	path = strings.TrimSpace(path)
 	id, ok := tree.Resolve(path)

@@ -77,6 +77,9 @@ func NewMongoStore(ctx context.Context, uri, database, collection string) (*Mong
 var jobIndexes = []bson.D{
 	{{Key: "env_id", Value: 1}, {Key: "status", Value: 1}},
 	{{Key: "env_id", Value: 1}, {Key: "created_at", Value: -1}},
+	// Recherche des doublons par nom et taille (Duplicates, ticket « trier
+	// les documents »).
+	{{Key: "env_id", Value: 1}, {Key: "size", Value: 1}, {Key: "filename", Value: 1}},
 }
 
 // ensureIndexes crée les index (idempotent). Un échec est journalisé sans
@@ -396,6 +399,120 @@ func (s *MongoStore) CountByFolder(ctx context.Context) (map[string]int, error) 
 		out[row.ID] += row.N
 	}
 	return out, cur.Err()
+}
+
+// Duplicates : deux agrégations côté serveur (par hash ; par nom en
+// minuscules et taille), puis la relecture des membres en résumé et la
+// fusion commune à la fake. Un groupe par nom+taille dont tous les membres
+// ont le même hash est écarté dès le serveur (le groupe par hash le dit
+// déjà). $toLower ne normalise pas les accents comme normalizeName : les
+// groupes sont refaits en Go — un doublon au nom accentué différemment
+// peut être manqué, jamais inventé.
+func (s *MongoStore) Duplicates(ctx context.Context, limit int) ([]DuplicateGroup, bool, error) {
+	if err := s.ensure(); err != nil {
+		return nil, false, err
+	}
+	limit = duplicateLimit(limit)
+	env := string(s.scope.Env)
+	opts := options.Aggregate().SetAllowDiskUse(true)
+	collect := func(pipeline mongo.Pipeline) ([][]string, error) {
+		cur, err := s.Collection.Aggregate(ctx, pipeline, opts)
+		if err != nil {
+			return nil, err
+		}
+		defer cur.Close(ctx)
+		var out [][]string
+		for cur.Next(ctx) {
+			var row struct {
+				IDs []string `bson:"ids"`
+			}
+			if err := cur.Decode(&row); err != nil {
+				return nil, err
+			}
+			out = append(out, row.IDs)
+		}
+		return out, cur.Err()
+	}
+	hashRows, err := collect(mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"env_id": env, "source_hash": bson.M{"$exists": true, "$ne": ""}}}},
+		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: 1}}}},
+		{{Key: "$group", Value: bson.M{"_id": "$source_hash", "ids": bson.M{"$push": "$_id"}, "n": bson.M{"$sum": 1}, "first": bson.M{"$min": "$created_at"}}}},
+		{{Key: "$match", Value: bson.M{"n": bson.M{"$gt": 1}}}},
+		{{Key: "$sort", Value: bson.D{{Key: "first", Value: 1}, {Key: "_id", Value: 1}}}},
+		{{Key: "$limit", Value: limit + 1}},
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("webapp: mongo duplicates (hash): %w", err)
+	}
+	nameRows, err := collect(mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"env_id": env, "size": bson.M{"$gt": 0}}}},
+		{{Key: "$sort", Value: bson.D{{Key: "created_at", Value: 1}}}},
+		{{Key: "$group", Value: bson.M{
+			"_id":    bson.M{"f": bson.M{"$toLower": "$filename"}, "s": "$size"},
+			"ids":    bson.M{"$push": "$_id"},
+			"n":      bson.M{"$sum": 1},
+			"hashes": bson.M{"$addToSet": bson.M{"$ifNull": bson.A{"$source_hash", ""}}},
+			"first":  bson.M{"$min": "$created_at"},
+		}}},
+		// Seuls comptent les groupes où une empreinte manque : deux
+		// empreintes connues tranchent seules (SameContent).
+		{{Key: "$match", Value: bson.M{"n": bson.M{"$gt": 1}, "$expr": bson.M{"$in": bson.A{"", "$hashes"}}}}},
+		{{Key: "$sort", Value: bson.D{{Key: "first", Value: 1}}}},
+		{{Key: "$limit", Value: limit + 1}},
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("webapp: mongo duplicates (nom): %w", err)
+	}
+	var ids []string
+	for _, rows := range [][][]string{hashRows, nameRows} {
+		for _, r := range rows {
+			ids = append(ids, r...)
+		}
+	}
+	byID := map[string]Job{}
+	if len(ids) > 0 {
+		proj := bson.M{"content": 0, "result_json": 0, "thumbnail": 0, "progress_json": 0, "search_text": 0}
+		cur, err := s.Collection.Find(ctx, bson.M{"_id": bson.M{"$in": ids}, "env_id": env}, options.Find().SetProjection(proj))
+		if err != nil {
+			return nil, false, fmt.Errorf("webapp: mongo duplicates: %w", err)
+		}
+		defer cur.Close(ctx)
+		for cur.Next(ctx) {
+			var doc mongoJobDoc
+			if err := cur.Decode(&doc); err != nil {
+				return nil, false, fmt.Errorf("webapp: mongo duplicates: decode: %w", err)
+			}
+			job, err := docToJob(doc)
+			if err != nil {
+				return nil, false, fmt.Errorf("webapp: mongo duplicates: %w", err)
+			}
+			byID[job.ID] = job
+		}
+		if err := cur.Err(); err != nil {
+			return nil, false, fmt.Errorf("webapp: mongo duplicates: %w", err)
+		}
+	}
+	members := func(r []string) []Job {
+		var out []Job
+		for _, id := range r {
+			if j, ok := byID[id]; ok {
+				out = append(out, j)
+			}
+		}
+		return out
+	}
+	var hash, name []DuplicateGroup
+	for _, r := range hashRows {
+		js := members(r)
+		if len(js) > 0 {
+			hash = append(hash, DuplicateGroup{Reason: ReasonHash, Key: js[0].SourceHash, Jobs: js})
+		}
+	}
+	for _, r := range nameRows {
+		name = append(name, groupJobs(members(r), ReasonNameSize, nameSizeKey)...)
+	}
+	groups, more := mergeDuplicateGroups(hash, name, limit)
+	return groups, more || len(hashRows) > limit || len(nameRows) > limit, nil
 }
 
 // EnsureIndexes : le contrôle de doublon (env_id, source_hash) et la grille

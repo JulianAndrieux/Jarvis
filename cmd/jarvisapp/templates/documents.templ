@@ -89,6 +89,12 @@ func assistantHref(path string) string {
 	return "/assistant?folder=" + url.QueryEscape(path)
 }
 
+// SortConfirm : la confirmation avant de confier le tri d'un dossier à
+// l'assistant.
+func SortConfirm(path string) string {
+	return fmt.Sprintf("Confier le tri de %s à l'assistant ? Il lira les documents par lots de 100, créera des dossiers et rangera les documents ; les suppressions de doublons attendront ta validation. Avec Claude, le texte des documents lus part chez Anthropic.", path)
+}
+
 // FolderAIConfirm : la confirmation avant de traiter tout un dossier.
 func FolderAIConfirm(n int) string {
 	return fmt.Sprintf("Traiter avec l'IA les %d documents indexés de ce dossier ? Ils passeront après les imports normaux et le tri des emails.", n)
@@ -230,6 +236,12 @@ templ DocumentsPage(v DocumentsView) {
 				<span>
 					if v.Assistant {
 						<a class="button" href={ templ.SafeURL(assistantHref(currentPath(v))) }>🤖 Demander à l'assistant</a>
+						if v.Folders {
+							<form class="inline-form" method="post" action="/documents/sort" data-confirm={ SortConfirm(currentPath(v)) } onsubmit="return confirm(this.dataset.confirm)">
+								<input type="hidden" name="folder" value={ v.FolderID }/>
+								<button type="submit" class="button">🧹 Trier avec l'assistant</button>
+							</form>
+						}
 					}
 					<a class="button button-primary" href={ templ.SafeURL(importHref(currentPath(v))) }>+ Importer</a>
 				</span>

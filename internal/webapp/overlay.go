@@ -109,6 +109,18 @@ func (o *Overlay) Delete(ctx context.Context, id string) error {
 	})
 }
 
+// deleteDuplicate met en attente la suppression de job comme copie de
+// keepID : l'opération garde keepID pour que le commit refasse le
+// contrôle (le document gardé a pu disparaître, ou le doublon recevoir un
+// tag, entre-temps).
+func (o *Overlay) deleteDuplicate(ctx context.Context, job Job, keepID string) error {
+	return o.Stager.Stage(ctx, changes.Op{
+		Kind: changes.KindDocument, Target: job.ID, Label: job.Filename,
+		Action: changes.Delete, BaseVer: job.Version,
+		After: changes.JSON(duplicateOf{Keep: keepID}),
+	})
+}
+
 // --- Lectures, superposées ---
 
 func (o *Overlay) Get(ctx context.Context, id string) (Job, bool, error) {
@@ -274,6 +286,51 @@ func (o *Overlay) CountByFolder(ctx context.Context) (map[string]int, error) {
 	return counts, nil
 }
 
+// Duplicates : les groupes de la base, sans les documents que je supprime
+// (en attente) et avec mes modifications (dossier, tags) ; un groupe réduit
+// à un seul membre disparaît. La base est interrogée avec une marge égale
+// au nombre de documents visés, comme List.
+func (o *Overlay) Duplicates(ctx context.Context, limit int) ([]DuplicateGroup, bool, error) {
+	ops, err := o.pending(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(ops) == 0 {
+		return o.Base.Duplicates(ctx, limit)
+	}
+	docs, err := o.targeted(ctx, ops)
+	if err != nil {
+		return nil, false, err
+	}
+	limit = duplicateLimit(limit)
+	groups, more, err := o.Base.Duplicates(ctx, limit+len(docs))
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]DuplicateGroup, 0, len(groups))
+	for _, g := range groups {
+		var members []Job
+		for _, j := range g.Jobs {
+			if d, mine := docs[j.ID]; mine {
+				if !d.existsMine {
+					continue
+				}
+				j = summarizeDuplicate(d.mine)
+			}
+			members = append(members, j)
+		}
+		if len(members) < 2 {
+			continue
+		}
+		g.Jobs = members
+		out = append(out, g)
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, more, nil
+}
+
 // --- Tout le reste : la machine écrit directement ---
 
 func (o *Overlay) Create(ctx context.Context, job Job) (Job, error) {
@@ -375,6 +432,25 @@ func (a Applier) Apply(ctx context.Context, scope tenancy.Scope, ops []changes.O
 			if !exists {
 				conflicts = append(conflicts, changes.Conflict{Op: op, Reason: "déjà supprimé"})
 				continue
+			}
+			if keepID := duplicateKeep(op); keepID != "" {
+				// Suppression d'un doublon : le contrôle est refait sur
+				// l'état de la base au commit, jamais sur celui de la mise
+				// en attente.
+				keep, ok, err := base.Get(ctx, keepID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if !ok {
+					conflicts = append(conflicts, changes.Conflict{Op: op,
+						Reason: "le document à garder a été supprimé entre-temps : ce n'est plus un doublon"})
+					continue
+				}
+				if _, err := CheckDuplicate(current, keep); err != nil {
+					conflicts = append(conflicts, changes.Conflict{Op: op,
+						Reason: "ce n'est plus un doublon sans perte : " + err.Error()})
+					continue
+				}
 			}
 			remove = true
 			applied = append(applied, op)

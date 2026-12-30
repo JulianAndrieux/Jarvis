@@ -715,6 +715,9 @@ func TestMongoStore_CreatesIndexesForBulkImport(t *testing.T) {
 	for _, want := range [][]string{
 		{"env_id", "status"},
 		{"env_id", "created_at"},
+		// Recherche des doublons par nom et taille (ticket « trier les
+		// documents »).
+		{"env_id", "size", "filename"},
 	} {
 		if !has(want...) {
 			t.Errorf("index %v absent (index présents : %v)", want, specs)
@@ -758,4 +761,23 @@ func TestMongoStore_LegacyDocumentWithoutFolderFieldIsAtRoot(t *testing.T) {
 	if c, _ := s.CountByFolder(ctx); c[""] != 1 {
 		t.Errorf("CountByFolder = %v", c)
 	}
+}
+
+// Ticket « Utilise Claude pour trier les documents » : la recherche des
+// doublons contre une vraie base — la fake passe le même contrat
+// (TestFakeStore_DuplicatesContract).
+func TestMongoStore_DuplicatesContract(t *testing.T) {
+	store := newTestMongoStore(t)
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		ctx := context.Background()
+		for _, env := range []string{"dup-" + stamp, "dupB-" + stamp} {
+			s := store.For(tenancy.Scope{Env: tenancy.EnvID(env), Role: tenancy.RoleOwner})
+			jobs, _ := s.List(ctx, ListQuery{Limit: 100})
+			for _, j := range jobs {
+				_ = s.Delete(ctx, j.ID)
+			}
+		}
+	})
+	duplicatesContract(t, store, stamp)
 }

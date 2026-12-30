@@ -268,6 +268,29 @@ func (s *FakeStore) CountByFolder(ctx context.Context) (map[string]int, error) {
 	return out, nil
 }
 
+// Duplicates : regroupement en Go, puis la fusion commune à MongoStore.
+func (s *FakeStore) Duplicates(ctx context.Context, limit int) ([]DuplicateGroup, bool, error) {
+	if err := s.ensure(); err != nil {
+		return nil, false, err
+	}
+	s.shared.mu.Lock()
+	jobs := s.scoped()
+	s.shared.mu.Unlock()
+	for i := range jobs {
+		jobs[i].Env = s.scope.Env
+	}
+	sort.Slice(jobs, func(i, k int) bool { return jobs[i].CreatedAt.Before(jobs[k].CreatedAt) })
+	hash := groupJobs(jobs, ReasonHash, func(j Job) string { return j.SourceHash })
+	name := groupJobs(jobs, ReasonNameSize, func(j Job) string {
+		if j.Size <= 0 {
+			return ""
+		}
+		return nameSizeKey(j)
+	})
+	groups, more := mergeDuplicateGroups(hash, name, limit)
+	return groups, more, nil
+}
+
 // scoped (mutex tenu) : les jobs de l'environnement de la vue.
 func (s *FakeStore) scoped() []Job {
 	prefix := string(s.scope.Env) + "\x00"

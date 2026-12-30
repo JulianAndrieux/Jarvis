@@ -251,6 +251,8 @@ func (s *Server) Routes() chi.Router {
 	// Traitement IA à la demande (import en masse) : un document, un dossier.
 	r.Post("/documents/{id}/ai", s.handleDocumentAI)
 	r.Post("/documents/ai", s.handleFolderAI)
+	// Tri d'un dossier par l'assistant (ticket « trier les documents »).
+	r.Post("/documents/sort", s.handleDocumentsSort)
 	r.Delete("/documents/{id}", s.handleDocumentDelete)
 	s.folderRoutes(r)
 

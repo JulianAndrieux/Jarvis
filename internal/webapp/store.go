@@ -182,6 +182,12 @@ type Store interface {
 	FindByHash(ctx context.Context, hash string) (job Job, ok bool, err error)
 	// CountByFolder : le nombre de documents par dossier ("" : la racine).
 	CountByFolder(ctx context.Context) (map[string]int, error)
+	// Duplicates : les groupes de doublons de l'environnement — même
+	// SourceHash, ou même nom (sans casse) et même taille non nulle —,
+	// membres du plus ancien au plus récent, en résumé (cf.
+	// DuplicateGroup). limit : 0 -> DefaultDuplicateLimit, au plus
+	// MaxDuplicateLimit ; more : il y en a d'autres.
+	Duplicates(ctx context.Context, limit int) (groups []DuplicateGroup, more bool, err error)
 
 	// WriteFile enregistre (ou remplace) le fichier name du job id —
 	// jalon 25 : les fichiers vivent à part des métadonnées (GridFS côté

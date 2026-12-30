@@ -365,8 +365,12 @@ pause Claude.
   réponse (jamais envoyé, destinataire = expéditeur d'origine) ; **créer
   un fichier** (`create_file` : tableur xlsx/csv, document docx/pdf depuis
   du Markdown, converti localement, rangé dans Documents avec le tag
-  `assistant`, lien de téléchargement sous la réponse). Aucun outil de
-  suppression, de ticket, d'envoi ni de paiement.
+  `assistant`, lien de téléchargement sous la réponse) ; **trier les
+  documents** (`list_documents` par lots, `create_folder` immédiat,
+  `find_duplicate_documents`, `delete_duplicate_document` : un doublon
+  avéré seulement, contrôle déterministe, toujours soumis à la validation
+  de l'utilisateur ; bouton « 🧹 Trier avec l'assistant » de Documents).
+  Aucun autre outil de suppression, ni de ticket, d'envoi ou de paiement.
 - Les actions passent par la portée, le journal et le changeset de
   l'utilisateur ; **mode validation** au choix (elles attendent sous la
   réponse) ; archivage, payé, brouillon et fichier créé restent directs.

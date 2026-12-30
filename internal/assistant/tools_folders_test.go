@@ -84,7 +84,8 @@ func TestToolbox_FileDocument(t *testing.T) {
 	if s := f.last(); !s.Action || s.Link != "/documents/doc2" || !strings.Contains(s.Summary, "/Assurances") {
 		t.Errorf("étape = %+v", s)
 	}
-	// L'assistant range dans un dossier existant ; il n'en crée pas.
+	// file_document range dans un dossier existant ; il n'en crée pas
+	// (create_folder le fait, explicitement).
 	if _, err := f.call(t, "file_document", `{"id":"doc2","folder":"/Nouveau"}`); err == nil || !strings.Contains(err.Error(), "introuvable") {
 		t.Errorf("dossier inexistant : %v", err)
 	}

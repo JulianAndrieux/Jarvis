@@ -106,6 +106,12 @@ func TestToolbox_OffersNoDestructiveTool(t *testing.T) {
 	}
 	for name, tool := range f.tools {
 		for _, banned := range []string{"delete", "ticket", "send", "smtp", "forward", "pay_", "reprocess", "fetch", "web"} {
+			// Seule exception : supprimer un doublon avéré (contrôle
+			// déterministe), toujours soumis à la validation de l'utilisateur
+			// (TestValidation_SuppressionToujoursRetenue).
+			if banned == "delete" && name == "delete_duplicate_document" {
+				continue
+			}
 			if strings.Contains(name, banned) {
 				t.Errorf("outil interdit offert : %s", name)
 			}

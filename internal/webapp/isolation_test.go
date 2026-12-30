@@ -45,6 +45,9 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 	if _, ok, err := b.FindByHash(ctx, "hash-"+stamp); err != nil || ok {
 		t.Errorf("B.FindByHash = (ok=%v, err=%v) : un doublon ne se cherche que dans son environnement", ok, err)
 	}
+	if groups, _, err := b.Duplicates(ctx, 0); err != nil || len(groups) != 0 {
+		t.Errorf("B.Duplicates = %+v (err=%v), veut aucun groupe", groups, err)
+	}
 	if counts, err := b.CountByFolder(ctx); err != nil || len(counts) != 0 {
 		t.Errorf("B.CountByFolder = %v (err=%v), veut vide", counts, err)
 	}

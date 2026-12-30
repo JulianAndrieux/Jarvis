@@ -161,6 +161,11 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      (LibreOffice) et le HTML intermédiaire ne référence aucune ressource
      distante — rien d'autre ne sort que ce que Claude a déjà écrit comme
      argument de l'outil.
+     Il peut aussi **trier les documents** (ticket « Utilise Claude pour
+     trier les documents ») : créer des dossiers, ranger, et **supprimer un
+     doublon avéré, toujours après la validation de l'utilisateur** — même
+     hors mode validation. Rien de plus ne sort : il lit ce qu'il lisait
+     déjà (des extraits de 300 caractères en plus, par lots).
      **Sauf si l'utilisateur choisit un modèle
      local pour l'assistant** (réglage par user et par environnement,
      ticket « Assistant avec d'autres modèles ») : alors rien ne part, et
@@ -4591,6 +4596,63 @@ décisions : `docs/plan-multi-environnement.md`.
     sur un autre modèle local, sinon erreur : jamais d'envoi chez Anthropic
     qu'elle n'avait pas choisi (exception 9 inchangée).
   - **Non validé** : le rendu dans un navigateur.
+
+- **Ticket « Utilise Claude pour trier les documents » : fait, testé
+  (contrat Mongo des doublons passé sur la vraie base), en attente de
+  validation utilisateur.** L'assistant trie la bibliothèque : il crée des
+  dossiers, range, et supprime les doublons — une suppression attend
+  toujours la validation de l'utilisateur.
+  - **Doublons** (`webapp.SameContent`, `DuplicateGroup`,
+    `Store.Duplicates`) : même SHA-256 ; deux empreintes connues et
+    différentes ne sont **jamais** des doublons (octets différents : deux
+    `IMG_0001.JPG`, un contrat signé et son brouillon) ; même nom (NFC,
+    sans casse) et même taille non nulle seulement quand une empreinte
+    manque. Le texte seul n'est jamais une preuve (retiré après relecture :
+    une version signée et son brouillon ont la même couche texte).
+    `Duplicates` : groupes par hash et par nom+taille (un groupe nom+taille
+    déjà couvert par un hash, ou dont tous les membres ont une empreinte,
+    est écarté), membres du plus ancien au plus
+    récent, en résumé ; Fake en Go, Mongo par deux agrégations
+    (`allowDiskUse`, index `{env_id, size, filename}` créé avec les autres
+    index de la collection) puis regroupement en Go. Même contrat Fake/Mongo
+    et contrat d'isolation ; l'overlay retire mes suppressions en attente.
+    Limite : `$toLower` ne normalise pas les accents — un doublon au nom
+    accentué différemment peut être manqué, jamais inventé.
+  - **`JobManager.DeleteDuplicate(id, keepID)`** : décision assumée, un
+    contrôle déterministe de la sortie du modèle — refusé si ce n'est pas
+    un doublon avéré, si l'un est introuvable ou en traitement, ou si le
+    document supprimé porte un commentaire ou un tag que l'autre n'a pas
+    (ils seraient perdus). Passe toujours par le changeset ; sans changeset
+    (`--changeset-collection ""`) ou depuis une portée de fond : refusé.
+    **Contrôle refait au commit** (`webapp.CheckDuplicate` dans
+    l'`Applier`) : l'opération garde le document à garder
+    (`After = {"duplicate_of": …}`) ; s'il a disparu entre-temps, ou si le
+    doublon a reçu un tag ou un commentaire, la validation devient un
+    conflit et rien n'est supprimé.
+  - **Outils de l'assistant** : `list_documents` (lots de 50, curseur
+    `next_before`, extrait de 300 caractères, `direct_only` ; pas limité au
+    projet), `create_folder` (action **directe**, 5 niveaux et 80
+    caractères par nom au plus, idempotent), `find_duplicate_documents`,
+    `delete_duplicate_document` (`toolDef.alwaysHold` : retenu **même en
+    mode « tout de suite »** ; refusé hors d'une conversation).
+    `DeleteNotice`, ajoutée par le code aux consignes dès que les outils des
+    documents sont offerts ; consignes par défaut complétées. Les gardes
+    « aucun outil de suppression » (outils, onglet Agents) n'admettent que
+    cet outil.
+  - **Bouton « 🧹 Trier avec l'assistant »** dans Documents (dossier courant,
+    ou documents non rangés à la racine ; confirmation qui rappelle qu'avec
+    Claude le texte lu part chez Anthropic) : `POST /documents/sort` ouvre
+    une conversation « Tri de … » avec une consigne écrite par Jarvis — 100
+    documents au plus par réponse, puis dire combien il en reste. Aucune
+    boucle automatique : l'utilisateur relance (chaque réponse de Claude est
+    payante).
+  - **Limites assumées** : « Commiter tout » de l'onglet Changements valide
+    aussi ces suppressions (comportement de toute action retenue, contrôle
+    refait à chaque fois) ; l'assistant peut créer beaucoup de
+    dossiers (immédiat, réversible un par un) ; curseur par date d'import
+    (deux documents importés à la même milliseconde : l'un réapparaît au lot
+    suivant). Avec un modèle local, 4 outils de plus pèsent sur 8k de
+    contexte. **Non validé** : le vrai CLI de Claude sur un vrai tri.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

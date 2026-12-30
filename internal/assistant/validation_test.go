@@ -327,18 +327,24 @@ func TestValidation_OutilAppeleSansPortee(t *testing.T) {
 // Garde : chaque outil d'action est classé — retenu en mode validation, ou
 // immédiat et dit comme tel (les deux outils des emails).
 func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
-	direct := []string{"archive_email", "mark_email_paid", "draft_email_reply", "create_file"}
+	direct := []string{"archive_email", "mark_email_paid", "draft_email_reply", "create_file", "create_folder"}
 	calls := map[string]string{
-		"tag_document":     `{"id":"doc1","tags":["assurance","2026"]}`,
-		"comment_document": `{"id":"doc1","comment":"à renouveler"}`,
-		"file_document":    `{"id":"doc1","folder":"/Assurances"}`,
-		"create_task":      `{"title":"Nouvelle"}`,
-		"update_task":      `{"id":"t1","title":"Renommée"}`,
-		"complete_task":    `{"id":"t1"}`,
-		"create_note":      `{"title":"Note","text":"texte"}`,
-		"append_to_note":   `{"id":"n1","text":"suite"}`,
-		"archive_email":    `{"id":"m1"}`,
-		"mark_email_paid":  `{"id":"m1"}`,
+		// Créer un dossier est une action (comme dans l'interface) :
+		// immédiat.
+		"create_folder": `{"path":"/Nouveau"}`,
+		// Supprimer un doublon avéré : retenu (et même toujours, cf.
+		// TestValidation_SuppressionToujoursRetenue).
+		"delete_duplicate_document": `{"id":"doc1b","keep_id":"doc1"}`,
+		"tag_document":              `{"id":"doc1","tags":["assurance","2026"]}`,
+		"comment_document":          `{"id":"doc1","comment":"à renouveler"}`,
+		"file_document":             `{"id":"doc1","folder":"/Assurances"}`,
+		"create_task":               `{"title":"Nouvelle"}`,
+		"update_task":               `{"id":"t1","title":"Renommée"}`,
+		"complete_task":             `{"id":"t1"}`,
+		"create_note":               `{"title":"Note","text":"texte"}`,
+		"append_to_note":            `{"id":"n1","text":"suite"}`,
+		"archive_email":             `{"id":"m1"}`,
+		"mark_email_paid":           `{"id":"m1"}`,
 		// Un brouillon déposé dans la boîte ne se retient pas dans le
 		// changeset ; il n'est jamais envoyé (l'utilisateur l'envoie).
 		"draft_email_reply": `{"id":"m1","text":"Réponse"}`,
@@ -366,7 +372,10 @@ func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
 	alice := aliceIn("envA")
 	scope := userScope("envA", "alice")
 	ctx := context.Background()
-	if _, err := f.jobs.For(scope).Create(ctx, webapp.Job{ID: "doc1", Filename: "contrat.pdf", Status: webapp.StatusDone, CreatedAt: testNow}); err != nil {
+	if _, err := f.jobs.For(scope).Create(ctx, webapp.Job{ID: "doc1", Filename: "contrat.pdf", Status: webapp.StatusDone, CreatedAt: testNow, SourceHash: "H"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.jobs.For(scope).Create(ctx, webapp.Job{ID: "doc1b", Filename: "copie.pdf", Status: webapp.StatusDone, CreatedAt: testNow, SourceHash: "H"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Tools.Jobs.EnsureFolderPath(alice, "/Assurances"); err != nil {

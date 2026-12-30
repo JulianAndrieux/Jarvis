@@ -90,7 +90,9 @@ func TestDefaults_IncludesAssistant(t *testing.T) {
 			t.Error("consignes sans {{date}} acceptées")
 		}
 		for _, tool := range d.Tools {
-			if strings.Contains(tool, "delete") {
+			// Seule exception : un doublon avéré, toujours soumis à la
+			// validation de l'utilisateur (ticket « trier les documents »).
+			if strings.Contains(tool, "delete") && tool != "delete_duplicate_document" {
 				t.Errorf("outil de suppression : %s", tool)
 			}
 		}

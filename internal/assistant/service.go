@@ -824,6 +824,9 @@ func (s *Service) answer(scope tenancy.Scope, id string) (Message, error) {
 	if hold {
 		system += "\n\n" + ValidationNotice
 	}
+	if s.Tools != nil && s.Tools.Jobs != nil {
+		system += "\n\n" + DeleteNotice
+	}
 	system += s.preferencesSection(base, scope)
 
 	var mu sync.Mutex
