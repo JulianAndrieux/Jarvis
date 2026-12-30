@@ -197,9 +197,11 @@ func quickResultsView(in quickInput) templates.QuickResultsView {
 			if t.Done || !strings.Contains(strings.ToLower(t.Title), needle) {
 				continue
 			}
-			items = append(items, templates.QuickItem{Href: "/tasks/" + url.PathEscape(t.ID), Label: t.Title, Detail: t.Due})
+			// Les tâches vivent dans la section « À faire » de la page des
+			// notes (l'ancien onglet Tâches y redirige).
+			items = append(items, templates.QuickItem{Href: todoAnchor, Label: t.Title, Detail: t.Due})
 		}
-		v.Sections = append(v.Sections, quickSection("Tâches", "✅", "/tasks", in.TasksErr, items))
+		v.Sections = append(v.Sections, quickSection("Tâches", "✅", todoAnchor, in.TasksErr, items))
 	}
 	return v
 }

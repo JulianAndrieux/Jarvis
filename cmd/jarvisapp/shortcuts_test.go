@@ -52,14 +52,15 @@ func TestSharedDraft_Empty(t *testing.T) {
 }
 
 func TestSharedDraft_BoundsText(t *testing.T) {
-	draft, _, trunc := sharedDraft(url.Values{"text": {strings.Repeat("é", MaxSharedText+1)}})
+	// « ñ » : multi-octets, et absent du libellé « Texte sélectionné ».
+	draft, _, trunc := sharedDraft(url.Values{"text": {strings.Repeat("ñ", MaxSharedText+1)}})
 	if !trunc {
 		t.Error("10 001 caractères : truncated=false")
 	}
-	if n := strings.Count(draft, "é"); n != MaxSharedText {
-		t.Errorf("%d « é » gardés, veut %d", n, MaxSharedText)
+	if n := strings.Count(draft, "ñ"); n != MaxSharedText {
+		t.Errorf("%d « ñ » gardés, veut %d", n, MaxSharedText)
 	}
-	_, _, trunc = sharedDraft(url.Values{"text": {strings.Repeat("é", MaxSharedText)}})
+	_, _, trunc = sharedDraft(url.Values{"text": {strings.Repeat("ñ", MaxSharedText)}})
 	if trunc {
 		t.Error("10 000 caractères exactement : truncated=true")
 	}
@@ -137,7 +138,7 @@ func TestAssistantPage_PrefillsFromQuery(t *testing.T) {
 
 func TestAssistantPage_NoNoticeWithoutSharedText(t *testing.T) {
 	s, _, _ := countingAssistant(t)
-	if body := do(s, http.MethodGet, "/assistant", nil).Body.String(); strings.Contains(body, "assistant-shared") {
+	if body := do(s, http.MethodGet, "/assistant", nil).Body.String(); strings.Contains(body, `class="assistant-shared"`) {
 		t.Error("notice affichée sans texte partagé")
 	}
 }
@@ -336,7 +337,7 @@ func TestQuickResultsView(t *testing.T) {
 		t.Errorf("notes en erreur = %+v", v.Sections[2])
 	}
 	tasks := v.Sections[3]
-	if len(tasks.Items) != 1 || tasks.Items[0].Href != "/tasks/t1" || tasks.MoreHref != "/tasks" {
+	if len(tasks.Items) != 1 || tasks.Items[0].Label != "Appeler A&B" || tasks.Items[0].Href != todoAnchor || tasks.MoreHref != todoAnchor {
 		t.Errorf("tâches = %+v", tasks)
 	}
 	if v.AskHref != "/assistant?q=a%26b" {
@@ -376,7 +377,7 @@ func TestSearch_FindsAcrossSources(t *testing.T) {
 	if rec.Code != http.StatusOK || strings.Contains(body, "<html") {
 		t.Fatalf("= %d, fragment attendu", rec.Code)
 	}
-	for _, want := range []string{`href="/documents/doc1"`, `href="/emails/mail1"`, `href="/notes/note1"`, `href="/tasks/task1"`} {
+	for _, want := range []string{`href="/documents/doc1"`, `href="/emails/mail1"`, `href="/notes/note1"`, `href="/notes#a-faire"`, "Rappeler le plombier"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("résultats sans %s", want)
 		}
@@ -442,7 +443,7 @@ func TestSearch_ScopedToEnvironment(t *testing.T) {
 func TestQuickOpen_PresentOnUserPages(t *testing.T) {
 	s := spacesServer(t)
 	s.Assistant = &assistant.Service{Store: assistant.NewFakeStore(), Runner: &scriptedModel{}, DefaultScope: tenancy.LocalScope()}
-	for _, path := range []string{"/", "/assistant", "/documents", "/emails", "/notes", "/tasks", "/tickets", "/import", "/shortcuts"} {
+	for _, path := range []string{"/", "/assistant", "/documents", "/emails", "/notes", "/tickets", "/import", "/shortcuts"} {
 		body := page(t, s, path)
 		for _, want := range []string{`id="quick-open"`, `hx-get="/search"`, `action="/assistant"`, `method="post"`, "function jarvisQuickOpen", "e.ctrlKey || e.metaKey", `"k"`, `onclick="jarvisQuickOpen()"`} {
 			if !strings.Contains(body, want) {
@@ -467,8 +468,8 @@ func TestQuickOpen_AbsentFromAdmin(t *testing.T) {
 func TestShortcutsPage_Renders(t *testing.T) {
 	s := spacesServer(t)
 	body := page(t, s, "/shortcuts")
-	for _, want := range []string{`class="theme-user"`, "Ctrl+K", "⌘K", "Envoyer à Jarvis", `id="bookmarklet"`, "10 000 caractères", "rien n&#39;est envoyé tant que"} {
-		if !strings.Contains(body, want) {
+	for _, want := range []string{`class="theme-user"`, "Ctrl+K", "⌘K", "Envoyer à Jarvis", `id="bookmarklet"`, "10 000 caractères", "rien n'est envoyé tant que"} {
+		if !strings.Contains(html.UnescapeString(body), want) {
 			t.Errorf("page Raccourcis sans %q", want)
 		}
 	}

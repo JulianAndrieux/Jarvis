@@ -806,10 +806,8 @@ templ Layout(title string, active string) {
 					</div>
 					<aside class="sidebar" id="sidebar" hx-get="/sidebar" hx-trigger="load, every 15s" hx-swap="innerHTML"></aside>
 				</div>
-<<<<<<< HEAD
 				// Ticket « Accès rapide » : la fenêtre Ctrl+K, application seulement.
 				@QuickOpen()
-=======
 				// Notifications : sondage de Jarvis toutes les 15 s, notification
 				// du navigateur seulement si l'utilisateur l'a autorisée par un
 				// clic (page Notifications) — jamais au chargement.
@@ -825,7 +823,6 @@ templ Layout(title string, active string) {
 					}
 					<a href="#app-nav" class={ templ.KV("active", isMobileMoreActive(active)) }><span class="tab-icon">⋯</span>Plus</a>
 				</nav>
->>>>>>> main
 			}
 		</body>
 	</html>

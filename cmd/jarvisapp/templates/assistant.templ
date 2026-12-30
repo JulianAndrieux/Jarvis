@@ -136,14 +136,12 @@ type AssistantView struct {
 	Model      string
 	ModelLabel string
 	ModelLocal bool
-<<<<<<< HEAD
 	// Shared : Draft vient du favori « Envoyer à Jarvis » (rien n'a été
 	// envoyé) ; SharedTruncated : le texte reçu a été coupé ; Bookmarklet :
 	// le favori proposé ("" : indisponible).
 	Shared          bool
 	SharedTruncated bool
 	Bookmarklet     string
-=======
 	// Folder : le dossier (chemin) où importer les fichiers joints.
 	Folder string
 	// WebAvailable : la case « autoriser le web » est proposée.
@@ -239,7 +237,6 @@ templ claudePauseBanner(until string) {
 	if until != "" {
 		<p class="warn-box assistant-limit">⏸ Limite d'usage de Claude atteinte, de nouveau disponible vers { until }.</p>
 	}
->>>>>>> main
 }
 
 // AssistantModelOption : un modèle que l'utilisateur peut choisir.
@@ -763,7 +760,6 @@ templ AssistantPage(v AssistantView) {
 				if v.Error != "" {
 					<p class="error">{ v.Error }</p>
 				}
-<<<<<<< HEAD
 				if v.Shared {
 					<p class="assistant-shared">
 						Texte reçu d'une autre page, pré-rempli ci-dessous — rien n'a été envoyé : relis puis clique sur Demander.
@@ -772,8 +768,6 @@ templ AssistantPage(v AssistantView) {
 						}
 					</p>
 				}
-				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." required autofocus>{ v.Draft }</textarea>
-=======
 				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
 				if len(v.Projects) > 0 {
 					<label class="assistant-project">
@@ -787,7 +781,6 @@ templ AssistantPage(v AssistantView) {
 					</label>
 				}
 				@assistantWebOption(v.WebAvailable)
->>>>>>> main
 				<div class="row">
 					<span class="muted">
 						Une nouvelle conversation à chaque question posée ici. Glisse un fichier ici : il est importé dans Documents (tag assistant)

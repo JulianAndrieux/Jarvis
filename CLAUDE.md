@@ -418,7 +418,9 @@ Modèle ajouté au jalon 24, Tickets au jalon 26, Architecture au jalon 29 ; dep
 le jalon 33, deux espaces : l'application — Importer, Documents, Emails (jalon 39), Notes, Tâches,
 Projets (ticket « Projets »), Tickets — et l'Admin sous /admin — Agents, Architecture, Classes, Modèle, Tests). Voir "État des jalons" plus bas pour le détail de la
 fusion, et "Atelier de code" pour le détail du navigateur de code/tests
-lui-même (moteurs inchangés par la fusion).
+lui-même (moteurs inchangés par la fusion). Une page **Raccourcis**
+(`/shortcuts`) explique la fenêtre Ctrl+K / ⌘K et le favori « Envoyer à
+Jarvis » ; elle est liée depuis l'Assistant et la fenêtre Ctrl+K.
 
 **Usage quotidien recommandé : le lanceur** (`cmd/jarvis-launcher`,
 jalon 14) démarre VLM + LLM + `jarvisapp` en un geste et ouvre le
@@ -4470,6 +4472,44 @@ décisions : `docs/plan-multi-environnement.md`.
     l'environnement `local` ; un import manuel de nombreux fichiers produit
     une notification par document. **Non validé** : une vraie notification
     dans un navigateur.
+
+- **Ticket « Accès rapide à Jarvis : raccourci clavier et « Envoyer à
+  Jarvis » depuis le navigateur » : fait, testé (rendu), en attente de
+  validation utilisateur.** Équivalent web de l'intégration Mac d'Atelier.
+  - **Ctrl+K / ⌘K** sur toutes les pages de l'application (**pas de
+    l'Admin**), et bouton « 🔍 Ctrl K » dans l'en-tête : un `<dialog>` à un
+    seul champ. La saisie interroge `GET /search` (HTMX, 250 ms, 2
+    caractères au moins, requête bornée à 200) : documents, emails, notes
+    et tâches de la portée courante, changeset compris, 5 résultats par
+    source et « Tout voir » ; une source illisible est notée sans casser
+    les autres, une source absente n'a pas de section. Les tâches mènent à
+    la section « À faire » de la page Notes. Entrée = `POST /assistant`
+    (même origine ; champ `q` accepté à défaut de `text`). `!e.altKey` :
+    AltGr+K d'un clavier AZERTY sous Linux n'ouvre pas la fenêtre.
+  - **Favori « Envoyer à Jarvis »** (bookmarklet, onglet Assistant et page
+    Raccourcis) : ouvre un nouvel onglet en **GET** sur
+    `/assistant?text=…&url=…&title=…` ; la page **pré-remplit** le champ
+    (échappé) avec une notice « rien n'a été envoyé », **sans créer de
+    conversation**. Texte borné à 10 000 caractères deux fois (navigateur et
+    serveur, en runes), URL gardée seulement si http(s) et ≤ 2 000, titre
+    sur une ligne (300). Le favori ne contient **aucune donnée** : l'origine
+    de Jarvis (hôte validé par une expression stricte, sinon pas de favori)
+    et du code fixe ; rendu par `templ.SafeURL` (sinon assaini en
+    `about:invalid`). Compatible `SameSite=Lax` (navigation de premier
+    niveau) ; la soumission d'un autre site reste refusée par le contrôle
+    d'origine, c'est voulu. Sans session, la connexion fait perdre le texte.
+  - **Page « Raccourcis »** (`/shortcuts`, espace application, liée depuis
+    l'Assistant et la fenêtre Ctrl+K, hors de la barre des sections).
+  - Aucune nouvelle sortie de données : le favori ne lit que la page où
+    l'utilisateur le déclenche, et l'ouvre dans Jarvis.
+  - Testé : brouillon (composition, bornes, URL, titre), pré-remplissage
+    échappé et borné sans conversation ni appel au modèle, navigation
+    inter-site acceptée et POST refusé, favori sans donnée et rendu exact,
+    hôte invalide, recherche (sources, bornes, échappement, cloisonnement),
+    fenêtre présente dans l'application et absente de l'Admin, routes en
+    GET seulement et sans écriture. **Non validé** : Chrome et Firefox
+    réels (Ctrl+K n'est capté que si la page a le focus ; un favori
+    `javascript:` est bloqué sur les sites à CSP stricte).
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

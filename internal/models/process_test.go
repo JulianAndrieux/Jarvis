@@ -43,7 +43,9 @@ func TestProcessRunner_StartHealthyStop(t *testing.T) {
 	if err := r.Start(Server{Name: "faux", Port: port, Args: []string{"-test.run=^$"}}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	// Marge large : sous la charge de go test ./..., le sous-processus
+	// peut mettre plus de 10 s à écouter (vu en vérification de ticket).
+	deadline := time.Now().Add(45 * time.Second)
 	for !r.Healthy(ctx, port) {
 		if time.Now().After(deadline) {
 			t.Fatal("never healthy")

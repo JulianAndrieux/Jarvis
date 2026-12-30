@@ -56,12 +56,8 @@ func (s *Server) assistantView(r *http.Request, errMsg, draft string) (templates
 		return templates.AssistantView{}, err
 	}
 	now := time.Now()
-<<<<<<< HEAD
-	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, Bookmarklet: s.bookmarklet(r)}
-=======
 	v := templates.AssistantView{Error: errMsg, Draft: draft, ValidationAvailable: s.Assistant.Validation, ClaudePause: s.claudePause(), Folder: s.currentFolder(r),
-		WebAvailable: s.Assistant.WebAvailable(r.Context())}
->>>>>>> main
+		WebAvailable: s.Assistant.WebAvailable(r.Context()), Bookmarklet: s.bookmarklet(r)}
 	mode, err := s.Assistant.Mode(r.Context())
 	if err != nil {
 		return templates.AssistantView{}, err
@@ -131,14 +127,6 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 	if !s.assistantEnabled(w, r) {
 		return
 	}
-<<<<<<< HEAD
-	text := r.FormValue("text")
-	if strings.TrimSpace(text) == "" {
-		// La fenêtre Ctrl+K pose sa saisie sous le nom q.
-		text = r.FormValue("q")
-	}
-	conv, err := s.Assistant.Start(r.Context(), text)
-=======
 	// Un projet inconnu (ou d'un autre environnement) : 404 avant tout
 	// import de fichier joint. Un formulaire multipart est lu ici, borné
 	// comme dans parseAsk (qui ne le relit pas).
@@ -172,7 +160,6 @@ func (s *Server) handleAssistantStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
->>>>>>> main
 	if err != nil {
 		// Refusée (vide, trop longue, fichier refusé, web indisponible) : la
 		// saisie est rendue avec la raison.
@@ -200,6 +187,10 @@ func (s *Server) parseAsk(w http.ResponseWriter, r *http.Request) (in askInput, 
 	status = http.StatusBadRequest
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		in = askInput{Text: r.FormValue("text"), Web: r.FormValue("web") != ""}
+		if strings.TrimSpace(in.Text) == "" {
+			// La fenêtre Ctrl+K pose sa saisie sous le nom q.
+			in.Text = r.FormValue("q")
+		}
 		if in.Web && !s.Assistant.WebAvailable(r.Context()) {
 			return in, status, assistant.ErrWebUnavailable
 		}
