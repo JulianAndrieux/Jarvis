@@ -17,6 +17,9 @@ import (
 type assistantModelConfig struct {
 	// Claude : le moteur Claude Code (nil : introuvable).
 	Claude assistant.Runner
+	// Web : Claude peut lire le web sur autorisation par question
+	// (--assistant-web).
+	Web bool
 	// Local : proposer les modèles locaux (--assistant-local).
 	Local                bool
 	LLMURL, LLMModel     string
@@ -38,7 +41,7 @@ type assistantModelConfig struct {
 func assistantModelOptions(cfg assistantModelConfig) []assistant.ModelOption {
 	var opts []assistant.ModelOption
 	if cfg.Claude != nil {
-		opts = append(opts, assistant.ModelOption{ID: assistant.ModelClaude, Label: "Claude", Runner: cfg.Claude})
+		opts = append(opts, assistant.ModelOption{ID: assistant.ModelClaude, Label: "Claude", Web: cfg.Web, Runner: cfg.Claude})
 	}
 	if !cfg.Local {
 		return opts

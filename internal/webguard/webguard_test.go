@@ -63,7 +63,7 @@ func TestAllow(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ok, why := Allow(c.method, c.site, c.origin, c.host, c.tls)
+			ok, why := Allow(c.method, c.site, c.origin, c.host, c.tls, nil)
 			if ok != c.wantOK {
 				t.Fatalf("Allow(%q, site=%q, origin=%q) = %v (%s), veut %v", c.method, c.site, c.origin, ok, why, c.wantOK)
 			}
@@ -74,6 +74,56 @@ func TestAllow(t *testing.T) {
 				t.Error("un refus doit toujours dire pourquoi")
 			}
 		})
+	}
+}
+
+// Derrière un proxy TLS local (Tailscale Serve, accès depuis l'iPhone),
+// r.TLS vaut nil alors que le navigateur annonce une origine https : cette
+// origine-là, et elle seule, est acceptée en plus.
+func TestAllow_ExtraOriginAccepted(t *testing.T) {
+	extra := []string{"https://jarvis.ts.net"}
+	ok, why := Allow("POST", "", "https://jarvis.ts.net", "jarvis.ts.net", false, extra)
+	if !ok {
+		t.Fatalf("origine publique refusée : %s", why)
+	}
+}
+
+func TestAllow_ExtraOriginDoesNotOpenOthers(t *testing.T) {
+	extra := []string{"https://jarvis.ts.net"}
+	ok, why := Allow("POST", "", "https://evil.example", "jarvis.ts.net", false, extra)
+	if ok {
+		t.Fatal("une origine étrangère doit rester refusée")
+	}
+	if !strings.Contains(why, "evil.example") {
+		t.Errorf("raison = %q", why)
+	}
+}
+
+func TestAllow_NoExtraUnchanged(t *testing.T) {
+	if ok, _ := Allow("POST", "", "https://jarvis.ts.net", "jarvis.ts.net", false, nil); ok {
+		t.Error("sans origine en plus, rien ne change : refusé sans TLS")
+	}
+	if ok, _ := Allow("POST", "", "http://127.0.0.1:8090", "127.0.0.1:8090", false, nil); !ok {
+		t.Error("l'origine locale passe toujours")
+	}
+}
+
+func TestAllow_CrossSiteStillRefusedWithExtra(t *testing.T) {
+	extra := []string{"https://jarvis.ts.net"}
+	if ok, _ := Allow("POST", "cross-site", "https://jarvis.ts.net", "jarvis.ts.net", false, extra); ok {
+		t.Error("Sec-Fetch-Site: cross-site prime, même avec une origine en plus")
+	}
+}
+
+func TestMiddleware_ExtraOrigins(t *testing.T) {
+	called := false
+	h := Guard{ExtraOrigins: []string{"https://jarvis.ts.net"}}.Middleware(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+	req := httptest.NewRequest("POST", "http://jarvis.ts.net/tasks", nil)
+	req.Header.Set("Origin", "https://jarvis.ts.net")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if !called {
+		t.Error("le middleware doit transmettre les origines en plus")
 	}
 }
 

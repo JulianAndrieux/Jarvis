@@ -16,6 +16,11 @@ type AssistantStep struct {
 	Error  string
 	// Pending : l'action a été soumise à ma validation (mode validation).
 	Pending bool
+	// Web : une recherche ou une page lue sur le web (jamais un lien).
+	Web bool
+	// Download : téléchargement d'un fichier créé par l'assistant (chemin
+	// /documents/<id>/original, vérifié) ; "" : aucun.
+	Download string
 }
 
 // AssistantMessage : un tour de la conversation.
@@ -23,6 +28,8 @@ type AssistantMessage struct {
 	User  bool
 	Text  string
 	Error string
+	// Limited : Error est le message lisible de la limite d'usage de Claude.
+	Limited bool
 	Steps []AssistantStep
 	When  string
 	// Cost : coût rapporté par Claude Code pour cette réponse ("" : inconnu).
@@ -34,6 +41,40 @@ type AssistantMessage struct {
 	// Model : le modèle qui a répondu ("" : inconnu, réponse d'avant le
 	// choix du modèle).
 	Model string
+	// Auto : question écrite par Jarvis (relance quand un document joint a
+	// fini son traitement) ; Attachments : les fichiers joints.
+	Auto        bool
+	Attachments []AssistantAttachment
+	// Web : question où l'utilisateur a autorisé le web ; réponse où le web
+	// a été offert au modèle.
+	Web bool
+	// Proposals : les préférences que cette réponse propose de retenir.
+	Proposals []AssistantProposal
+}
+
+// AssistantProposal : une préférence proposée sous une réponse.
+type AssistantProposal struct {
+	ID   string
+	Text string
+}
+
+// AssistantPreferenceRow : une préférence retenue (onglet Assistant).
+type AssistantPreferenceRow struct {
+	ID   string
+	Text string
+	When string
+}
+
+// AssistantAttachment : la carte d'un fichier joint à une question.
+type AssistantAttachment struct {
+	ID       string
+	Filename string
+	Format   string
+	// Status : l'état actuel du document, lisible.
+	Status    string
+	Duplicate bool
+	// Missing : le document a été supprimé depuis (pas de lien).
+	Missing bool
 }
 
 // AssistantThread : une conversation, prête à afficher.
@@ -49,6 +90,18 @@ type AssistantThread struct {
 	// Error : la dernière question a été refusée ; Draft : sa saisie, rendue.
 	Error string
 	Draft string
+	// ClaudePause : fin de la limite d'usage de Claude en cours ("" : aucune).
+	ClaudePause string
+	// Folder : le dossier (chemin) où importer les fichiers joints ("" :
+	// la racine).
+	Folder string
+	// WebAvailable : la case « autoriser le web » est proposée.
+	WebAvailable bool
+	// ProjectID, ProjectName : le projet de la conversation ("" : aucun).
+	ProjectID   string
+	ProjectName string
+	// PreferenceError : « Retenir » a été refusé (limite, doublon).
+	PreferenceError string
 }
 
 // AssistantConvRow : une conversation dans la liste.
@@ -64,6 +117,7 @@ type AssistantView struct {
 	Conversations []AssistantConvRow
 	Error         string
 	Draft         string
+	ClaudePause   string
 	// SchedulesOn : les consignes planifiées sont disponibles ; Schedules :
 	// les miennes ; ScheduleForm : le formulaire de création (saisie rendue
 	// après un refus).
@@ -82,12 +136,110 @@ type AssistantView struct {
 	Model      string
 	ModelLabel string
 	ModelLocal bool
+<<<<<<< HEAD
 	// Shared : Draft vient du favori « Envoyer à Jarvis » (rien n'a été
 	// envoyé) ; SharedTruncated : le texte reçu a été coupé ; Bookmarklet :
 	// le favori proposé ("" : indisponible).
 	Shared          bool
 	SharedTruncated bool
 	Bookmarklet     string
+=======
+	// Folder : le dossier (chemin) où importer les fichiers joints.
+	Folder string
+	// WebAvailable : la case « autoriser le web » est proposée.
+	WebAvailable bool
+	// Projects : les projets où ouvrir la conversation (vide : pas de
+	// choix) ; ProjectID : celui présélectionné.
+	Projects  []ProjectOption
+	ProjectID string
+	// PreferencesOn : les préférences sont disponibles ; Preferences : les
+	// miennes, retenues ; PreferenceError : la dernière modification
+	// refusée.
+	PreferencesOn   bool
+	Preferences     []AssistantPreferenceRow
+	PreferenceMax   int
+	PreferenceChars int
+	PreferenceError string
+}
+
+// assistantWebOption : la case « autoriser le web pour cette question »,
+// décochée à chaque question.
+templ assistantWebOption(available bool) {
+	if available {
+		<p class="assistant-web">
+			<label><input type="checkbox" name="web" value="1"/> 🌐 Autoriser le web pour cette question</label>
+			<span class="muted">— les recherches et les pages lues partent vers le web via Anthropic ; chacune est affichée sous la réponse.</span>
+		</p>
+	}
+}
+
+// assistantAttachInput : le bouton 📎 et le dossier de destination des
+// fichiers joints.
+templ assistantAttachInput(folder string) {
+	<input type="hidden" name="folder" value={ folder }/>
+	<label class="button assistant-attach" title="Joindre des fichiers (importés dans Documents, tag assistant)">📎 Joindre<input type="file" name="file" multiple hidden/></label>
+	<span class="assistant-files muted"></span>
+}
+
+// assistantDropScript : glisser-déposer des fichiers sur un formulaire de
+// question ; les noms choisis s'affichent à côté du bouton.
+templ assistantDropScript() {
+	<script>
+		(function () {
+			document.querySelectorAll("form.assistant-ask[enctype]").forEach(function (form) {
+				if (form.dataset.dropReady) { return; }
+				form.dataset.dropReady = "1";
+				var input = form.querySelector('input[type="file"]');
+				var names = form.querySelector(".assistant-files");
+				if (!input) { return; }
+				function show() {
+					var list = [];
+					for (var i = 0; i < input.files.length; i++) { list.push(input.files[i].name); }
+					if (names) { names.textContent = list.join(", "); }
+				}
+				input.addEventListener("change", show);
+				form.addEventListener("dragover", function (e) { e.preventDefault(); form.classList.add("dragging"); });
+				form.addEventListener("dragleave", function () { form.classList.remove("dragging"); });
+				form.addEventListener("drop", function (e) {
+					e.preventDefault();
+					form.classList.remove("dragging");
+					if (e.dataTransfer && e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); }
+				});
+			});
+		})();
+	</script>
+}
+
+// assistantAttachments : les cartes des fichiers joints d'une question.
+templ assistantAttachments(att []AssistantAttachment) {
+	if len(att) > 0 {
+		<div class="assistant-files-list">
+			for _, a := range att {
+				<div class="assistant-file-card">
+					if a.Missing {
+						<span class="assistant-file">📎 { a.Filename }</span>
+						<span class="muted">supprimé</span>
+					} else {
+						<a class="assistant-file" href={ templ.SafeURL("/documents/" + a.ID) }>📎 { a.Filename }</a>
+						<span class="muted">
+							{ a.Format } · { a.Status }
+							if a.Duplicate {
+								· déjà présent
+							}
+						</span>
+					}
+				</div>
+			}
+		</div>
+	}
+}
+
+// claudePauseBanner : tant que la limite d'usage de Claude court.
+templ claudePauseBanner(until string) {
+	if until != "" {
+		<p class="warn-box assistant-limit">⏸ Limite d'usage de Claude atteinte, de nouveau disponible vers { until }.</p>
+	}
+>>>>>>> main
 }
 
 // AssistantModelOption : un modèle que l'utilisateur peut choisir.
@@ -150,6 +302,39 @@ templ assistantStyle() {
 		}
 		.page-title a {
 			white-space: nowrap;
+		}
+		.assistant-ask.dragging {
+			outline: 2px dashed var(--accent);
+			outline-offset: 2px;
+		}
+		.assistant-attach-row {
+			display: flex;
+			align-items: center;
+			gap: 0.5rem;
+			flex-wrap: wrap;
+		}
+		.assistant-attach {
+			cursor: pointer;
+			white-space: nowrap;
+		}
+		.assistant-files-list {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0.4rem;
+			margin-top: 0.5rem;
+		}
+		.assistant-file-card {
+			display: inline-flex;
+			gap: 0.4rem;
+			align-items: baseline;
+			padding: 0.25rem 0.6rem;
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			background: var(--surface);
+			font-size: 0.9rem;
+		}
+		.assistant-file {
+			font-weight: 600;
 		}
 		.assistant-ask .row {
 			display: flex;
@@ -220,6 +405,23 @@ templ assistantStyle() {
 		}
 		.assistant-steps li.failed {
 			color: var(--danger, #b42318);
+		}
+		.assistant-web-steps {
+			border-left: 3px solid var(--warn, #b54708);
+			background: var(--warn-bg, #fffaeb);
+			padding: 0.4rem 0.7rem;
+			border-radius: 6px;
+		}
+		.assistant-web-steps li.assistant-web-title {
+			font-weight: 600;
+			color: var(--text);
+		}
+		.assistant-web-steps code {
+			word-break: break-all;
+		}
+		.assistant-web {
+			margin: 0.4rem 0;
+			font-size: 0.9rem;
 		}
 		.assistant-steps details summary {
 			cursor: pointer;
@@ -420,7 +622,7 @@ templ assistantSettings(v AssistantView) {
 		<p class="muted">
 			Pour toi, dans cet environnement. En validation, ce que l'assistant modifie (tâches, notes, documents)
 			reste visible de toi seul jusqu'à ce que tu le valides, sous sa réponse ou dans Changements.
-			Archiver un email et le marquer payé s'appliquent toujours tout de suite.
+			Archiver un email, le marquer payé, préparer un brouillon de réponse et créer un fichier dans Documents s'appliquent toujours tout de suite (le brouillon est déposé dans la boîte, jamais envoyé).
 			if !v.ValidationAvailable {
 				<br/>Validation indisponible : aucun changeset n'est configuré (--changeset-collection).
 			}
@@ -487,11 +689,63 @@ templ assistantPending(convID string, m AssistantMessage) {
 	}
 }
 
+// assistantProposals : sous une réponse, les préférences qu'elle propose —
+// rien n'est appliqué avant « Retenir ».
+templ assistantProposals(convID string, m AssistantMessage) {
+	for _, p := range m.Proposals {
+		<div class="assistant-pending assistant-proposal">
+			<div class="row">
+				<span>💡 Préférence proposée : <em>{ p.Text }</em></span>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/preferences/" + p.ID + "/retain") }>
+					<button type="submit" class="button-primary">Retenir</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/assistant/" + convID + "/preferences/" + p.ID + "/ignore") }>
+					<button type="submit" class="button-ghost">Ignorer</button>
+				</form>
+			</div>
+			<p class="muted">Retenue, elle sera ajoutée aux consignes de l'assistant à chaque question.</p>
+		</div>
+	}
+}
+
+// assistantPreferences : mes préférences retenues, modifiables.
+templ assistantPreferences(v AssistantView) {
+	<section id="preferences">
+		<h3>Préférences retenues <span class="count">{ fmt.Sprintf("%d/%d", len(v.Preferences), v.PreferenceMax) }</span></h3>
+		<p class="muted">
+			Propres à toi, dans cet environnement, et ajoutées aux consignes de l'assistant à chaque question.
+			L'assistant les propose sous ses réponses ; aucune n'est retenue sans toi.
+		</p>
+		if v.PreferenceError != "" {
+			<p class="error">{ v.PreferenceError }</p>
+		}
+		if len(v.Preferences) == 0 {
+			<p class="muted">Aucune préférence retenue.</p>
+		} else {
+			<ul class="assistant-list card">
+				for _, p := range v.Preferences {
+					<li>
+						<form class="row" method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/update") }>
+							<input type="text" name="text" maxlength={ fmt.Sprint(v.PreferenceChars) } value={ p.Text }/>
+							<button type="submit" class="button">Enregistrer</button>
+						</form>
+						<span class="muted">{ p.When }</span>
+						<form method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/delete") } onsubmit="return confirm('Supprimer cette préférence ?')">
+							<button type="submit" class="button-ghost" title="Supprimer la préférence">✕</button>
+						</form>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
 templ AssistantPage(v AssistantView) {
 	@Layout("Assistant", "assistant") {
 		@assistantStyle()
 		<div class="page-wide">
 			<div class="page-title"><h2>Assistant</h2></div>
+			@claudePauseBanner(v.ClaudePause)
 			<p class="muted">
 				Pose une question sur tes documents, tes emails, tes notes et tes tâches, ou demande une action :
 				créer une tâche ou une note, taguer un document, archiver un email.
@@ -501,11 +755,15 @@ templ AssistantPage(v AssistantView) {
 					L'assistant est Claude : ce qu'il lit pour répondre part à l'API d'Anthropic.
 				}
 				Il ne peut ni supprimer, ni envoyer un email, ni payer.
+				if v.WebAvailable {
+					Il ne va sur le web que pour une question où tu coches la case.
+				}
 			</p>
-			<form class="card assistant-ask" method="post" action="/assistant">
+			<form class="card assistant-ask" method="post" action="/assistant" enctype="multipart/form-data">
 				if v.Error != "" {
 					<p class="error">{ v.Error }</p>
 				}
+<<<<<<< HEAD
 				if v.Shared {
 					<p class="assistant-shared">
 						Texte reçu d'une autre page, pré-rempli ci-dessous — rien n'a été envoyé : relis puis clique sur Demander.
@@ -515,13 +773,41 @@ templ AssistantPage(v AssistantView) {
 					</p>
 				}
 				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." required autofocus>{ v.Draft }</textarea>
+=======
+				<textarea name="text" placeholder="Qu'ai-je à payer cette semaine ? · Quelle est la franchise de mon assurance habitation ? · Crée une tâche pour rappeler le plombier lundi." autofocus>{ v.Draft }</textarea>
+				if len(v.Projects) > 0 {
+					<label class="assistant-project">
+						🗂 Projet :
+						<select name="project_id">
+							<option value="">aucun (toute la base)</option>
+							for _, p := range v.Projects {
+								<option value={ p.ID } selected?={ p.ID == v.ProjectID }>{ p.Label }</option>
+							}
+						</select>
+					</label>
+				}
+				@assistantWebOption(v.WebAvailable)
+>>>>>>> main
 				<div class="row">
-					<span class="muted">Une nouvelle conversation à chaque question posée ici.</span>
-					<button type="submit" class="button-primary">Demander</button>
+					<span class="muted">
+						Une nouvelle conversation à chaque question posée ici. Glisse un fichier ici : il est importé dans Documents (tag assistant)
+						if v.Folder != "" {
+							, dans { v.Folder }
+						}
+						.
+					</span>
+					<span class="assistant-attach-row">
+						@assistantAttachInput(v.Folder)
+						<button type="submit" class="button-primary">Demander</button>
+					</span>
 				</div>
 			</form>
+			@assistantDropScript()
 			@assistantModelSettings(v)
 			@assistantSettings(v)
+			if v.PreferencesOn {
+				@assistantPreferences(v)
+			}
 			<section>
 				<h3>Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
 				if len(v.Conversations) == 0 {
@@ -566,6 +852,12 @@ templ AssistantConversationPage(t AssistantThread) {
 				<h2>{ t.Title }</h2>
 				<a href="/assistant">← Toutes les conversations</a>
 			</div>
+			if t.ProjectID != "" {
+				<p>
+					<a class="chip" href={ templ.SafeURL("/projects/" + t.ProjectID) } title="Les recherches de l'assistant portent d'abord sur ce projet">🗂 Projet : { t.ProjectName }</a>
+				</p>
+			}
+			@claudePauseBanner(t.ClaudePause)
 			@AssistantThreadFragment(t)
 		</div>
 	}
@@ -583,22 +875,40 @@ templ AssistantThreadFragment(t AssistantThread) {
 			hx-swap="outerHTML"
 		}
 	>
+		if t.PreferenceError != "" {
+			<p class="error">{ t.PreferenceError }</p>
+		}
 		for _, m := range t.Messages {
 			if m.User {
-				<div class="assistant-msg user">{ m.Text }</div>
+				<div class="assistant-msg user">
+					if m.Auto {
+						<span class="muted">🔄 Relance automatique : </span>
+					}
+					{ m.Text }
+					if m.Web {
+						<span class="chip assistant-web-chip">🌐 web autorisé</span>
+					}
+					@assistantAttachments(m.Attachments)
+				</div>
 			} else {
 				<div class="assistant-msg reply">
-					if m.Error != "" {
+					if m.Limited {
+						<p class="warn-box">{ m.Error }</p>
+					} else if m.Error != "" {
 						<p class="error">La réponse n'a pas abouti : { m.Error }</p>
 					} else {
 						@markdown(m.Text)
 					}
 					@assistantSteps(m.Steps)
 					@assistantPending(t.ID, m)
+					@assistantProposals(t.ID, m)
 					<div class="when">
 						{ m.When }
 						if m.Model != "" {
 							· { m.Model }
+						}
+						if m.Web {
+							· 🌐 web
 						}
 						if m.Cost != "" {
 							· { m.Cost }
@@ -613,23 +923,36 @@ templ AssistantThreadFragment(t AssistantThread) {
 				@assistantLive(t.Live)
 			</div>
 		} else {
-			<form class="card assistant-ask" method="post" action={ templ.SafeURL("/assistant/" + t.ID + "/messages") }>
+			<form class="card assistant-ask" method="post" action={ templ.SafeURL("/assistant/" + t.ID + "/messages") } enctype="multipart/form-data">
 				if t.Error != "" {
 					<p class="error">{ t.Error }</p>
 				}
-				<textarea name="text" placeholder="Poursuivre la conversation…" required>{ t.Draft }</textarea>
+				<textarea name="text" placeholder="Poursuivre la conversation…">{ t.Draft }</textarea>
+				@assistantWebOption(t.WebAvailable)
 				<div class="row">
-					<span></span>
-					<button type="submit" class="button-primary">Envoyer</button>
+					<span class="muted">Glisse un fichier ici : il est importé dans Documents (tag assistant).</span>
+					<span class="assistant-attach-row">
+						@assistantAttachInput(t.Folder)
+						<button type="submit" class="button-primary">Envoyer</button>
+					</span>
 				</div>
 			</form>
+			@assistantDropScript()
 		}
 	</div>
 }
 
-// assistantSteps : sous une réponse — ce qui a été modifié reste visible,
-// les lectures sont repliées.
+// assistantSteps : sous une réponse — les recherches et pages web, puis ce
+// qui a été modifié restent visibles, les lectures sont repliées.
 templ assistantSteps(steps []AssistantStep) {
+	if len(webSteps(steps)) > 0 {
+		<ul class="assistant-steps assistant-web-steps">
+			<li class="assistant-web-title">{ fmt.Sprintf("🌐 Web : %d recherche(s) ou page(s)", len(webSteps(steps))) }</li>
+			for _, s := range webSteps(steps) {
+				@assistantStep(s)
+			}
+		</ul>
+	}
 	if len(actionSteps(steps)) > 0 {
 		<ul class="assistant-steps">
 			for _, s := range actionSteps(steps) {
@@ -664,9 +987,17 @@ templ assistantLive(steps []AssistantStep) {
 	}
 }
 
+// assistantStep : une étape. Une étape web (adresse lue, recherche) est en
+// texte, jamais cliquable.
 templ assistantStep(s AssistantStep) {
-	<li class={ templ.KV("action", s.Action && !s.Failed), templ.KV("failed", s.Failed) }>
-		if s.Failed {
+	<li class={ templ.KV("action", s.Action && !s.Failed), templ.KV("failed", s.Failed), templ.KV("web", s.Web) }>
+		if s.Web {
+			if s.Failed {
+				⚠ 🌐 <code>{ s.Summary }</code> : { s.Error }
+			} else {
+				🌐 <code>{ s.Summary }</code>
+			}
+		} else if s.Failed {
 			⚠ { s.Summary } : { s.Error }
 		} else {
 			if s.Action && s.Pending {
@@ -678,6 +1009,9 @@ templ assistantStep(s AssistantStep) {
 				<a href={ templ.SafeURL(s.Link) }>{ s.Summary }</a>
 			} else {
 				{ s.Summary }
+			}
+			if s.Download != "" {
+				{ " " }<a class="button" href={ templ.SafeURL(s.Download) }>⬇ Télécharger</a>
 			}
 			if s.Action && s.Pending {
 				<span class="muted"> — soumise à ta validation</span>

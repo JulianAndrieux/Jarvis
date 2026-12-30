@@ -102,6 +102,9 @@ func ArgsForJarvisApp(cfg Config) []string {
 		"--addr", cfg.Addr,
 		"--module-dir", cfg.RepoDir,
 	}
+	if cfg.PublicURL != "" {
+		args = append(args, "--public-url", cfg.PublicURL)
+	}
 	if cfg.CodeEnabled() {
 		// Réglages mesurés sur le ticket d'exemple (Devstral) : l'agent voit
 		// bien plus que les 3000 caractères calibrés pour Qwen3-8B à 8k.

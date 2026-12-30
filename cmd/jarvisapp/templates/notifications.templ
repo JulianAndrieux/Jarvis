@@ -1,0 +1,56 @@
+package templates
+
+// NotificationsPage : les dernières notifications, les réglages par
+// catégorie et le bouton qui autorise les notifications du navigateur.
+templ NotificationsPage(v NotificationsView) {
+	@Layout("Jarvis — notifications", "notifications") {
+		<div class="page-narrow">
+			<div class="page-title">
+				<h2>🔔 Notifications</h2>
+			</div>
+			<div class="card">
+				<p>
+					<button type="button" class="button" id="notif-enable">🔔 Activer les notifications du navigateur</button>
+					<span class="muted" id="notif-state"></span>
+				</p>
+				<p class="muted">
+					Jarvis te prévient quand un long travail est fini : réponse de l'assistant, document traité, ticket, résumé planifié —
+					et rien ne sort de la machine : c'est cette page qui interroge Jarvis toutes les 15 s, aucun service de push n'est utilisé.
+				</p>
+			</div>
+			<form class="card" method="post" action="/notifications/settings">
+				<h3>Me prévenir pour</h3>
+				for _, c := range v.Categories {
+					<label class="notif-category">
+						<input type="checkbox" name="enabled" value={ c.ID } checked?={ c.Enabled }/>
+						{ c.Icon } { c.Label }
+					</label>
+				}
+				<p><button type="submit" class="button">Enregistrer</button></p>
+			</form>
+			<div class="card">
+				<h3>Dernières notifications</h3>
+				if len(v.Items) == 0 {
+					<p class="muted">Aucune notification pour l'instant.</p>
+				}
+				<ul class="link-list notif-list">
+					for _, it := range v.Items {
+						<li class={ templ.KV("notif-unread", it.Unread) }>
+							<span class="muted">{ it.At }</span>
+							{ it.Icon }
+							if it.Link != "" {
+								<a href={ templ.SafeURL(it.Link) }><strong>{ it.Title }</strong></a>
+							} else {
+								<strong>{ it.Title }</strong>
+							}
+							if it.Body != "" {
+								<br/>
+								<span class="muted">{ it.Body }</span>
+							}
+						</li>
+					}
+				</ul>
+			</div>
+		</div>
+	}
+}

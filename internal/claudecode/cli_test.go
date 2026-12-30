@@ -147,6 +147,12 @@ func TestCLI_Args_ToolServerSession(t *testing.T) {
 	if i := slices.Index(args, "--tools"); i < 0 || args[i+1] != "" {
 		t.Errorf("outils intégrés pas retirés : %q", args)
 	}
+	// Sans autorisation du web : ni WebSearch ni WebFetch.
+	for _, web := range []string{"WebSearch", "WebFetch"} {
+		if strings.Contains(joined, web) {
+			t.Errorf("%s sans autorisation : %q", web, joined)
+		}
+	}
 	if strings.Contains(joined, "question privée") {
 		t.Errorf("la demande est sur la ligne de commande : %q", joined)
 	}

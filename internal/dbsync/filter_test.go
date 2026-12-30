@@ -10,6 +10,7 @@ func TestReplicated(t *testing.T) {
 		"jobs", "jobs_files.chunks", "jobs_files.files", "emails", "email_files", "market_prices",
 		"accounts_users", "tickets", "folders", "jobs_test", "notes", "tasks", "changeset",
 		"assistant_conversations", "market_watches", "checklists", "paychecks",
+		"notifications", "notification_settings",
 	} {
 		if !Replicated(name) {
 			t.Errorf("Replicated(%q) = false, want true", name)
@@ -22,6 +23,7 @@ func TestReplicated(t *testing.T) {
 		"emails_check", "email_files_check", "notes_check", "tasks_check",
 		"market_watches_check", "market_check_prices", "market_check_news",
 		"accounts_check_users", "changes_check", "changeset_check", "folders_check", "assistant_check",
+		"notifications_check", "notification_settings_check",
 	} {
 		if Replicated(name) {
 			t.Errorf("Replicated(%q) = true, want false", name)

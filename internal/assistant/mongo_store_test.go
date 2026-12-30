@@ -79,6 +79,30 @@ func TestMongoSettingsStore_Isolation(t *testing.T) {
 	settingsIsolationContract(t, mongoSettingsStore(t), time.Now().Format("150405.000000"))
 }
 
+func mongoPreferenceStore(t *testing.T) *MongoPreferenceStore {
+	t.Helper()
+	uri := os.Getenv("MONGO_URI")
+	if uri == "" {
+		t.Skip("MONGO_URI non défini, test ignoré")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := NewMongoPreferenceStore(ctx, uri, "jarvis", "assistant_preferences_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Même contrat que FakePreferenceStore, contre Atlas.
+func TestMongoPreferenceStore_Contract(t *testing.T) {
+	preferenceContract(t, mongoPreferenceStore(t), time.Now().Format("150405.000000"))
+}
+
+func TestMongoPreferenceStore_Isolation(t *testing.T) {
+	preferenceIsolationContract(t, mongoPreferenceStore(t), time.Now().Format("150405.000000"))
+}
+
 func TestMongoScheduleStore_Isolation(t *testing.T) {
 	s := mongoScheduleStore(t)
 	scheduleIsolationContract(t, s, s.Directory(), time.Now().Format("150405.000000"))

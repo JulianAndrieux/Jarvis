@@ -31,6 +31,7 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 		"deploy":             "false",
 		"deploy-marker":      filepath.Join(os.TempDir(), "jarvis-visualcheck.json"),
 		"ticket-pickup":      "0",
+		"ticket-auto-retry":  "0",
 	}))
 }
 
@@ -47,7 +48,12 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 // vers /login, et l'essai à blanc du déploiement échouerait
 // systématiquement — plus aucun ticket ne pourrait être déployé.
 func withCheckIsolation(overrides map[string]string) map[string]string {
+	// Jamais de push vers GitHub depuis une instance de contrôle.
+	overrides["ticket-auto-push"] = "false"
 	overrides["mail-config"] = ""
+	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
+	// de contrôle.
+	overrides["calendar-config"] = ""
 	overrides["mail-collection"] = "emails_check"
 	overrides["mail-files-collection"] = "email_files_check"
 	overrides["notes-collection"] = "notes_check"
@@ -71,10 +77,25 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Réglages de l'assistant (validation des actions) : une instance de
 	// contrôle ne lit ni n'écrit ceux des vrais users.
 	overrides["assistant-settings-collection"] = "assistant_settings_check"
+	// Préférences de l'assistant : une instance de contrôle ne lit ni
+	// n'écrit celles des vrais users.
+	overrides["assistant-preferences-collection"] = "assistant_preferences_check"
 	// Dossiers de la bibliothèque : une instance de contrôle n'en crée ni
 	// n'en renomme aucun de réel.
 	overrides["folders-collection"] = "folders_check"
+	// Projets : une instance de contrôle ne lit ni n'écrit les vrais.
+	overrides["projects-collection"] = "projects_check"
+	overrides["project-links-collection"] = "project_links_check"
+	// Notifications : une instance de contrôle n'en publie ni n'en lit
+	// aucune de réelle.
+	overrides["notifications"] = "false"
+	overrides["notifications-collection"] = "notifications_check"
+	overrides["notification-settings-collection"] = "notification_settings_check"
 	overrides["auth-config"] = ""
+	// Adresse publique (ticket « Version iPhone ») : une instance de
+	// contrôle n'est jamais exposée — et l'option exige l'authentification,
+	// vidée juste au-dessus : la garder ferait refuser le démarrage.
+	overrides["public-url"] = ""
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"

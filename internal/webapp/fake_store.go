@@ -135,6 +135,7 @@ func (s *FakeStore) Update(ctx context.Context, job Job) error {
 	// Ni la description du fichier, fixée à la création (le contrôle des
 	// doublons se fie à SourceHash).
 	job.SourceHash, job.Format, job.MIME, job.Size = existing.SourceHash, existing.Format, existing.MIME, existing.Size
+	job.Generated = existing.Generated
 	job.Env = s.scope.Env
 	job.Version = existing.Version + 1
 	s.shared.jobs[s.key(job.ID)] = job

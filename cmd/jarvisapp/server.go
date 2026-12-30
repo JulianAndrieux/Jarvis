@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/JulianAndrieux/Jarvis/internal/cameras"
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
@@ -30,6 +31,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/assistant"
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
+	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/codemap"
 	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
@@ -39,10 +41,14 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
+	"github.com/JulianAndrieux/Jarvis/internal/notify"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
+	"github.com/JulianAndrieux/Jarvis/internal/projects"
+	"github.com/JulianAndrieux/Jarvis/internal/publicurl"
 	"github.com/JulianAndrieux/Jarvis/internal/testmap"
 	"github.com/JulianAndrieux/Jarvis/internal/testrunner"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 	"github.com/JulianAndrieux/Jarvis/internal/webguard"
 )
@@ -54,6 +60,9 @@ import (
 // interne (aucune dépendance croisée entre elles) — seule la présentation
 // (nav, layout) est commune.
 type Server struct {
+	// Cameras : flux des caméras de la maison (nil = onglet désactivé).
+	Cameras *cameras.Client
+
 	Jobs     *webapp.JobManager
 	Registry *doctype.Registry
 	// Tickets : outil de tickets et agent d'analyse (jalons 26-27) ; nil
@@ -64,15 +73,28 @@ type Server struct {
 	Agents *agents.Registry
 	// Notes : prise de notes et todo (jalon 32) ; nil désactive les onglets.
 	Notes *notes.Service
+	// Projects : les projets (dossiers, emails, notes et tâches regroupés,
+	// consignes de l'assistant) ; nil désactive l'onglet.
+	Projects *projects.Service
 	// Mail : la boîte de réception relevée et triée (jalon 39) ; nil
 	// désactive l'onglet.
 	Mail *mail.Service
+	// Calendar : les agendas ICS lus en mémoire (ticket « Agenda ») ; nil :
+	// pas d'agenda. Visible du seul propriétaire de l'instance.
+	Calendar *calendar.Service
 	// Assistant : la conversation avec Claude, qui cherche et agit dans les
 	// données de Jarvis (jalon 55) ; nil désactive l'onglet.
 	Assistant *assistant.Service
+	// ClaudeLimits : la pause en cours de Claude (limite d'usage), partagée
+	// avec les tickets et l'assistant ; nil : jamais en pause.
+	ClaudeLimits *usagelimit.Tracker
 	// Schedules : les consignes planifiées de l'assistant (résumé du
 	// matin…) ; nil masque la section « Planifiées ».
 	Schedules *assistant.Scheduler
+	// Notify : notifications de fin de long travail (réponse de
+	// l'assistant, document traité, ticket, résumé planifié), sondées par la
+	// page ; nil désactive les routes et le badge.
+	Notify *notify.Service
 	// Market et Trading : marchés Polymarket en lecture seule et liste de
 	// suivi (jalon 53) ; l'un ou l'autre nil désactive l'onglet Marchés.
 	Market  polymarket.Client
@@ -90,6 +112,12 @@ type Server struct {
 	// OAuth : le client Google. ClientID vide, la connexion Google n'est
 	// pas proposée (le lien de secours du propriétaire reste, lui).
 	OAuth googleauth.Config
+	// Public : l'adresse HTTPS par laquelle l'application est aussi
+	// atteinte, derrière un proxy TLS local (--public-url, accès depuis
+	// l'iPhone) ; vide = désactivée. OAuthPublic : le même client Google,
+	// avec l'adresse de retour publique.
+	Public      publicurl.URL
+	OAuthPublic googleauth.Config
 	// Journal : l'histoire des modifications faites par les humains (jalon
 	// 46) ; nil désactive l'onglet Activité.
 	Journal changes.Journal
@@ -184,7 +212,7 @@ func (s *Server) Routes() chi.Router {
 	// d'administration sans modèle de code analysé panique.)
 	r.Use(middleware.Recoverer)
 
-	r.Use(webguard.Guard{Logf: log.Printf}.Middleware)
+	r.Use(webguard.Guard{Logf: log.Printf, ExtraOrigins: s.publicOrigins()}.Middleware)
 
 	// Puis l'identité : chaque requête repart avec la portée de sa session
 	// (ou est renvoyée vers la connexion). C'est le seul endroit où une
@@ -192,6 +220,7 @@ func (s *Server) Routes() chi.Router {
 	r.Use(s.withScope)
 
 	s.authRoutes(r)
+	s.pwaRoutes(r)
 
 	// Tableau de bord : la page d'accueil de l'application (ticket "Revoir
 	// ordre des sections") — l'import vit désormais sur /import. La page
@@ -230,12 +259,16 @@ func (s *Server) Routes() chi.Router {
 	s.ticketRoutes(r)
 	s.agentRoutes(r)
 	s.notesRoutes(r)
+	s.projectRoutes(r)
 	s.emailRoutes(r)
+	s.calendarRoutes(r)
 	s.marketRoutes(r)
+	s.cameraRoutes(r)
 	s.assistantRoutes(r)
 	s.shortcutsRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)
 	r.Post("/sidebar/tasks/{id}/toggle", s.handleSidebarToggle)
+	s.notificationRoutes(r)
 	r.Get("/admin/tests", s.handleTests)
 	r.Post("/admin/tests/run", s.handleTestsRun)
 	r.Post("/admin/refresh", s.handleRefresh)
@@ -337,6 +370,7 @@ func documentRow(j webapp.Job, dateLayout string) templates.DocumentRow {
 		Ext:          strings.ToUpper(strings.TrimPrefix(fileExt(j.Filename), ".")),
 		HasThumbnail: fam.Pipeline(),
 		FolderID:     j.FolderID,
+		Generated:    j.Generated,
 	}
 }
 

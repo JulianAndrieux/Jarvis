@@ -1,0 +1,224 @@
+package templates
+
+import "fmt"
+
+templ projectsStyle() {
+	<style>
+		.project-list { list-style: none; padding: 0; margin: 0; }
+		.project-list li { padding: .7rem 1rem; border-bottom: 1px solid var(--border); }
+		.project-list li:last-child { border-bottom: none; }
+		.project-list .title { font-weight: 600; }
+		.project-form label { display: block; margin-top: .6rem; font-weight: 600; }
+		.project-form input[type=text], .project-form textarea { width: 100%; box-sizing: border-box; }
+		.project-form textarea { min-height: 6rem; }
+		.project-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+		.project-items { list-style: none; padding: 0; margin: 0; }
+		.project-items li { display: flex; gap: .5rem; align-items: baseline; padding: .3rem 0; }
+		.project-items li .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+		.project-instructions { white-space: pre-wrap; margin: 0; font-family: inherit; }
+		.projects-block { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+		.projects-block form { display: inline-flex; gap: .3rem; align-items: center; }
+	</style>
+}
+
+templ ProjectsPage(v ProjectsView) {
+	@Layout("Projets", "projects") {
+		@projectsStyle()
+		<div class="page-wide">
+			<div class="page-title"><h2>Projets</h2></div>
+			<p class="muted">
+				Un projet regroupe des dossiers de documents, des emails, des notes et des tâches.
+				L'assistant, ouvert dans un projet, cherche d'abord dans ce qu'il regroupe et suit ses consignes.
+			</p>
+			if len(v.Projects) == 0 {
+				<p class="muted">Aucun projet pour l'instant.</p>
+			} else {
+				<ul class="project-list card">
+					for _, p := range v.Projects {
+						<li>
+							<a class="title" href={ templ.SafeURL("/projects/" + p.ID) }>{ p.Name }</a>
+							<span class="muted">{ p.Counts }</span>
+							if p.Description != "" {
+								<div class="muted">{ p.Description }</div>
+							}
+						</li>
+					}
+				</ul>
+			}
+			<section>
+				<h3>Nouveau projet</h3>
+				<form class="card project-form" method="post" action="/projects">
+					@projectFields(v.Form)
+					<button type="submit" class="button-primary">Créer le projet</button>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+templ projectFields(f ProjectForm) {
+	if f.Error != "" {
+		<p class="form-error" role="alert">{ f.Error }</p>
+	}
+	<label for="name">Nom</label>
+	<input type="text" id="name" name="name" value={ f.Name } required/>
+	<label for="description">Description</label>
+	<textarea id="description" name="description">{ f.Description }</textarea>
+	<label for="instructions">Consignes pour l'assistant</label>
+	<textarea id="instructions" name="instructions" placeholder="Ex. : cite toujours le nom de l'artisan et le montant du devis.">{ f.Instructions }</textarea>
+}
+
+templ projectItems(projectID string, items []ProjectItem, empty string) {
+	if len(items) == 0 {
+		<p class="muted">{ empty }</p>
+	} else {
+		<ul class="project-items">
+			for _, it := range items {
+				<li>
+					<span class="grow">
+						if it.Missing {
+							{ it.Label } <span class="chip">supprimé</span>
+						} else {
+							<a href={ templ.SafeURL(it.Href) }>{ it.Label }</a>
+						}
+						if it.Sub != "" {
+							<span class="muted">{ it.Sub }</span>
+						}
+					</span>
+					if it.Kind != "" {
+						<form method="post" action={ templ.SafeURL("/projects/" + projectID + "/links/remove") }>
+							<input type="hidden" name="kind" value={ it.Kind }/>
+							<input type="hidden" name="target" value={ it.Target }/>
+							<button type="submit" class="button-ghost" title="Détacher du projet (l'élément n'est pas supprimé)">Détacher</button>
+						</form>
+					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+templ ProjectPage(v ProjectView) {
+	@Layout("Projet — "+v.Form.Name, "projects") {
+		@projectsStyle()
+		<div class="page-wide">
+			<a class="panel-back" href="/projects">← Projets</a>
+			<div class="page-title"><h2>{ v.Form.Name }</h2></div>
+			if v.Description != "" {
+				<p>{ v.Description }</p>
+			}
+			if v.Instructions != "" {
+				<div class="card">
+					<strong>Consignes pour l'assistant</strong>
+					<pre class="project-instructions">{ v.Instructions }</pre>
+				</div>
+			}
+			if v.AssistantOn {
+				<form class="card project-form" method="post" action="/assistant">
+					<input type="hidden" name="project_id" value={ v.ID }/>
+					<label for="ask">Demander à l'assistant dans ce projet</label>
+					<textarea id="ask" name="text" required placeholder="Où en est le devis de la toiture ?"></textarea>
+					<button type="submit" class="button-primary">Demander</button>
+				</form>
+			}
+			<div class="project-grid">
+				<section class="card">
+					<h3>📁 Dossiers <span class="count">{ fmt.Sprint(len(v.Folders)) }</span></h3>
+					@projectItems(v.ID, v.Folders, "Aucun dossier rattaché.")
+					if len(v.FolderOptions) > 0 {
+						<form class="projects-block" method="post" action={ templ.SafeURL("/projects/" + v.ID + "/links") }>
+							<input type="hidden" name="kind" value="folder"/>
+							<select name="target" aria-label="Dossier à rattacher">
+								for _, o := range v.FolderOptions {
+									<option value={ o.ID }>{ o.Label }</option>
+								}
+							</select>
+							<button type="submit" class="button">Rattacher</button>
+						</form>
+					}
+				</section>
+				<section class="card">
+					<h3>✅ Tâches ouvertes <span class="count">{ fmt.Sprint(len(v.Tasks)) }</span></h3>
+					@projectItems(v.ID, v.Tasks, "Aucune tâche ouverte rattachée.")
+					if v.DoneTasks > 0 {
+						<p class="muted">{ fmt.Sprint(v.DoneTasks) } tâche(s) terminée(s) masquée(s).</p>
+					}
+				</section>
+				<section class="card">
+					<h3>📧 Derniers emails <span class="count">{ fmt.Sprint(len(v.Emails) + v.MoreEmails) }</span></h3>
+					@projectItems(v.ID, v.Emails, "Aucun email rattaché.")
+					if v.MoreEmails > 0 {
+						<p class="muted">et { fmt.Sprint(v.MoreEmails) } plus ancien(s).</p>
+					}
+				</section>
+				<section class="card">
+					<h3>📝 Notes <span class="count">{ fmt.Sprint(len(v.Notes)) }</span></h3>
+					@projectItems(v.ID, v.Notes, "Aucune note rattachée.")
+				</section>
+				if v.AssistantOn {
+					<section class="card">
+						<h3>💬 Conversations <span class="count">{ fmt.Sprint(len(v.Conversations)) }</span></h3>
+						@projectItems(v.ID, v.Conversations, "Aucune conversation dans ce projet.")
+					</section>
+				}
+			</div>
+			<p class="muted">Pour rattacher un email, une note ou une tâche : depuis sa fiche, bloc « Projets ».</p>
+			<section>
+				<h3>Modifier</h3>
+				<form class="card project-form" method="post" action={ templ.SafeURL("/projects/" + v.ID) }>
+					@projectFields(v.Form)
+					<button type="submit" class="button-primary">Enregistrer</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/projects/" + v.ID + "/delete") } onsubmit="return confirm('Supprimer ce projet ? Les éléments rattachés ne sont pas supprimés.')">
+					<button type="submit" class="button-ghost">Supprimer le projet</button>
+				</form>
+			</section>
+		</div>
+	}
+}
+
+// ProjectLinksBlock : les projets d'un élément, sur sa fiche.
+templ ProjectLinksBlock(v ProjectLinksView) {
+	<div class="projects-block">
+		<strong>🗂 Projets :</strong>
+		if len(v.In) == 0 {
+			<span class="muted">aucun</span>
+		}
+		for _, p := range v.In {
+			<form method="post" action={ templ.SafeURL("/projects/" + p.ID + "/links/remove") }>
+				<a class="chip" href={ templ.SafeURL("/projects/" + p.ID) }>{ p.Label }</a>
+				<input type="hidden" name="kind" value={ v.Kind }/>
+				<input type="hidden" name="target" value={ v.Target }/>
+				<input type="hidden" name="back" value={ v.Back }/>
+				<button type="submit" class="button-ghost" title="Détacher de ce projet">✕</button>
+			</form>
+		}
+		if len(v.Others) > 0 {
+			<form method="post" action="/projects/links">
+				<input type="hidden" name="kind" value={ v.Kind }/>
+				<input type="hidden" name="target" value={ v.Target }/>
+				<input type="hidden" name="back" value={ v.Back }/>
+				<select name="project_id" aria-label="Projet">
+					for _, o := range v.Others {
+						<option value={ o.ID }>{ o.Label }</option>
+					}
+				</select>
+				<button type="submit" class="button">Rattacher</button>
+			</form>
+		}
+	</div>
+}
+
+// ProjectsDisclosure : le bloc « Projets » replié, chargé à la première
+// ouverture (une page de notes en compte un par note et par tâche).
+templ ProjectsDisclosure(kind, target, back string) {
+	<details class="projects-disclosure" hx-get={ ProjectsSlotURL(kind, target, back) } hx-trigger="toggle once" hx-target="find .projects-slot" hx-swap="innerHTML">
+		<summary class="chip" title="Projets de cet élément">🗂</summary>
+		<div class="projects-slot"></div>
+	</details>
+}
+
+// ProjectsSlot : le bloc « Projets » d'un élément, chargé à part.
+templ ProjectsSlot(kind, target, back string) {
+	<div class="projects-slot" hx-get={ ProjectsSlotURL(kind, target, back) } hx-trigger="load" hx-swap="innerHTML"></div>
+}

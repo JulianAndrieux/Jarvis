@@ -231,6 +231,7 @@ func cloneNote(n Note) Note {
 	n.Blocks = slices.Clone(n.Blocks)
 	for i := range n.Blocks {
 		n.Blocks[i].Tags = slices.Clone(n.Blocks[i].Tags)
+		n.Blocks[i].CaretTasks = slices.Clone(n.Blocks[i].CaretTasks)
 	}
 	return n
 }

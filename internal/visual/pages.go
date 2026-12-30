@@ -23,7 +23,7 @@ var pageOf = map[string]string{
 	"job":          "/import",
 	"documents":    "/documents",
 	"notes":        "/notes",
-	"sidebar":      "/tasks",
+	"sidebar":      "/notes",
 	"tickets":      "/tickets",
 	"agents":       "/admin/agents",
 	"architecture": "/admin/architecture",

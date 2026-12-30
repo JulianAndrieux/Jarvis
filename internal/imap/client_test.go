@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -17,9 +18,29 @@ type step struct {
 	reply  []string
 }
 
+// litStep : une étape dont la commande annonce un littéral (APPEND).
+// Après reply (qui contient la demande de suite « + »), le serveur lit
+// exactement literal octets puis le CRLF final, les compare à body, puis
+// envoie after.
+type litStep struct {
+	step
+	literal int
+	body    string
+	after   []string
+}
+
 // fakeServer joue un dialogue IMAP écrit à l'avance et signale toute
-// commande inattendue.
+// commande inattendue, et toute donnée envoyée après la dernière étape.
 func fakeServer(t *testing.T, greeting string, steps []step) net.Conn {
+	t.Helper()
+	ls := make([]litStep, len(steps))
+	for i, s := range steps {
+		ls[i] = litStep{step: s}
+	}
+	return fakeServerLit(t, greeting, ls)
+}
+
+func fakeServerLit(t *testing.T, greeting string, steps []litStep) net.Conn {
 	t.Helper()
 	client, server := net.Pipe()
 	errs := make(chan string, 1)
@@ -42,6 +63,28 @@ func fakeServer(t *testing.T, greeting string, steps []step) net.Conn {
 			for _, rep := range s.reply {
 				fmt.Fprint(server, strings.ReplaceAll(rep, "$T", tag))
 			}
+			if s.literal > 0 {
+				buf := make([]byte, s.literal+2)
+				if _, err := io.ReadFull(r, buf); err != nil {
+					errs <- fmt.Sprintf("littéral : %v", err)
+					return
+				}
+				if string(buf) != s.body+"\r\n" {
+					errs <- fmt.Sprintf("littéral = %q, attendu %q", buf, s.body+"\r\n")
+					return
+				}
+				for _, rep := range s.after {
+					fmt.Fprint(server, strings.ReplaceAll(rep, "$T", tag))
+				}
+			}
+		}
+		// Plus rien ne doit arriver : une commande ou un littéral de trop
+		// est une erreur.
+		server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if b, err := r.ReadByte(); err == nil {
+			rest, _ := r.ReadString('\n')
+			errs <- fmt.Sprintf("donnée inattendue après le dialogue : %q", string(b)+rest)
+			return
 		}
 		errs <- ""
 	}()

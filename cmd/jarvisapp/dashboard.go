@@ -186,7 +186,7 @@ func buildDashboard(now time.Time, d dashboardData) templates.DashboardView {
 	}
 	v.Cards = append(v.Cards, docs)
 	if d.NotesOn {
-		c := templates.StatCard{Icon: "✅", Label: "Tâches", Href: "/tasks"}
+		c := templates.StatCard{Icon: "✅", Label: "À faire", Href: "/notes#a-faire"}
 		if d.TasksErr {
 			c.Value, c.Detail = unreadable, unreadableDetail
 		} else {
@@ -229,7 +229,8 @@ func buildDashboard(now time.Time, d dashboardData) templates.DashboardView {
 					continue
 				case tickets.PlanReady, tickets.Review:
 					toValidate++
-				case tickets.Analyzing, tickets.Developing, tickets.Deploying:
+				case tickets.Analyzing, tickets.Developing, tickets.Deploying, tickets.Paused, tickets.Queued:
+					// En pause (limite d'usage de Claude) : il reprendra seul.
 					running++
 				case tickets.Failed:
 					failed++
