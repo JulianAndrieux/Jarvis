@@ -86,7 +86,9 @@ func createTask(title string) func(ctx context.Context, req assistant.Request) (
 func TestAssistantPage_ReglageAfficheEtEnregistre(t *testing.T) {
 	s, _, _, _ := newValidationServer(t, nil)
 	body := do(s, http.MethodGet, "/assistant/settings", nil).Body.String()
-	for _, want := range []string{`action="/assistant/settings"`, `value="immediate" checked`, `value="validate"`, "tout de suite", "me les faire valider", "préparer un brouillon de réponse", "jamais envoyé"} {
+	for _, want := range []string{`action="/assistant/settings"`, `value="immediate" checked`, `value="validate"`, "tout de suite", "me les faire valider", "Préparer un brouillon de réponse", "jamais envoyé",
+		// Archivage et « payé » attendent la validation (SEC-12).
+		"archiver un email et le marquer payé attendent ta validation"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page sans %q", want)
 		}

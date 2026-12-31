@@ -33,6 +33,11 @@ import (
 // action offerte se défait depuis l'interface (un brouillon se supprime
 // depuis la messagerie ; un fichier créé, depuis Documents). Créer un
 // fichier (create_file) est fait localement : rien ne sort de la machine.
+//
+// En mode validation, seuls le brouillon de réponse et les dépôts dans
+// Documents (create_file, create_folder) s'appliquent tout de suite ;
+// archiver un email et le marquer payé attendent la validation, comme les
+// autres actions (audit SEC-12).
 type Toolbox struct {
 	Notes *notes.Service
 	Mail  *mail.Service
@@ -832,8 +837,10 @@ func (t *Toolbox) mailTools() []toolDef {
 			},
 		},
 		{
-			name: "archive_email", action: true, direct: true,
-			desc:     "Range un email dans Jarvis (il quitte les listes ; la boîte de l'utilisateur n'est pas modifiée).",
+			// Retenu en mode validation (audit SEC-12) : un email piégé ne
+			// doit pas faire archiver d'autres emails sans validation.
+			name: "archive_email", action: true,
+			desc:     "Range un email dans Jarvis (il quitte les listes ; la boîte de l'utilisateur n'est pas modifiée). En mode validation, attend la validation de l'utilisateur.",
 			props:    map[string]any{"id": str("Identifiant de l'email.")},
 			required: []string{"id"},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
@@ -846,6 +853,9 @@ func (t *Toolbox) mailTools() []toolDef {
 				m, err := t.mailOf(ctx, in.ID)
 				if err != nil {
 					return nil, outcome{}, err
+				}
+				if m.Archived {
+					return nil, outcome{}, errors.New("email déjà archivé : rien à faire")
 				}
 				if err := t.Mail.Archive(ctx, m.ID); err != nil {
 					return nil, outcome{}, err
@@ -854,8 +864,9 @@ func (t *Toolbox) mailTools() []toolDef {
 			},
 		},
 		{
-			name: "mark_email_paid", action: true, direct: true,
-			desc:     "Marque comme payé ce que demandait un email. À n'utiliser que si l'utilisateur dit l'avoir payé : Jarvis ne paie jamais rien.",
+			// Retenu en mode validation (audit SEC-12).
+			name: "mark_email_paid", action: true,
+			desc:     "Marque comme payé ce que demandait un email. À n'utiliser que si l'utilisateur dit l'avoir payé : Jarvis ne paie jamais rien. En mode validation, attend la validation de l'utilisateur.",
 			props:    map[string]any{"id": str("Identifiant de l'email.")},
 			required: []string{"id"},
 			run: func(ctx context.Context, raw json.RawMessage) (any, outcome, error) {
@@ -868,6 +879,9 @@ func (t *Toolbox) mailTools() []toolDef {
 				m, err := t.mailOf(ctx, in.ID)
 				if err != nil {
 					return nil, outcome{}, err
+				}
+				if m.Paid {
+					return nil, outcome{}, errors.New("email déjà marqué payé : rien à faire")
 				}
 				if err := t.Mail.MarkPaid(ctx, m.ID); err != nil {
 					return nil, outcome{}, err

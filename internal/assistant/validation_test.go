@@ -48,6 +48,7 @@ func newValidationFixture(t *testing.T) *valFixture {
 		notes.Applier{Base: f.base},
 		webapp.Applier{Base: f.jobs, Folders: f.folders},
 		webapp.FolderApplier{Base: f.folders},
+		mail.Applier{Base: f.mails, Now: now},
 	}}
 	stager := &changes.Stager{Store: f.staged, AutoCommit: f.committer}
 	f.ns = &notes.Service{Store: f.base, Staged: f.staged, Stager: stager, Now: now}
@@ -63,7 +64,7 @@ func newValidationFixture(t *testing.T) *valFixture {
 	f.svc = &Service{
 		Store: NewFakeStore(), Runner: runner, Now: now, DefaultScope: tenancy.LocalScope(),
 		Settings: NewFakeSettingsStore(), Validation: true,
-		Tools: &Toolbox{Notes: f.ns, Jobs: jobs, Mail: &mail.Service{Store: f.mails, Now: now}, Now: now,
+		Tools: &Toolbox{Notes: f.ns, Jobs: jobs, Mail: &mail.Service{Store: f.mails, Now: now, Stager: stager}, Now: now,
 			Files: &filegen.Maker{Exporter: &fileExporter{}}},
 	}
 	return f
@@ -325,9 +326,10 @@ func TestValidation_OutilAppeleSansPortee(t *testing.T) {
 }
 
 // Garde : chaque outil d'action est classé — retenu en mode validation, ou
-// immédiat et dit comme tel (les deux outils des emails).
+// immédiat et dit comme tel (le brouillon et les dépôts dans Documents).
+// Archivage et « payé » sont retenus depuis l'audit SEC-12.
 func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
-	direct := []string{"archive_email", "mark_email_paid", "draft_email_reply", "create_file", "create_folder"}
+	direct := []string{"draft_email_reply", "create_file", "create_folder"}
 	calls := map[string]string{
 		// Créer un dossier est une action (comme dans l'interface) :
 		// immédiat.
@@ -431,8 +433,8 @@ func TestValidation_ChaqueActionEstRetenue(t *testing.T) {
 		}
 	}
 	m, _, _ := f.mails.For(scope).Get(ctx, "m1")
-	if !m.Archived || !m.Paid {
-		t.Errorf("email = archivé %v, payé %v : les deux outils des emails s'appliquent tout de suite", m.Archived, m.Paid)
+	if m.Archived || m.Paid {
+		t.Errorf("email = archivé %v, payé %v : archivage et « payé » sont retenus en mode validation (SEC-12)", m.Archived, m.Paid)
 	}
 	if len(m.Drafts) != 1 || len(fd.Appended()) != 1 {
 		t.Errorf("brouillons = %d, déposés %d : le brouillon est déposé tout de suite", len(m.Drafts), len(fd.Appended()))

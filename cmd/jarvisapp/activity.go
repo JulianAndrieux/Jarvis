@@ -110,6 +110,15 @@ func describeOp(o changes.Op) string {
 			return "détaché"
 		}
 	}
+	if o.Kind == changes.KindEmail && o.Action == changes.Set && o.After == "true" {
+		// Archivage et « payé » retenus en mode validation (SEC-12).
+		switch o.Field {
+		case "archived":
+			return "à archiver"
+		case "paid":
+			return "à marquer payé"
+		}
+	}
 	switch o.Action {
 	case changes.Create:
 		return "créé"
@@ -161,6 +170,8 @@ func entityHref(o changes.Op) string {
 		return "/notes#a-faire"
 	case changes.KindFolder:
 		return "/documents?folder=" + o.Target
+	case changes.KindEmail:
+		return "/emails/" + o.Target
 	}
 	return ""
 }

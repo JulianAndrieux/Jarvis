@@ -156,7 +156,9 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      l'utilisateur, **jamais envoyé** : un email piégé lu par l'assistant
      ne peut donc pas faire partir de message. Le destinataire n'est pas
      choisi par le modèle : c'est toujours l'expéditeur d'origine. Cette
-     action est immédiate même en mode validation, comme l'archivage.
+     action est immédiate même en mode validation ; l'archivage et la
+     marque « payé », eux, attendent la validation dans ce mode (audit
+     SEC-12).
      Il peut aussi **créer un fichier** (`create_file` : tableur ou
      document rangé dans Documents) : la conversion est locale
      (LibreOffice) et le HTML intermédiaire ne référence aucune ressource
@@ -4988,6 +4990,31 @@ décisions : `docs/plan-multi-environnement.md`.
     par Claude dans sa session ne lui survit plus (voulu). Hors périmètre :
     git, `go build` du déploiement, Chrome de la relecture visuelle, le
     lanceur, `osascript`/`open`. Pas de bac à sable (SEC-13, SEC-17).
+
+- **Ticket « Audit 09 — Archivage et « payé » soumis au mode validation
+  [SEC-12] » : fait, testé sans le vrai CLI.** Un email piégé lu par
+  l'assistant pouvait faire archiver d'autres emails ou marquer une facture
+  payée, même en mode « me les faire valider ».
+  - En mode validation (origine `Hold` du contexte), `mail.Service.Archive`
+    et `MarkPaid` mettent en attente une opération `changes.KindEmail`
+    (champ `archived` ou `paid`, `false` → `true`, libellé = objet) au lieu
+    d'écrire ; `mail.Service.Stager` (nil sans changeset : une action à
+    valider est alors refusée, `ErrHoldNeedsChangeset`, jamais écrite en
+    silence). **`mail.Applier`** l'applique au commit par écriture ciblée
+    (`SetArchived`/`SetPaid`) ; conflit si l'email a disparu, si le champ a
+    changé entre-temps (archivé à la main, par exemple) ou s'il est inconnu.
+  - `archive_email` et `mark_email_paid` ne sont plus directs : ils rendent
+    `pending_validation`, et refusent un email déjà archivé ou déjà payé.
+    Restent immédiats : `draft_email_reply` (il n'envoie rien),
+    `create_file`, `create_folder` — `ValidationNotice`, la phrase du
+    réglage et la garde des outils d'action le disent.
+  - Onglet Changements et bloc sous la réponse : « à archiver », « à
+    marquer payé », lien vers l'email.
+  - **Inchangé** : l'interface et le mode « tout de suite » écrivent
+    directement, hors changeset et hors journal.
+  - **Limites** : un email « à archiver » reste dans les listes jusqu'à sa
+    validation (pas d'overlay pour les emails) ; l'archivage n'est pas
+    journalisé, comme dans l'interface. **Non validé** : le vrai CLI.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

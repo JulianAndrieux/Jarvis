@@ -3,10 +3,12 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 
 	"github.com/JulianAndrieux/Jarvis/internal/secretbox"
@@ -39,8 +41,13 @@ type Service struct {
 	// TriageBatch : emails triés d'affilée au plus (0 : 20), avant de
 	// rendre la main et de reprendre aussitôt.
 	TriageBatch int
-	Now         func() time.Time
-	Log         func(format string, args ...any)
+	// Stager met en attente l'archivage et la marque « payé » faits par
+	// l'assistant en mode validation (audit SEC-12) ; mail.Applier les
+	// applique au commit. nil : sans changeset (le mode validation est
+	// alors indisponible).
+	Stager *changes.Stager
+	Now    func() time.Time
+	Log    func(format string, args ...any)
 
 	mu         sync.Mutex
 	status     Status
@@ -172,8 +179,38 @@ func (s *Service) Retriage(ctx context.Context, id string) error {
 	return nil
 }
 
-// MarkPaid : l'utilisateur a payé (rien n'est payé par Jarvis).
+// ErrHoldNeedsChangeset : une action à valider sans changeset pour
+// l'attendre — refusée plutôt qu'écrite en silence.
+var ErrHoldNeedsChangeset = errors.New("mail: validation impossible sans changeset")
+
+// stage met en attente field (archived, paid) passant à true si l'origine
+// du contexte est une action à valider (mode validation de l'assistant).
+// held : l'appelant ne doit pas écrire. Sans origine à valider (interface,
+// mode « tout de suite »), rien n'est mis en attente.
+func (s *Service) stage(ctx context.Context, id, field string) (held bool, err error) {
+	if org, ok := changes.OriginFrom(ctx); !ok || !org.Hold {
+		return false, nil
+	}
+	if s.Stager == nil {
+		return true, ErrHoldNeedsChangeset
+	}
+	m, ok, err := s.DB(ctx).Get(ctx, id)
+	if err != nil {
+		return true, err
+	}
+	if !ok {
+		return true, fmt.Errorf("mail: email %s introuvable", id)
+	}
+	return true, s.Stager.Stage(ctx, changes.Op{Kind: changes.KindEmail, Target: id, Label: m.Subject,
+		Field: field, Action: changes.Set, Before: changes.JSON(false), After: changes.JSON(true)})
+}
+
+// MarkPaid : l'utilisateur a payé (rien n'est payé par Jarvis). Une action
+// de l'assistant en mode validation est mise en attente.
 func (s *Service) MarkPaid(ctx context.Context, id string) error {
+	if held, err := s.stage(ctx, id, fieldPaid); held {
+		return err
+	}
 	return s.DB(ctx).SetPaid(ctx, id, true, s.now())
 }
 
@@ -182,8 +219,12 @@ func (s *Service) MarkUnpaid(ctx context.Context, id string) error {
 	return s.DB(ctx).SetPaid(ctx, id, false, time.Time{})
 }
 
-// Archive range un email dans Jarvis (la boîte n'est pas modifiée).
+// Archive range un email dans Jarvis (la boîte n'est pas modifiée). Une
+// action de l'assistant en mode validation est mise en attente.
 func (s *Service) Archive(ctx context.Context, id string) error {
+	if held, err := s.stage(ctx, id, fieldArchived); held {
+		return err
+	}
 	return s.DB(ctx).SetArchived(ctx, id, true, s.now())
 }
 

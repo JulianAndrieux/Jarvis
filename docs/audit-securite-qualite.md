@@ -86,7 +86,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
 | SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué (corrigé) | faible | M | 2 |
 | SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
-| SEC-12 | Actions directes de l'assistant hors mode validation | moyenne | S | 2 |
+| SEC-12 | Actions directes de l'assistant hors mode validation (corrigé) | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
 | SEC-14 | Réponses HTTP lues sans borne de taille | faible | S | 2 |
 | SEC-15 | Vulnérabilités des dépendances jamais vérifiées | faible | S | 2 |
@@ -357,7 +357,7 @@ Restent ouverts : URI et clé dans le trousseau du système ; sous systemd,
 la sortie de jarvisapp (lien de secours compris) va dans journald, dont
 l'accès dépend de la configuration du système.
 
-### SEC-12 — Actions directes de l'assistant hors mode validation
+### SEC-12 — Actions directes de l'assistant hors mode validation (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `internal/assistant/tools.go:616`, `internal/assistant/settings.go:58`
 **Constat** : un email ou un document lu par l'assistant peut contenir des
@@ -372,6 +372,16 @@ assumé, cf. exception 9).
 « payé » par le changeset (ou les retirer des outils offerts dans ce
 mode) ; garder le brouillon direct (il n'envoie rien). Test : en mode
 validation, `archive_email` rend `pending_validation`. Effort S.
+**Correction** : en mode validation, `mail.Service.Archive`/`MarkPaid`
+mettent en attente une opération `email` (`archived`/`paid`, `Hold`) que
+`mail.Applier` applique au commit — conflit si l'email a disparu ou si le
+champ a changé entre-temps ; `archive_email` et `mark_email_paid` ne sont
+plus directs et rendent `pending_validation` (un email déjà archivé ou
+déjà payé est refusé) ; l'interface et le mode « tout de suite » écrivent
+toujours directement ; `draft_email_reply` reste immédiat (il n'envoie
+rien). Tests : `TestValidation_ArchiveEtPayeRetenus`,
+`TestArchive_HeldByAssistant_StagesInsteadOfWriting`,
+`internal/mail/hold_test.go`.
 
 ### SEC-13 — Fichiers non fiables convertis sans bac à sable
 **Gravité** : moyenne

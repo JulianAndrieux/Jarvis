@@ -194,8 +194,12 @@ func TestWatcher_Run_ProcessesFilesFoundImmediately(t *testing.T) {
 	}}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go w.Run(ctx)
+	done := make(chan struct{})
+	go func() { w.Run(ctx); close(done) }()
+	// Attendre la fin de Run avant le nettoyage de TempDir : sinon le
+	// fichier est encore en cours de déplacement vers processed/ et
+	// RemoveAll échoue (« directory not empty ») par intermittence.
+	defer func() { cancel(); <-done }()
 
 	select {
 	case <-called:

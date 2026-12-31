@@ -643,8 +643,11 @@ func main() {
 		log.Fatalf("jarvisapp: clé de chiffrement locale : %v", err)
 	}
 	mailService := &mail.Service{
-		Key:    secretKey,
-		Store:  mailStore,
+		Key:   secretKey,
+		Store: mailStore,
+		// Archivage et « payé » faits par l'assistant en mode validation :
+		// mis en attente (SEC-12). nil sans changeset.
+		Stager: stager,
 		Syncer: &mail.Syncer{Store: mailStore, Connect: mail.ConnectIMAP, Days: *mailDays},
 		// Brouillons de réponse : connexion à part de la relève (qui reste
 		// en EXAMINE), APPEND dans le dossier \Drafts ; jamais d'envoi.
@@ -1003,6 +1006,9 @@ func main() {
 			webapp.Applier{Base: jobStore, Folders: folderStore},
 			webapp.FolderApplier{Base: folderStore},
 			projects.Applier{Base: projectStore},
+			// Archivage et « payé » de l'assistant en mode validation
+			// (SEC-12).
+			mail.Applier{Base: mailStore},
 		}}
 		if *changesetAutoCommit {
 			// Même Committer que le bouton : les conflits par champ restent
