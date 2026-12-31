@@ -79,7 +79,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents (corrigé) | moyenne | S | 1 |
 | SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application (corrigé) | haute | S | 1 |
 | SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
-| SEC-05 | Pilote automatique actif sans authentification | haute | S | 1 |
+| SEC-05 | Pilote automatique actif sans authentification (corrigé) | haute | S | 1 |
 | SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
 | SEC-07 | Serveur HTTP sans délais ni arrêt propre | faible | S | 2 |
 | SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
@@ -209,7 +209,7 @@ dans `deploy.Deployer` (ou dans la vérification finale des tickets) un diff
 qui modifie `go.mod`/`go.sum`, sauf validation humaine explicite. Test :
 un diff touchant `go.mod` n'est pas déployé automatiquement. Effort S.
 
-### SEC-05 — Pilote automatique actif sans authentification
+### SEC-05 — Pilote automatique actif sans authentification (corrigé)
 **Gravité** : haute
 **Emplacement** : `cmd/jarvisapp/main.go:149`, `cmd/jarvisapp/main.go:151`, `internal/tickets/manager.go`
 **Constat** : `--ticket-autopilot` et `--ticket-pickup` sont actifs par
@@ -223,6 +223,16 @@ push automatiques (le diff attend une validation), ou n'appliquer le pilote
 qu'aux tickets créés par une session authentifiée ; le dire au démarrage
 et sur la page Tickets. Test : sans `oauth.json`, un ticket arrivé au diff
 n'est pas déployé. Effort S.
+**Correction** : sans `oauth.json`, `cmd/jarvisapp` pose
+`tickets.Manager.DeployHold` (`deployHold`, `cmd/jarvisapp/deploy_hold.go`) :
+le pilote automatique valide encore le plan et développe, mais un diff
+vérifié et relu attend « Mettre en service » (statut « Diff à valider »,
+notifié), un déploiement raté revient en revue, un redémarrage ne le passe
+pas en échec, et main n'est plus poussé automatiquement (bouton sur la
+fiche). Le démarrage le journalise (« ATTENTION — … ») et la page Tickets
+l'affiche. Tests : `TestManager_AutopilotWithDeployHoldWaitsForValidation`,
+`TestManager_NoAutoPushWithDeployHold`,
+`TestTicketsPage_SaysDeploymentWaitsWithoutAuth`.
 
 ### SEC-06 — Authentification désactivée par défaut, sans avertissement visible
 **Gravité** : moyenne

@@ -69,14 +69,20 @@ type Manager struct {
 	// déploiement seulement si la vérification de Jarvis et la relecture
 	// ont réussi. Personne ne relit les tickets : tout ce qui attendrait
 	// l'utilisateur (relecture refusée, déploiement impossible) passe en
-	// échec, que la relance automatique reprend avec la raison.
+	// échec, que la relance automatique reprend avec la raison. Sous
+	// DeployHold, il s'arrête au diff, qui attend l'utilisateur.
 	Autopilot bool
+	// DeployHold : non vide (raison), rien n'est mis en service ni poussé
+	// vers GitHub sans validation de l'utilisateur, même en pilote
+	// automatique — audit SEC-05, posé quand l'authentification est
+	// désactivée.
+	DeployHold string
 
 	// OnStatus, s'il est donné, est appelé quand un ticket arrive à un état
 	// qui intéresse l'utilisateur : déployé, en échec, ou en attente de sa
 	// validation (plan ou diff — jamais sous pilote automatique, où rien ne
-	// l'attend). Appelé après l'enregistrement de l'état ; une panique y
-	// est contenue.
+	// l'attend, sauf le diff sous DeployHold). Appelé après
+	// l'enregistrement de l'état ; une panique y est contenue.
 	OnStatus func(t Ticket)
 
 	// AutoRetry : relances automatiques, par la relève, d'un ticket en
@@ -100,6 +106,10 @@ type Manager struct {
 	// tickets, ni deux agents sur la même copie.
 	workMu sync.Mutex
 }
+
+// unattended : personne ne validera le déploiement (pilote automatique
+// sans DeployHold).
+func (m *Manager) unattended() bool { return m.Autopilot && m.DeployHold == "" }
 
 // agents : les agents du ticket t (ceux du modèle local, ou Claude).
 func (m *Manager) agents(t Ticket) AgentSet {
@@ -717,7 +727,7 @@ func (m *Manager) deploy(t Ticket) {
 			lastReason = reason
 		}
 		// En pilote automatique, personne ne relancerait : on attend.
-		if !m.Autopilot && time.Now().After(deadline) {
+		if !m.unattended() && time.Now().After(deadline) {
 			m.backToReview(ctx, t.ID, "Déploiement abandonné : l'application n'a pas été disponible pour redémarrer ("+reason+").", "")
 			return
 		}
@@ -763,7 +773,7 @@ func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
 		return
 	}
 	t.Status = Review
-	if m.Autopilot {
+	if m.unattended() {
 		t.Status = Failed
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
@@ -791,7 +801,11 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 			m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Copie de travail non supprimée : " + err.Error()})
 		}
 	}
-	if m.AutoPush && m.Pusher != nil {
+	switch {
+	case !m.AutoPush || m.Pusher == nil:
+	case m.DeployHold != "":
+		m.event(ctx, id, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Pas d'envoi automatique vers GitHub : " + m.DeployHold})
+	default:
 		// En arrière-plan : le réseau ne retarde pas le démarrage.
 		go func() {
 			if err := m.Push(context.Background(), id); err != nil {
@@ -926,7 +940,12 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 	if m.Autopilot {
 		// Étapes de passage en pilote automatique : un ticket qui s'y trouve
 		// au démarrage y a été coupé, et personne ne viendra le valider.
-		interrupted = append(interrupted, PlanReady, PlanApproved, Review)
+		interrupted = append(interrupted, PlanReady, PlanApproved)
+		// Sous DeployHold, un diff en revue attend légitimement
+		// l'utilisateur.
+		if m.unattended() {
+			interrupted = append(interrupted, Review)
+		}
 	}
 	for _, st := range interrupted {
 		l, err := m.Store.List(ctx, st)
@@ -1175,9 +1194,13 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			return
 		}
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
-		if m.Autopilot {
+		switch {
+		case m.unattended():
 			m.autoDeploy(ctx, t)
-		} else {
+		case m.Autopilot:
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Diff prêt, vérifié et relu — il attend ta validation pour être mis en service : " + m.DeployHold})
+			m.notify(t)
+		default:
 			m.notify(t)
 		}
 		return

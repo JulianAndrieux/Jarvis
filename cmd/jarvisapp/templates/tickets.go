@@ -14,6 +14,9 @@ type TicketsView struct {
 	Filters []TicketFilter
 	// Total : tickets chargés, tous statuts confondus.
 	Total int
+	// Hold : pourquoi rien n'est mis en service sans validation (audit
+	// SEC-05 : authentification désactivée) ; "" : rien à dire.
+	Hold string
 }
 
 // TicketFilter : une pastille de filtre par statut.
@@ -108,6 +111,12 @@ type TicketActions struct {
 	NextRetry time.Time
 	// PushFailed : le changement déployé n'a pas pu partir vers GitHub.
 	PushFailed bool
+	// Hold : pourquoi rien n'est mis en service ni poussé sans validation
+	// ("" : le pilote automatique peut le faire).
+	Hold string
+	// PushManual : déployé mais pas encore sur GitHub, l'envoi automatique
+	// étant coupé (Hold).
+	PushManual bool
 }
 
 // ticketStateLine : où en est le ticket, en une phrase.
@@ -122,6 +131,11 @@ func ticketStateLine(t tickets.Ticket, a TicketActions) string {
 			return "Jarvis réessaie seul après " + a.NextRetry.Local().Format("15:04") + "."
 		}
 		return "Jarvis n'y est pas arrivé : relance-le, ou recrée-le en le décrivant autrement."
+	case tickets.Review:
+		if a.Hold != "" {
+			return "Prêt et vérifié : il attend ta validation (« Mettre en service ») — " + a.Hold + "."
+		}
+		return "Prêt : il attend ta validation."
 	}
 	return ""
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -243,5 +244,108 @@ func TestManager_AutopilotRecoversTicketsWaitingForNobody(t *testing.T) {
 	}
 	if l, _ := s.List(ctx, Failed); len(l) != 2 {
 		t.Errorf("%d failed tickets, want 2", len(l))
+	}
+}
+
+// Audit SEC-05 : sans authentification (DeployHold), le pilote automatique
+// valide encore le plan et développe, mais le diff prêt attend
+// l'utilisateur — jamais déployé seul.
+func TestManager_AutopilotWithDeployHoldWaitsForValidation(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, dev, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.DeployHold = "authentification désactivée"
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: "+++ b/x_test.go\n+x"}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	var mu sync.Mutex
+	var notified []Status
+	m.OnStatus = func(t Ticket) {
+		mu.Lock()
+		defer mu.Unlock()
+		notified = append(notified, t.Status)
+	}
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("deployed without the user's validation")
+	}
+	if len(dev.Requests()) != 1 {
+		t.Errorf("developer called %d times, want 1 (plan approved automatically)", len(dev.Requests()))
+	}
+	got, _, _ := s.Get(ctx, tk.ID)
+	if !hasEvent(got, EventStatus, "Plan validé automatiquement") || !hasEvent(got, EventStatus, "attend ta validation") {
+		t.Errorf("thread: %+v", got.Events)
+	}
+	mu.Lock()
+	sawReview := false
+	for _, st := range notified {
+		sawReview = sawReview || st == Review
+	}
+	mu.Unlock()
+	if !sawReview {
+		t.Errorf("user not notified of the waiting diff: %v", notified)
+	}
+	if err := m.AcceptChanges(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Deploying)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(dep.Calls()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if len(dep.Calls()) != 1 {
+		t.Errorf("validation did not deploy: %v", dep.Calls())
+	}
+}
+
+// Sous DeployHold, un déploiement raté revient à la revue (quelqu'un
+// valide), au lieu de l'échec du pilote automatique.
+func TestManager_DeployHoldFailedDeployGoesBackToReview(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot, m.DeployHold = set, true, "authentification désactivée"
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: "+++ b/x_test.go\n+x"}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{err: errors.New("x")}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	m.StartAnalysis(ctx, tk.ID)
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if err := m.AcceptChanges(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(dep.Calls()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := waitTicket(t, s, tk.ID, Review); got.Status != Review {
+		t.Errorf("status %s, want review", got.Status)
+	}
+}
+
+// Sous DeployHold, un diff en revue attend l'utilisateur : un redémarrage
+// ne le passe pas en échec.
+func TestManager_DeployHoldKeepsReviewTicketsOnRestart(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot, m.DeployHold = true, "authentification désactivée"
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "p", Status: PlanReady})
+	s.Create(ctx, Ticket{ID: "r", Status: Review})
+	if n, err := m.RecoverOrphaned(ctx); n != 1 || err != nil {
+		t.Fatalf("RecoverOrphaned = %d, %v", n, err)
+	}
+	if got, _, _ := s.Get(ctx, "p"); got.Status != Failed {
+		t.Errorf("p: %s, want failed", got.Status)
+	}
+	if got, _, _ := s.Get(ctx, "r"); got.Status != Review {
+		t.Errorf("r: %s, want review", got.Status)
 	}
 }

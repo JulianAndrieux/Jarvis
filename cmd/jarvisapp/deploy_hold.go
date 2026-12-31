@@ -1,0 +1,32 @@
+package main
+
+// Audit SEC-05 : sans authentification, n'importe quelle requête qui
+// parvient à créer un ticket mènerait, en pilote automatique, à du code
+// déployé dans main puis poussé sur GitHub sans qu'un humain le voie. Le
+// pilote s'arrête alors au diff, qui attend « Mettre en service ».
+
+const deployHoldNoAuth = "authentification désactivée (~/.jarvis/oauth.json absent) : aucun ticket n'est mis en service ni poussé vers GitHub sans ta validation"
+
+// deployHold : la raison de retenir les déploiements ("" : aucune).
+func deployHold(hasAuth bool) string {
+	if hasAuth {
+		return ""
+	}
+	return deployHoldNoAuth
+}
+
+// autopilotStartupLine : ce que le journal de démarrage dit du pilote
+// automatique ("" : rien à dire).
+func autopilotStartupLine(autopilot, autoPush bool, hold string) string {
+	switch {
+	case hold != "" && (autopilot || autoPush):
+		return "ATTENTION — " + hold + " ; un diff prêt attend « Mettre en service » sur la page du ticket"
+	case hold == "" && autopilot:
+		line := "pilote automatique des tickets activé (déploiement si vérification et relecture réussies"
+		if autoPush {
+			line += ", puis envoi vers GitHub"
+		}
+		return line + ")"
+	}
+	return ""
+}

@@ -810,9 +810,6 @@ func main() {
 		log.Printf("jarvisapp: Claude Code introuvable (%v) : tickets au modèle local seulement", err)
 	}
 	ticketManager.Autopilot = *ticketAutopilot
-	if *ticketAutopilot {
-		log.Printf("jarvisapp: pilote automatique des tickets activé (déploiement si vérification et relecture réussies)")
-	}
 	ticketManager.AutoRetry = *ticketAutoRetry
 	ticketManager.RetryDelay = *ticketRetryDelay
 	switch {
@@ -1066,6 +1063,12 @@ func main() {
 		log.Printf("jarvisapp: lien de secours du propriétaire (un seul usage, %s) : %s", localLoginTTL, localLoginURL(*addr, token))
 	} else {
 		log.Printf("jarvisapp: authentification désactivée (%s absent) : un seul environnement, aucun écran de connexion", *authConfig)
+	}
+	// Audit SEC-05 : posé avant le règlement d'un déploiement, la reprise
+	// des orphelins et la relève (plus bas).
+	ticketManager.DeployHold = deployHold(hasAuth)
+	if line := autopilotStartupLine(*ticketAutopilot, *ticketAutoPush, ticketManager.DeployHold); line != "" {
+		log.Printf("jarvisapp: %s", line)
 	}
 	// Consignes planifiées de l'assistant : construites après les comptes
 	// (la portée d'un propriétaire en dépend), démarrées après le règlement

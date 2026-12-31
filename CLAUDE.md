@@ -4846,6 +4846,31 @@ décisions : `docs/plan-multi-environnement.md`.
   (`go test -tags=claude ./internal/claudecode/`). Fichiers de `~/.jarvis`
   toujours lisibles : SEC-17.
 
+- **Ticket « Audit 04 — Pas de déploiement automatique sans
+  authentification [SEC-05] » : fait, testé sans modèle.** Sans
+  `oauth.json`, n'importe quelle requête qui créait un ticket menait à du
+  code déployé dans main et poussé sur GitHub sans regard humain.
+  - `tickets.Manager.DeployHold` (raison, posée par `cmd/jarvisapp` quand
+    l'authentification est désactivée, avant le règlement d'un
+    déploiement, la reprise des orphelins et la relève) : le pilote
+    automatique valide encore le plan et développe, mais un diff vérifié et
+    relu passe en « Diff à valider » (événement « il attend ta
+    validation », notification) et attend « Mettre en service ». Un
+    déploiement raté ou trop attendu revient en revue (pas en échec), un
+    redémarrage laisse les diffs en revue, et main n'est plus poussé
+    automatiquement : la fiche d'un ticket déployé propose « ⬆ Envoyer vers
+    GitHub » tant que main n'y est pas. Une relecture refusée reste un échec
+    relancé (un travail refusé n'est jamais proposé).
+  - Le démarrage le journalise (« ATTENTION — … »), la page Tickets
+    l'affiche dans un bandeau, la fiche d'un ticket en revue le dit.
+  - **Conséquence assumée** : un ticket en revue tient la file, donc sans
+    authentification chaque ticket (audit, agent sécurité, relève) attend un
+    clic avant que le suivant démarre ; le mode « sans relecture » du
+    29/12 ne vaut plus qu'avec l'authentification. Analyse et
+    développement restent automatiques : `go test` exécute toujours du code
+    écrit par un modèle avant tout regard (SEC-17). Le hold ne dépend que
+    de la présence de l'authentification, pas de l'auteur du ticket.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

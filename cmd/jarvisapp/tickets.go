@@ -67,7 +67,7 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	value := r.URL.Query().Get("status")
-	v := templates.TicketsView{List: templates.FilterTickets(all, value), Filters: templates.BuildTicketFilters(all, value), Total: len(all)}
+	v := templates.TicketsView{List: templates.FilterTickets(all, value), Filters: templates.BuildTicketFilters(all, value), Total: len(all), Hold: s.Tickets.DeployHold}
 	if err := templates.TicketsPage(v).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render tickets: %v\n", err)
 	}
@@ -164,7 +164,7 @@ func (s *Server) handleTicketDelete(w http.ResponseWriter, r *http.Request) {
 
 // ticketActions : ce que la page de t affiche en plus du ticket.
 func (s *Server) ticketActions(ctx context.Context, t tickets.Ticket) templates.TicketActions {
-	var a templates.TicketActions
+	a := templates.TicketActions{Hold: s.Tickets.DeployHold}
 	if at, _, ok := s.Tickets.NextAutoRetry(t); ok {
 		a.NextRetry = at
 	}
@@ -172,6 +172,11 @@ func (s *Server) ticketActions(ctx context.Context, t tickets.Ticket) templates.
 	if t.Status == tickets.Deployed && t.PushFailed() && s.Unpushed != nil {
 		pending, err := s.Unpushed(ctx)
 		a.PushFailed = err != nil || len(pending) > 0
+	}
+	// Sans authentification, l'envoi vers GitHub est un clic (audit SEC-05).
+	if t.Status == tickets.Deployed && t.Pushed == "" && a.Hold != "" && !t.PushFailed() && s.Unpushed != nil {
+		pending, err := s.Unpushed(ctx)
+		a.PushManual = err != nil || len(pending) > 0
 	}
 	return a
 }

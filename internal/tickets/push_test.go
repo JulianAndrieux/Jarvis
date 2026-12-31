@@ -98,3 +98,28 @@ func TestTicket_SummaryAndPushFailed(t *testing.T) {
 		t.Error("pushed ticket reported as failed, or summary invented")
 	}
 }
+
+// Audit SEC-05 : sans authentification, main ne part pas seul vers GitHub ;
+// le bouton reste possible.
+func TestManager_NoAutoPushWithDeployHold(t *testing.T) {
+	m, s, _, tk := reviewTicket(t, &fakeDeployer{})
+	p := &fakePusher{}
+	m.Pusher, m.AutoPush, m.DeployHold = p, true, "authentification désactivée"
+	ctx := context.Background()
+	m.AcceptChanges(ctx, tk.ID)
+	waitTicket(t, s, tk.ID, Deploying)
+	if err := m.ConfirmDeployment(ctx, tk.ID, "abc1234ffff"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	got, _, _ := s.Get(ctx, tk.ID)
+	if p.pushes != 0 || got.Pushed != "" {
+		t.Fatalf("pushed automatically: %d, %q", p.pushes, got.Pushed)
+	}
+	if !hasEvent(got, EventStatus, "Pas d'envoi automatique vers GitHub") {
+		t.Errorf("thread does not say it: %+v", got.Events)
+	}
+	if err := m.Push(ctx, tk.ID); err != nil || p.pushes != 1 {
+		t.Errorf("manual push: %v, %d", err, p.pushes)
+	}
+}
