@@ -11,6 +11,12 @@ var adminPages = map[string]bool{
 
 func isAdmin(active string) bool { return adminPages[active] }
 
+// htmxConfig : la configuration d'htmx (audit SEC-02, CSP complète) — ni
+// eval (hx-on, js:, filtres d'évènements) ni exécution des <script> des
+// fragments reçus : la CSP les refuserait de toute façon, et aucune page
+// n'en dépend (tout est dans static/app.js).
+const htmxConfig = `{"allowEval":false,"allowScriptTags":false}`
+
 // mobileTab : un onglet de la barre du bas (ticket « Version iPhone »).
 type mobileTab struct{ Href, Icon, Label, Active string }
 

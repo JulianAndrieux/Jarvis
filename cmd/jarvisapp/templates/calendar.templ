@@ -41,7 +41,7 @@ templ CalendarSettingsPage(v CalendarSettingsView) {
 									— { fmt.Sprint(src.Unsupported) } récurrence(s) non prise(s) en charge (première occurrence seule)
 								}
 							</span>
-							<form class="inline-form" method="post" action="/calendar/settings" onsubmit="return confirm('Retirer cet agenda ?')">
+							<form class="inline-form" method="post" action="/calendar/settings" data-confirm="Retirer cet agenda ?">
 								<input type="hidden" name="action" value="remove"/>
 								<input type="hidden" name="index" value={ fmt.Sprint(i) }/>
 								<button type="submit" class="button-danger">Retirer</button>

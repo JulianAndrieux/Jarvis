@@ -26,7 +26,6 @@ var allowedTemplRaw = map[string]struct {
 	"cmd/jarvisapp/templates/diff.go":            {2, "littéral constant ; lignes du diff échappées, testé avec un <script> (jalon 28)"},
 	"cmd/jarvisapp/templates/notes.templ":        {1, "it.HTML = projectinfo.RenderMarkdown(...), construit dans cmd/jarvisapp/notes.go"},
 	"cmd/jarvisapp/templates/architecture.templ": {1, "v.SVG = projectinfo.RenderSVG, textes échappés"},
-	"cmd/jarvisapp/templates/upload.templ":       {1, "constante uploadPathsScript, écrite dans le code"},
 }
 
 const templImport = "github.com/a-h/templ"

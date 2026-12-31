@@ -169,7 +169,7 @@ templ ProjectPage(v ProjectView) {
 					@projectFields(v.Form)
 					<button type="submit" class="button-primary">Enregistrer</button>
 				</form>
-				<form method="post" action={ templ.SafeURL("/projects/" + v.ID + "/delete") } onsubmit="return confirm('Supprimer ce projet ? Les éléments rattachés ne sont pas supprimés.')">
+				<form method="post" action={ templ.SafeURL("/projects/" + v.ID + "/delete") } data-confirm="Supprimer ce projet ? Les éléments rattachés ne sont pas supprimés.">
 					<button type="submit" class="button-ghost">Supprimer le projet</button>
 				</form>
 			</section>

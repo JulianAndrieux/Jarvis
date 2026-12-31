@@ -7,7 +7,12 @@ templ Layout(title string, active string) {
 			<meta charset="UTF-8"/>
 			@PWAHead()
 			<title>{ title }</title>
+			// Audit SEC-02, CSP complète : ni eval ni exécution des <script>
+			// des fragments par htmx ; tout le JavaScript est dans app.js
+			// (sans defer : classes de repli et écouteurs posés avant le corps).
+			<meta name="htmx-config" content={ htmxConfig }/>
 			<script src="/static/htmx.min.js"></script>
+			<script src="/static/app.js"></script>
 			<style>
 				/* Jalon 22 : refonte visuelle. Toutes les couleurs passent par
 				   les variables ci-dessous, redéfinies en bloc pour le thème
@@ -756,54 +761,8 @@ templ Layout(title string, active string) {
 					input, select, textarea { font-size: 16px; }
 				}
 			</style>
-			<script>
-				// Onglets de la vue détail (jalon 22). Délégation sur document :
-				// le volet est remplacé par HTMX (fin de traitement, relance),
-				// les gestionnaires survivent au remplacement.
-				document.addEventListener("click", function (e) {
-					var tab = e.target.closest("[data-tab]");
-					if (!tab) return;
-					var root = tab.closest("[data-tabs]");
-					root.querySelectorAll("[data-tab]").forEach(function (t) {
-						t.setAttribute("aria-selected", t === tab ? "true" : "false");
-					});
-					root.querySelectorAll("[data-tab-panel]").forEach(function (p) {
-						p.hidden = p.getAttribute("data-tab-panel") !== tab.getAttribute("data-tab");
-					});
-				});
-			</script>
 		</head>
 		<body>
-			<script>
-				// Barre latérale repliée ou non : préférence de ce navigateur.
-				// Sur petit écran (téléphone), ☰ ouvre ou ferme le tiroir, sans
-				// toucher à la préférence du bureau.
-				function jarvisToggleSidebar() {
-					if (window.matchMedia && window.matchMedia("(max-width: 1000px)").matches) {
-						document.documentElement.classList.toggle("sidebar-open");
-						return;
-					}
-					var hidden = document.documentElement.classList.toggle("sidebar-hidden");
-					try { localStorage.setItem("jarvis.sidebarHidden", hidden ? "1" : ""); } catch (e) {}
-				}
-				try {
-					if (localStorage.getItem("jarvis.sidebarHidden")) { document.documentElement.classList.add("sidebar-hidden"); }
-				} catch (e) {}
-				// Rail des sections (ticket « Améliorer l'ergonomie ») : replié
-				// ou non sur le bureau (préférence de ce navigateur) ; sous
-				// 1000 px, ☰ ou « Plus » l'ouvre en tiroir.
-				function jarvisToggleNav() {
-					if (window.matchMedia && window.matchMedia("(max-width: 1000px)").matches) {
-						document.documentElement.classList.toggle("nav-open");
-						return;
-					}
-					var collapsed = document.documentElement.classList.toggle("rail-collapsed");
-					try { localStorage.setItem("jarvis.railCollapsed", collapsed ? "1" : ""); } catch (e) {}
-				}
-				try {
-					if (localStorage.getItem("jarvis.railCollapsed")) { document.documentElement.classList.add("rail-collapsed"); }
-				} catch (e) {}
-			</script>
 			if isAdmin(active) {
 				<header class="app-header">
 					<a href="/admin" class="brand"><span class="brand-mark">J</span>Jarvis <span class="admin-badge">Admin</span></a>
@@ -847,13 +806,13 @@ templ Layout(title string, active string) {
 					</nav>
 					<div class="rail-foot"><a href="/admin" class="space-link" title="Agents, activité, architecture, code et tests">⚙ Admin</a></div>
 				</aside>
-				<div class="rail-backdrop" onclick="jarvisToggleNav()"></div>
+				<div class="rail-backdrop" data-action="toggle-nav"></div>
 				<div class="app-main">
 					<header class="app-header">
 						<div class="header-top">
-							<button type="button" class="button-ghost rail-toggle" title="Afficher / masquer le menu" onclick="jarvisToggleNav()">☰</button>
-							<button type="button" class="button-ghost quick-open-btn" title="Rechercher ou demander (Ctrl+K / ⌘K)" onclick="jarvisQuickOpen()">🔍 <kbd>Ctrl K</kbd></button>
-							<button type="button" class="button-ghost sidebar-toggle" title="Afficher / masquer la barre latérale" onclick="jarvisToggleSidebar()">◫</button>
+							<button type="button" class="button-ghost rail-toggle" title="Afficher / masquer le menu" data-action="toggle-nav">☰</button>
+							<button type="button" class="button-ghost quick-open-btn" title="Rechercher ou demander (Ctrl+K / ⌘K)" data-action="quick-open">🔍 <kbd>Ctrl K</kbd></button>
+							<button type="button" class="button-ghost sidebar-toggle" title="Afficher / masquer la barre latérale" data-action="toggle-sidebar">◫</button>
 						</div>
 					</header>
 					// Jalon 34 : barre latérale (tâches de la semaine, en cours,
@@ -872,7 +831,7 @@ templ Layout(title string, active string) {
 				// du navigateur seulement si l'utilisateur l'a autorisée par un
 				// clic (page Notifications) — jamais au chargement.
 				<script src="/static/notifications.js" defer></script>
-				<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>
+				<div class="sidebar-backdrop" data-action="toggle-sidebar"></div>
 				<nav class="mobile-tabbar" aria-label="Sections principales">
 					for _, t := range mobileTabs {
 						if t.Active == active {
@@ -881,7 +840,7 @@ templ Layout(title string, active string) {
 							<a href={ templ.URL(t.Href) }><span class="tab-icon">{ t.Icon }</span>{ t.Label }</a>
 						}
 					}
-					<a href="#app-nav" onclick="jarvisToggleNav(); return false;" class={ templ.KV("active", isMobileMoreActive(active)) }><span class="tab-icon">⋯</span>Plus</a>
+					<a href="#app-nav" data-action="toggle-nav" class={ templ.KV("active", isMobileMoreActive(active)) }><span class="tab-icon">⋯</span>Plus</a>
 				</nav>
 			}
 		</body>

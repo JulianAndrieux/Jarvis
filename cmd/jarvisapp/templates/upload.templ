@@ -2,31 +2,9 @@ package templates
 
 import "strings"
 
-// uploadPathsScript : le navigateur réduit le nom d'un fichier envoyé à son
-// dernier composant — le chemin relatif d'un fichier choisi par
-// « webkitdirectory » serait perdu. Le script ajoute, pour chaque fichier
-// du dossier choisi et dans le même ordre, un champ caché « path »
-// (file.webkitRelativePath) ; le serveur apparie dirfile[i] et path[i] et
-// refuse la requête si leurs nombres diffèrent.
-const uploadPathsScript = `
-(function () {
-  var input = document.getElementById('dirfile');
-  var box = document.getElementById('dir-paths');
-  if (!input || !box) return;
-  input.addEventListener('change', function () {
-    box.textContent = '';
-    for (var i = 0; i < input.files.length; i++) {
-      var h = document.createElement('input');
-      h.type = 'hidden';
-      h.name = 'path';
-      h.value = input.files[i].webkitRelativePath || input.files[i].name;
-      box.appendChild(h);
-    }
-    var label = document.getElementById('dropzone-dir');
-    if (label) label.textContent = input.files.length + ' fichier(s) du dossier';
-  });
-})();
-`
+// Le chemin relatif des fichiers d'un dossier choisi (« webkitdirectory »)
+// est recopié dans des champs cachés « path » par static/app.js
+// (data-dir-paths) ; le serveur apparie dirfile[i] et path[i].
 
 templ Upload(docTypes []string, folderPaths []string, folder string) {
 	@Layout("Jarvis — importer", "upload") {
@@ -49,7 +27,7 @@ templ Upload(docTypes []string, folderPaths []string, folder string) {
 						name="file"
 						id="file"
 						multiple
-						onchange="document.getElementById('dropzone-file').textContent = this.files.length === 0 ? 'Aucun fichier choisi' : (this.files.length === 1 ? this.files[0].name : this.files.length + ' fichiers choisis')"
+						data-file-label="dropzone-file"
 					/>
 					<div class="dropzone-icon">📂</div>
 					<div class="dropzone-title">Glisse tes fichiers ici, ou clique pour les choisir</div>
@@ -61,7 +39,7 @@ templ Upload(docTypes []string, folderPaths []string, folder string) {
 					<input type="file" name="dirfile" id="dirfile" webkitdirectory multiple/>
 					<span class="muted" id="dropzone-dir"></span>
 				</p>
-				<div id="dir-paths"></div>
+				<div id="dir-paths" data-dir-paths></div>
 				<div class="bulk-options">
 					<label class="checkbox"><input type="checkbox" name="mode" value="index"/> Stocker et indexer seulement (sans IA) — pour les imports en masse : le fichier est stocké et son texte natif devient cherchable ; le traitement IA se lance ensuite à la demande.</label>
 				</div>
@@ -77,7 +55,6 @@ templ Upload(docTypes []string, folderPaths []string, folder string) {
 				Un fichier déjà présent (même contenu) n'est pas réimporté.
 			</p>
 			<div id="result"></div>
-			@templ.Raw("<script>" + uploadPathsScript + "</script>")
 		</div>
 	}
 }

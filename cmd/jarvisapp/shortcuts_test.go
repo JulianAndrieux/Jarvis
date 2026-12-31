@@ -445,10 +445,16 @@ func TestQuickOpen_PresentOnUserPages(t *testing.T) {
 	s.Assistant = &assistant.Service{Store: assistant.NewFakeStore(), Runner: &scriptedModel{}, DefaultScope: tenancy.LocalScope()}
 	for _, path := range []string{"/", "/assistant", "/documents", "/emails", "/notes", "/tickets", "/import", "/shortcuts"} {
 		body := page(t, s, path)
-		for _, want := range []string{`id="quick-open"`, `hx-get="/search"`, `action="/assistant"`, `method="post"`, "function jarvisQuickOpen", "e.ctrlKey || e.metaKey", `"k"`, `onclick="jarvisQuickOpen()"`} {
+		for _, want := range []string{`id="quick-open"`, `hx-get="/search"`, `action="/assistant"`, `method="post"`, `data-action="quick-open"`, `src="/static/app.js"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s : %s absent", path, want)
 			}
+		}
+	}
+	js := appJS(t)
+	for _, want := range []string{"function jarvisQuickOpen", "e.ctrlKey || e.metaKey", `"k"`, "!e.altKey"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js : %s absent", want)
 		}
 	}
 }
@@ -457,7 +463,7 @@ func TestQuickOpen_AbsentFromAdmin(t *testing.T) {
 	s := spacesServer(t)
 	for _, path := range []string{"/admin/agents", "/admin/classes", "/admin/model", "/admin/tests"} {
 		body := page(t, s, path)
-		if strings.Contains(body, `id="quick-open"`) || strings.Contains(body, "jarvisQuickOpen") {
+		if strings.Contains(body, `id="quick-open"`) || strings.Contains(body, `data-action="quick-open"`) {
 			t.Errorf("%s : raccourci présent dans l'Admin", path)
 		}
 	}

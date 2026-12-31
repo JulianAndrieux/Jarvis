@@ -180,9 +180,12 @@ func TestUploadPage_FolderFieldsAndScript(t *testing.T) {
 	s, _ := newTestServer(t, &blockingRunner{})
 	ensure(t, s, "/Factures/2025")
 	body := do(s, http.MethodGet, "/import", nil).Body.String()
-	for _, want := range []string{`name="folder"`, "webkitdirectory", `name="dirfile"`, "<datalist", "/Factures/2025", "webkitRelativePath"} {
+	for _, want := range []string{`name="folder"`, "webkitdirectory", `name="dirfile"`, "<datalist", "/Factures/2025", `id="dir-paths"`, "data-dir-paths", `src="/static/app.js"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("la page d'import ne contient pas %q", want)
 		}
+	}
+	if !strings.Contains(appJS(t), "webkitRelativePath") {
+		t.Error("app.js ne recopie pas le chemin relatif (webkitRelativePath)")
 	}
 }

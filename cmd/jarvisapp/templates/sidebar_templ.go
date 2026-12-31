@@ -37,7 +37,7 @@ func Sidebar(v SidebarView) templ.Component {
 		}
 		ctx = templ.ClearChildren(ctx)
 		if len(v.Envs) > 1 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section class=\"side-block side-envs\"><form method=\"post\" action=\"/env/switch\"><label for=\"env-switch\">Environnement</label> <select id=\"env-switch\" name=\"env\" onchange=\"this.form.submit()\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<section class=\"side-block side-envs\"><form method=\"post\" action=\"/env/switch\"><label for=\"env-switch\">Environnement</label> <select id=\"env-switch\" name=\"env\" data-autosubmit>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

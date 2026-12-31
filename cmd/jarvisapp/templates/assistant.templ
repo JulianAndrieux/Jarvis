@@ -197,35 +197,6 @@ templ assistantAttachInput(folder string) {
 	<span class="assistant-files muted"></span>
 }
 
-// assistantDropScript : glisser-déposer des fichiers sur un formulaire de
-// question ; les noms choisis s'affichent à côté du bouton.
-templ assistantDropScript() {
-	<script>
-		(function () {
-			document.querySelectorAll("form.assistant-ask[enctype]").forEach(function (form) {
-				if (form.dataset.dropReady) { return; }
-				form.dataset.dropReady = "1";
-				var input = form.querySelector('input[type="file"]');
-				var names = form.querySelector(".assistant-files");
-				if (!input) { return; }
-				function show() {
-					var list = [];
-					for (var i = 0; i < input.files.length; i++) { list.push(input.files[i].name); }
-					if (names) { names.textContent = list.join(", "); }
-				}
-				input.addEventListener("change", show);
-				form.addEventListener("dragover", function (e) { e.preventDefault(); form.classList.add("dragging"); });
-				form.addEventListener("dragleave", function () { form.classList.remove("dragging"); });
-				form.addEventListener("drop", function (e) {
-					e.preventDefault();
-					form.classList.remove("dragging");
-					if (e.dataTransfer && e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); }
-				});
-			});
-		})();
-	</script>
-}
-
 // assistantAttachments : les cartes des fichiers joints d'une question.
 templ assistantAttachments(att []AssistantAttachment) {
 	if len(att) > 0 {
@@ -598,7 +569,7 @@ templ assistantSchedules(v AssistantView) {
 								}
 							</button>
 						</form>
-						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/delete") } onsubmit="return confirm('Supprimer cette consigne ? Sa conversation est gardée.')">
+						<form method="post" action={ templ.SafeURL("/assistant/schedules/" + sc.ID + "/delete") } data-confirm="Supprimer cette consigne ? Sa conversation est gardée.">
 							<button type="submit" class="button-ghost" title="Supprimer la consigne">✕</button>
 						</form>
 					</li>
@@ -766,7 +737,7 @@ templ assistantPreferences(v AssistantView) {
 							<button type="submit" class="button">Enregistrer</button>
 						</form>
 						<span class="muted">{ p.When }</span>
-						<form method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/delete") } onsubmit="return confirm('Supprimer cette préférence ?')">
+						<form method="post" action={ templ.SafeURL("/assistant/preferences/" + p.ID + "/delete") } data-confirm="Supprimer cette préférence ?">
 							<button type="submit" class="button-ghost" title="Supprimer la préférence">✕</button>
 						</form>
 					</li>
@@ -856,7 +827,6 @@ templ assistantNewForm(v AssistantView) {
 			</span>
 		</div>
 	</form>
-	@assistantDropScript()
 }
 
 // AssistantPage : l'onglet Discussion — la dernière conversation, à
@@ -933,7 +903,7 @@ templ AssistantSettingsPage(v AssistantView) {
 									<span class="chip">réponse en cours…</span>
 								}
 								<span class="muted">{ c.When }</span>
-								<form method="post" action={ templ.SafeURL("/assistant/" + c.ID + "/delete") } onsubmit="return confirm('Supprimer cette conversation ?')">
+								<form method="post" action={ templ.SafeURL("/assistant/" + c.ID + "/delete") } data-confirm="Supprimer cette conversation ?">
 									<button type="submit" class="button-ghost" title="Supprimer la conversation">✕</button>
 								</form>
 							</li>
@@ -1053,7 +1023,6 @@ templ AssistantThreadFragment(t AssistantThread) {
 					</span>
 				</div>
 			</form>
-			@assistantDropScript()
 		}
 	</div>
 }

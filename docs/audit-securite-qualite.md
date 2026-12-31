@@ -164,8 +164,19 @@ chaque réponse ; les CSP propres aux aperçus (`sandboxCSP`,
 `previewUnavailable`) reprennent `frame-ancestors 'self'`, et le proxy des
 caméras retire les en-têtes de go2rtc. Norme
 `TestEveryGETRoute_SetsSecurityHeaders` (`chi.Walk`) ; les aperçus restent
-encadrables par Jarvis (`TestPreviews_StillFramableBySelf`). La CSP
-complète (`script-src 'self'`) reste à faire : point 16 du plan.
+encadrables par Jarvis (`TestPreviews_StillFramableBySelf`).
+**Correction (point 16, CSP complète)** : `SecurityHeaders` pose
+`webguard.PageCSP` (`default-src 'self'`, `script-src 'self'` sans
+`'unsafe-inline'` ni `'unsafe-eval'`, `base-uri 'self'`, `frame-ancestors
+'self'`) ; tous les scripts et gestionnaires `on…=` inline sont sortis dans
+`cmd/jarvisapp/static/app.js` (délégation sur `document`, attributs
+`data-action`/`data-confirm`/`data-autosubmit`/`data-fallback`…,
+`htmx.onLoad`), `allowEval` et `allowScriptTags` d'htmx sont coupés, et le
+`templ.Raw` d'`upload.templ` a disparu. Normes
+`TestTemplates_NoInlineScriptOrHandler` (gabarits) et
+`TestRenderedPages_NoInlineScriptOrHandler` (toutes les pages rendues).
+Restent admis : les styles inline (`style-src 'unsafe-inline'`). Le PDF
+servi à la visionneuse du navigateur ne porte que `frame-ancestors 'self'`.
 
 ### SEC-03 — Le CLI de Claude hérite de tout l'environnement de l'application (corrigé)
 **Gravité** : haute
@@ -763,7 +774,7 @@ validés.
 | `cmd/jarvisapp/templates/code.go:51` | code Go coloré | jetons échappés un à un (`internal/highlight`) |
 | `cmd/jarvisapp/templates/diff.go:58` | diff d'un commit ou d'un ticket | lignes échappées, testé avec un `<script>` (jalon 28) |
 | `cmd/jarvisapp/templates/architecture.templ:170` | SVG de l'infrastructure | produit par Jarvis, textes échappés |
-| `cmd/jarvisapp/templates/upload.templ:80` | script de l'import de dossier | constante du code |
+| `cmd/jarvisapp/templates/upload.templ:80` | script de l'import de dossier | constante du code — retiré au point 16 (CSP complète) : le script est dans `static/app.js` |
 
 ### C. Fichiers sensibles et permissions
 

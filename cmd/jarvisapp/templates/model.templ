@@ -115,7 +115,7 @@ templ ModelPage(v ModelPageView) {
 			<form class="model-toolbar" method="get" action="/admin/model">
 				<label class="inline">
 					Type
-					<select name="t" onchange="this.form.submit()">
+					<select name="t" data-autosubmit>
 						for _, g := range v.Types {
 							<optgroup label={ g.Label }>
 								for _, o := range g.Options {
@@ -127,20 +127,20 @@ templ ModelPage(v ModelPageView) {
 				</label>
 				<label class="inline">
 					Profondeur
-					<select name="depth" onchange="this.form.submit()">
+					<select name="depth" data-autosubmit>
 						for _, d := range []int{1, 2, 3} {
 							<option value={ fmt.Sprint(d) } selected?={ d == v.Depth }>{ fmt.Sprint(d) }</option>
 						}
 					</select>
 				</label>
 				<label class="inline checkbox">
-					<input type="checkbox" name="impl" value="1" checked?={ v.Implements } onchange="this.form.submit()"/>
+					<input type="checkbox" name="impl" value="1" checked?={ v.Implements } data-autosubmit/>
 					Interfaces implémentées
 				</label>
 				<div class="zoom-controls">
-					<button type="button" onclick="diagramZoom(1/1.25)" title="Zoom avant">+</button>
-					<button type="button" onclick="diagramZoom(1.25)" title="Zoom arrière">−</button>
-					<button type="button" onclick="diagramFit()" title="Tout afficher">Ajuster</button>
+					<button type="button" data-action="diagram-zoom-in" title="Zoom avant">+</button>
+					<button type="button" data-action="diagram-zoom-out" title="Zoom arrière">−</button>
+					<button type="button" data-action="diagram-fit" title="Tout afficher">Ajuster</button>
 				</div>
 				<div class="legend">
 					<span><svg width="34" height="10"><line x1="0" y1="5" x2="26" y2="5" class="dedge dedge-field" marker-end="url(#arrow)"></line></svg>contient</span>
@@ -159,44 +159,7 @@ templ ModelPage(v ModelPageView) {
 				</aside>
 			</div>
 		</main>
-		<script>
-			(function () {
-				var svg = document.querySelector("#diagram-viewport svg");
-				if (!svg) return;
-				var full = svg.getAttribute("viewBox").split(" ").map(Number);
-				var vb = full.slice();
-				function apply() { svg.setAttribute("viewBox", vb.join(" ")); }
-				function zoomAt(f, cx, cy) {
-					vb[0] = cx - (cx - vb[0]) * f; vb[1] = cy - (cy - vb[1]) * f;
-					vb[2] *= f; vb[3] *= f; apply();
-				}
-				function toSvg(e) {
-					var r = svg.getBoundingClientRect();
-					var s = Math.max(vb[2] / r.width, vb[3] / r.height);
-					var ox = (r.width * s - vb[2]) / 2, oy = (r.height * s - vb[3]) / 2;
-					return [vb[0] - ox + (e.clientX - r.left) * s, vb[1] - oy + (e.clientY - r.top) * s, s];
-				}
-				window.diagramZoom = function (f) { zoomAt(f, vb[0] + vb[2] / 2, vb[1] + vb[3] / 2); };
-				window.diagramFit = function () { vb = full.slice(); apply(); };
-				svg.addEventListener("wheel", function (e) {
-					e.preventDefault();
-					var p = toSvg(e);
-					zoomAt(e.deltaY > 0 ? 1.1 : 1 / 1.1, p[0], p[1]);
-				}, { passive: false });
-				var drag = null, moved = false;
-				svg.addEventListener("mousedown", function (e) { drag = toSvg(e); moved = false; });
-				window.addEventListener("mousemove", function (e) {
-					if (!drag) return;
-					var p = toSvg(e);
-					var dx = p[0] - drag[0], dy = p[1] - drag[1];
-					if (Math.abs(dx) + Math.abs(dy) > 2 * p[2]) moved = true;
-					if (moved) { vb[0] -= dx; vb[1] -= dy; apply(); }
-				});
-				window.addEventListener("mouseup", function () { drag = null; });
-				// Un glisser ne doit pas déclencher le lien de la boîte sous la souris.
-				svg.addEventListener("click", function (e) { if (moved) { e.preventDefault(); moved = false; } }, true);
-			})();
-		</script>
+		// Zoom et déplacement du diagramme : static/app.js.
 	}
 }
 

@@ -68,7 +68,7 @@ templ NotesPage(v NotesPageView) {
 					@noteItem(it, v)
 				}
 			</div>
-			@noteEditorScript()
+			// Barre d'outils et raccourcis de l'éditeur : static/app.js.
 		</div>
 	}
 }
@@ -110,7 +110,7 @@ templ noteItem(it NoteItemView, v NotesPageView) {
 						<form class="inline-form" method="post" action={ templ.SafeURL("/notes/" + it.ID + "/unarchive") }>
 							<button type="submit" class="button-ghost">Désarchiver</button>
 						</form>
-						<form class="inline-form" method="post" action={ templ.SafeURL("/notes/" + it.ID + "/delete") } onsubmit="return confirm('Supprimer définitivement cette note ? Ses tâches sont gardées.')">
+						<form class="inline-form" method="post" action={ templ.SafeURL("/notes/" + it.ID + "/delete") } data-confirm="Supprimer définitivement cette note ? Ses tâches sont gardées.">
 							<input type="hidden" name="back" value="/notes?archived=1"/>
 							<button type="submit" class="button-ghost" title="Supprimer la note">Supprimer</button>
 						</form>
@@ -156,7 +156,7 @@ templ noteEditor(it NoteItemView) {
 		<input class="note-title-input" type="text" name="title" value={ it.Title } aria-label="Titre de la note"/>
 		<div class="md-toolbar">
 			for _, t := range mdTools {
-				<button type="button" data-md={ t.Key } title={ t.Title } onmousedown="event.preventDefault()">{ t.Label }</button>
+				<button type="button" data-md={ t.Key } title={ t.Title }>{ t.Label }</button>
 			}
 		</div>
 		<textarea name="text" rows="8" class="mono" aria-label="Texte de la note" autofocus>{ it.Text }</textarea>
@@ -167,64 +167,6 @@ templ noteEditor(it NoteItemView) {
 		</div>
 	</form>
 	@noteMeta(it)
-}
-
-// noteEditorScript : la barre d'outils et les raccourcis de l'éditeur.
-templ noteEditorScript() {
-	<script>
-		(function () {
-			if (window.jarvisNoteEditor) return;
-			window.jarvisNoteEditor = true;
-			var WRAP = { bold: ["**", "**"], italic: ["*", "*"], strike: ["~~", "~~"], code: ["`", "`"] };
-			var LINE = { h: "## ", ul: "- ", ol: "1. ", quote: "> ", caret: "^ " };
-			function grow(ta) { ta.style.height = "auto"; ta.style.height = (ta.scrollHeight + 4) + "px"; }
-			function apply(ta, kind) {
-				var s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
-				if (WRAP[kind]) {
-					var w = WRAP[kind];
-					ta.value = v.slice(0, s) + w[0] + v.slice(s, e) + w[1] + v.slice(e);
-					ta.selectionStart = s + w[0].length;
-					ta.selectionEnd = e + w[0].length;
-				} else if (LINE[kind]) {
-					var start = v.lastIndexOf("\n", s - 1) + 1;
-					ta.value = v.slice(0, start) + LINE[kind] + v.slice(start);
-					ta.selectionStart = ta.selectionEnd = s + LINE[kind].length;
-				}
-				grow(ta);
-				ta.focus();
-			}
-			document.addEventListener("click", function (ev) {
-				var btn = ev.target.closest("[data-md]");
-				if (!btn) return;
-				var form = btn.closest("form");
-				var ta = form && form.querySelector("textarea");
-				if (!ta) return;
-				ev.preventDefault();
-				apply(ta, btn.getAttribute("data-md"));
-			});
-			document.addEventListener("keydown", function (ev) {
-				var ta = ev.target;
-				if (!ta.matches || !ta.matches(".block-editor textarea")) return;
-				var mod = ev.metaKey || ev.ctrlKey;
-				if (mod && (ev.key === "b" || ev.key === "i")) {
-					ev.preventDefault();
-					apply(ta, ev.key === "b" ? "bold" : "italic");
-				} else if (mod && ev.key === "Enter") {
-					ev.preventDefault();
-					ta.form.requestSubmit();
-				} else if (ev.key === "Tab") {
-					ev.preventDefault();
-					var s = ta.selectionStart;
-					ta.value = ta.value.slice(0, s) + "  " + ta.value.slice(ta.selectionEnd);
-					ta.selectionStart = ta.selectionEnd = s + 2;
-				}
-			});
-			document.addEventListener("input", function (ev) {
-				if (ev.target.matches && ev.target.matches(".block-editor textarea")) grow(ev.target);
-			});
-			document.querySelectorAll(".block-editor textarea").forEach(grow);
-		})();
-	</script>
 }
 
 templ quickAddForm(noteID, docID, back string) {
@@ -293,7 +235,7 @@ templ taskRow(t TaskView, back string) {
 			<a class="chip" href={ templ.SafeURL("/emails/" + t.MailID) }>📧 { t.MailSubject }</a>
 		}
 		@ProjectsDisclosure("task", t.ID, back)
-		<form class="inline-form task-delete" method="post" action={ templ.SafeURL("/tasks/" + t.ID + "/delete") } onsubmit="return confirm('Supprimer cette tâche ?')">
+		<form class="inline-form task-delete" method="post" action={ templ.SafeURL("/tasks/" + t.ID + "/delete") } data-confirm="Supprimer cette tâche ?">
 			<input type="hidden" name="back" value={ back }/>
 			<button type="submit" class="button-ghost" title="Supprimer la tâche">✕</button>
 		</form>

@@ -237,7 +237,7 @@ templ DocumentsPage(v DocumentsView) {
 					if v.Assistant {
 						<a class="button" href={ templ.SafeURL(assistantHref(currentPath(v))) }>🤖 Demander à l'assistant</a>
 						if v.Folders {
-							<form class="inline-form" method="post" action="/documents/sort" data-confirm={ SortConfirm(currentPath(v)) } onsubmit="return confirm(this.dataset.confirm)">
+							<form class="inline-form" method="post" action="/documents/sort" data-confirm={ SortConfirm(currentPath(v)) }>
 								<input type="hidden" name="folder" value={ v.FolderID }/>
 								<button type="submit" class="button">🧹 Trier avec l'assistant</button>
 							</form>
@@ -474,7 +474,7 @@ templ documentCard(d DocumentRow, deletable bool) {
 	<a class="doc-card" href={ templ.SafeURL("/documents/" + d.ID) }>
 		<div class="doc-thumb">
 			if d.HasThumbnail {
-				<img src={ "/documents/" + d.ID + "/thumbnail" } alt={ "Aperçu de " + d.Filename } loading="lazy" onerror="this.hidden=true;this.nextElementSibling.hidden=false"/>
+				<img src={ "/documents/" + d.ID + "/thumbnail" } alt={ "Aperçu de " + d.Filename } loading="lazy" data-fallback/>
 			}
 			<div class="doc-icon" hidden?={ d.HasThumbnail }>{ familyIcon(d.Family) }</div>
 			if d.Ext != "" {
@@ -508,7 +508,7 @@ templ documentCard(d DocumentRow, deletable bool) {
 				title="Supprimer"
 				hx-delete={ "/documents/" + d.ID }
 				hx-confirm={ "Supprimer définitivement " + d.Filename + " ?" }
-				onclick="event.preventDefault()"
+				data-action="prevent-default"
 			>🗑</button>
 		}
 	</a>

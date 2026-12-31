@@ -44,18 +44,8 @@ templ ArchitecturePage(v ArchitectureView) {
 				@commitsTab(v)
 			</div>
 		</div>
-		<script>
-			// L'onglet courant survit au rechargement automatique (ancre d'URL).
-			(function () {
-				var root = document.querySelector(".arch-page");
-				root.addEventListener("click", function (e) {
-					var tab = e.target.closest("[data-tab]");
-					if (tab) history.replaceState(null, "", "#" + tab.getAttribute("data-tab"));
-				});
-				var initial = location.hash && root.querySelector('[data-tab="' + location.hash.slice(1) + '"]');
-				if (initial) initial.click();
-			})();
-		</script>
+		// L'onglet courant survit au rechargement automatique (ancre d'URL) :
+		// static/app.js.
 	}
 }
 

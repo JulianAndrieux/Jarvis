@@ -23,26 +23,7 @@ templ QuickOpen() {
 		<div id="quick-results"></div>
 		<p class="muted quick-open-help">Entrée : demander · Échap : fermer · <a href="/shortcuts">Raccourcis</a></p>
 	</dialog>
-	<script>
-		function jarvisQuickOpen() {
-			var d = document.getElementById("quick-open");
-			if (!d || d.open) return;
-			d.showModal();
-			var i = document.getElementById("quick-open-input");
-			i.focus();
-			i.select();
-		}
-		// !e.altKey : AltGr+K (clavier AZERTY sous Linux) se signale comme Ctrl+Alt.
-		document.addEventListener("keydown", function (e) {
-			if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key && e.key.toLowerCase() === "k") {
-				e.preventDefault();
-				jarvisQuickOpen();
-			}
-		});
-		document.getElementById("quick-open").addEventListener("click", function (e) {
-			if (e.target === this) this.close();
-		});
-	</script>
+	// Ctrl+K / ⌘K, ouverture et fermeture : static/app.js (audit SEC-02).
 }
 
 // QuickResults : le fragment de résultats de la recherche globale.

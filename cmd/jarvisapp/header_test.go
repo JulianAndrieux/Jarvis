@@ -122,12 +122,20 @@ func TestSpaces_UserRailCSS(t *testing.T) {
 func TestSpaces_RailCollapsePreference(t *testing.T) {
 	body := page(t, spacesServer(t), "/notes")
 	for _, want := range []string{
-		`localStorage.setItem("jarvis.railCollapsed"`, `localStorage.getItem("jarvis.railCollapsed")`,
-		`toggle("rail-collapsed")`, `html.rail-collapsed .app-rail {`, `html.nav-open .app-rail {`,
-		`<div class="rail-backdrop" onclick="jarvisToggleNav()"></div>`,
+		`html.rail-collapsed .app-rail {`, `html.nav-open .app-rail {`,
+		`<div class="rail-backdrop" data-action="toggle-nav"></div>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rail collapse / drawer: %s missing", want)
+		}
+	}
+	js := appJS(t)
+	for _, want := range []string{
+		`localStorage.setItem("jarvis.railCollapsed"`, `localStorage.getItem("jarvis.railCollapsed")`,
+		`toggle("rail-collapsed")`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("rail collapse: %s missing from app.js", want)
 		}
 	}
 }

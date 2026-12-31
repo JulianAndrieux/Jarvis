@@ -4,13 +4,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
 func assertFour(t *testing.T, label string, h http.Header) {
 	t.Helper()
 	want := map[string]string{
-		"Content-Security-Policy": "frame-ancestors 'self'",
+		"Content-Security-Policy": PageCSP,
 		"X-Frame-Options":         "SAMEORIGIN",
 		"X-Content-Type-Options":  "nosniff",
 		"Referrer-Policy":         "same-origin",
@@ -57,6 +58,54 @@ func TestSecurityHeaders_HandlerCanTightenCSP(t *testing.T) {
 	}
 	if rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Error("X-Frame-Options perdu")
+	}
+}
+
+// directives découpe une CSP en directive → valeurs.
+func directives(csp string) map[string][]string {
+	out := map[string][]string{}
+	for _, part := range strings.Split(csp, ";") {
+		f := strings.Fields(part)
+		if len(f) == 0 {
+			continue
+		}
+		out[f[0]] = f[1:]
+	}
+	return out
+}
+
+// Audit SEC-02, CSP complète : aucun script inline ni eval, rien d'ailleurs.
+func TestPageCSP_ForbidsInlineAndEval(t *testing.T) {
+	d := directives(PageCSP)
+	if got := strings.Join(d["default-src"], " "); got != "'self'" {
+		t.Errorf("default-src = %q, veut 'self'", got)
+	}
+	if got := strings.Join(d["script-src"], " "); got != "'self'" {
+		t.Errorf("script-src = %q, veut exactement 'self'", got)
+	}
+	if v, ok := d["object-src"]; ok {
+		if got := strings.Join(v, " "); got != "'none'" && got != "'self'" {
+			t.Errorf("object-src = %q", got)
+		}
+	}
+	if got := strings.Join(d["base-uri"], " "); got != "'self'" {
+		t.Errorf("base-uri = %q, veut 'self'", got)
+	}
+	if !strings.Contains(PageCSP, FrameAncestors) {
+		t.Errorf("PageCSP sans %q", FrameAncestors)
+	}
+	for k, v := range d {
+		for _, x := range v {
+			if x == "*" || x == "http:" || x == "https:" || x == "blob:" || x == "'unsafe-eval'" {
+				t.Errorf("%s autorise %q", k, x)
+			}
+			if k != "style-src" && x == "'unsafe-inline'" {
+				t.Errorf("%s autorise 'unsafe-inline' (styles seulement)", k)
+			}
+			if strings.HasPrefix(x, "'nonce-") || strings.HasPrefix(x, "'sha") {
+				t.Errorf("%s : %q — aucun script inline, même signé", k, x)
+			}
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
+	"github.com/JulianAndrieux/Jarvis/internal/webguard"
 )
 
 // Norme (audit SEC-02, clickjacking) : chaque réponse — page, fichier
@@ -47,6 +48,39 @@ func assertSecurityHeaders(t *testing.T, label string, h http.Header) {
 	}
 }
 
+// assertScriptPolicy (audit SEC-02, CSP complète) : une réponse HTML
+// n'autorise aucun script inline ni eval — script-src 'self', ou
+// default-src 'none' sans script-src (aperçus en bac à sable).
+func assertScriptPolicy(t *testing.T, label string, h http.Header) {
+	t.Helper()
+	if !strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+		return
+	}
+	csps := h.Values("Content-Security-Policy")
+	if len(csps) == 0 {
+		t.Errorf("%s : page HTML sans CSP", label)
+	}
+	for _, csp := range csps {
+		dirs := map[string]string{}
+		for _, part := range strings.Split(csp, ";") {
+			f := strings.Fields(part)
+			if len(f) > 0 {
+				dirs[f[0]] = strings.Join(f[1:], " ")
+			}
+		}
+		script, hasScript := dirs["script-src"]
+		switch {
+		case hasScript:
+			if !strings.Contains(script, "'self'") || strings.Contains(script, "'unsafe-inline'") || strings.Contains(script, "'unsafe-eval'") {
+				t.Errorf("%s : script-src %q, veut 'self' sans unsafe-inline ni unsafe-eval", label, script)
+			}
+		case dirs["default-src"] == "'none'":
+		default:
+			t.Errorf("%s : CSP %q sans politique de script", label, csp)
+		}
+	}
+}
+
 func TestEveryGETRoute_SetsSecurityHeaders(t *testing.T) {
 	s, _ := newTestServer(t, &blockingRunner{})
 	mux, h := normFront(t, s)
@@ -71,6 +105,7 @@ func TestEveryGETRoute_SetsSecurityHeaders(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		assertSecurityHeaders(t, "GET "+route, rec.Header())
+		assertScriptPolicy(t, "GET "+route, rec.Header())
 		checked++
 		return nil
 	})
@@ -134,6 +169,9 @@ func TestPreviews_StillFramableBySelf(t *testing.T) {
 		t.Fatalf("/pdf : code %d", rec.Code)
 	}
 	assertSecurityHeaders(t, "/pdf", rec.Header())
+	if v := rec.Header().Values("Content-Security-Policy"); len(v) != 1 || v[0] != webguard.FrameAncestors {
+		t.Errorf("/pdf : CSP = %q, veut %q seule (visionneuse PDF du navigateur)", v, webguard.FrameAncestors)
+	}
 
 	rec = serve("/documents/c1/view")
 	if rec.Code != http.StatusOK {

@@ -135,6 +135,10 @@ func (s *Server) handleDocumentPDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")
+	// La visionneuse PDF du navigateur n'est pas une page de Jarvis : une
+	// CSP restrictive peut l'empêcher de s'afficher. Seule l'interdiction
+	// d'encadrement par un autre site reste (audit SEC-02).
+	w.Header().Set("Content-Security-Policy", webguard.FrameAncestors)
 	w.Header().Set("Content-Disposition", contentDisposition("inline", strings.TrimSuffix(job.Filename, fileExt(job.Filename))+".pdf"))
 	w.Write(data)
 }

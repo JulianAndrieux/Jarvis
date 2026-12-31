@@ -93,7 +93,7 @@ templ ClassesPage(packages []PackageSummary, selected *TypeDetailView) {
 	@Layout("Jarvis — classes", "classes") {
 		<main class="two-pane">
 			<div class="sidebar">
-				<input type="text" class="sidebar-filter" placeholder="Filtrer les types…" oninput="filterTypes(this.value)"/>
+				<input type="text" class="sidebar-filter" placeholder="Filtrer les types…" data-filter-types/>
 				for _, pkg := range packages {
 					<details class="pkg-group" open>
 						<summary>{ pkg.Label }</summary>
@@ -112,20 +112,6 @@ templ ClassesPage(packages []PackageSummary, selected *TypeDetailView) {
 						}
 					</details>
 				}
-				<script>
-					function filterTypes(q) {
-						q = q.toLowerCase();
-						document.querySelectorAll(".sidebar .pkg-group").forEach(function (g) {
-							var any = false;
-							g.querySelectorAll(".type-link").forEach(function (a) {
-								var ok = a.dataset.name.toLowerCase().indexOf(q) >= 0;
-								a.style.display = ok ? "" : "none";
-								any = any || ok;
-							});
-							g.style.display = any ? "" : "none";
-						});
-					}
-				</script>
 			</div>
 			<div class="detail" id="detail">
 				if selected != nil {

@@ -235,7 +235,9 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
 
 - Publiques : `/login`, `/auth/google`, `/auth/callback`, `/auth/local`,
   `/logout` (POST), `/health`, `/manifest.webmanifest`, `/app-icon/…`,
-  `/static/…`.
+  `/static/…` (htmx, `app.js` — tout le JavaScript des pages, aucune page
+  n'a de script inline : CSP `script-src 'self'`, audit SEC-02 —,
+  `notifications.js`).
 - Tableau de bord : `/`, `/dashboard/stats` ; Importer : `/import`,
   `POST /jobs`, `/jobs/{id}` ; API : `POST /api/documents/import`.
 - Documents : `/documents`, `/documents/{id}` (+ `pdf`, `original`,

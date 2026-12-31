@@ -186,3 +186,19 @@ blanc et conversion réussissent.
 permis ; en cas d'échec, `--sandbox=off` rétablit le comportement d'avant.
 Point à surveiller : Claude Code qui écrit ailleurs que `~/.claude`,
 `~/.claude.json` ou la copie de travail.
+
+### REC-21 — CSP complète : pages sans violation
+**Geste** : dans Chrome et Safari (iPhone compris), console ouverte, ouvrir
+Accueil, Documents (fiche d'un PDF, aperçu d'un CSV, miniature en erreur),
+Importer (un dossier entier), Notes (barre Markdown, ⌘/Ctrl+↵), Assistant
+(glisser-déposer d'un fichier), Caméras (direct), Admin › Modèle (zoom,
+déplacement, sélecteurs), Classes (filtre), Architecture (onglet gardé au
+rechargement), Ctrl+K, ☰ et ◫, puis supprimer une tâche (confirmation).
+**Attendu** : aucune violation de Content-Security-Policy dans la console ;
+chaque action fonctionne ; le PDF s'affiche dans son cadre ; la
+confirmation s'affiche, et « Annuler » ne supprime rien.
+**Dernière vérification** : jamais
+**Notes** : seuls le balisage et le câblage sont testés en Go. Si le direct
+des caméras signale une violation `media-src` (blob:), l'ajouter à
+`webguard.PageCSP`. Le favori « Envoyer à Jarvis » cliqué sur une page de
+Jarvis est bloqué (attendu : il sert sur les autres sites).

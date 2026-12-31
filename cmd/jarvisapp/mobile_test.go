@@ -114,7 +114,7 @@ func TestMobileTabs_MoreOpensFullNav(t *testing.T) {
 		t.Errorf("sur Tickets, « Plus » est l'onglet actif : %s", tag)
 	}
 	// Ticket « Améliorer l'ergonomie » : « Plus » ouvre le rail en tiroir.
-	if !strings.Contains(tag, `onclick="jarvisToggleNav(); return false;"`) {
+	if !strings.Contains(tag, `data-action="toggle-nav"`) {
 		t.Errorf("« Plus » doit ouvrir le rail des sections : %s", tag)
 	}
 }
@@ -203,11 +203,17 @@ func TestMobileTabs_CSSOnlyOnSmallScreens(t *testing.T) {
 func TestLayout_SidebarDrawerMarkup(t *testing.T) {
 	body := page(t, spacesServer(t), "/notes")
 	for _, want := range []string{
-		`<div class="sidebar-backdrop" onclick="jarvisToggleSidebar()"></div>`,
-		`sidebar-open`, `matchMedia("(max-width: 1000px)")`, `html.sidebar-open .sidebar {`,
+		`<div class="sidebar-backdrop" data-action="toggle-sidebar"></div>`,
+		`html.sidebar-open .sidebar {`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("tiroir de la barre latérale : %s absent", want)
+		}
+	}
+	js := appJS(t)
+	for _, want := range []string{`sidebar-open`, `matchMedia("(max-width: 1000px)")`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("tiroir de la barre latérale : %s absent de app.js", want)
 		}
 	}
 	if strings.Contains(body, "@media (max-width: 1000px) { .sidebar { display: none; } }") {
@@ -216,9 +222,9 @@ func TestLayout_SidebarDrawerMarkup(t *testing.T) {
 }
 
 func TestLayout_SidebarHiddenPreferenceUnchanged(t *testing.T) {
-	body := page(t, spacesServer(t), "/notes")
+	js := appJS(t)
 	for _, want := range []string{`localStorage.setItem("jarvis.sidebarHidden"`, `localStorage.getItem("jarvis.sidebarHidden")`, `toggle("sidebar-hidden")`} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(js, want) {
 			t.Errorf("préférence du bureau : %s absent", want)
 		}
 	}

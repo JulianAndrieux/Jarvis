@@ -44,44 +44,7 @@ templ CamerasPage(v CamerasView) {
 				</div>
 			}
 		</div>
-		<script>
-			(function () {
-				var tiles = Array.prototype.slice.call(document.querySelectorAll(".cam"));
-				// Safari lit le direct en HLS, les autres en MP4 continu.
-				var apple = /^Apple/.test(navigator.vendor || "");
-				function load(t, file) {
-					var v = t.querySelector("video");
-					t.querySelector(".cam-state").textContent = "Chargement…";
-					v.src = "/cameras/" + t.dataset.cam + "/" + file;
-					var p = v.play();
-					if (p) { p.catch(function () {}); }
-				}
-				function still(t) {
-					t.classList.remove("live");
-					t.querySelector("button").textContent = "Voir en direct";
-					load(t, "frame.mp4");
-				}
-				function live(t) {
-					tiles.forEach(function (o) { if (o !== t && o.classList.contains("live")) { still(o); } });
-					t.classList.add("live");
-					t.querySelector("button").textContent = "Arrêter";
-					load(t, apple ? "stream.m3u8" : "stream.mp4");
-				}
-				tiles.forEach(function (t) {
-					var v = t.querySelector("video"), state = t.querySelector(".cam-state");
-					v.addEventListener("loadeddata", function () { state.textContent = ""; });
-					v.addEventListener("error", function () { state.textContent = "Caméra indisponible"; });
-					t.querySelector("button").addEventListener("click", function () {
-						if (t.classList.contains("live")) { still(t); } else { live(t); }
-					});
-					still(t);
-				});
-				// Onglet caché : le direct s'arrête.
-				document.addEventListener("visibilitychange", function () {
-					if (document.hidden) { tiles.forEach(function (t) { if (t.classList.contains("live")) { still(t); } }); }
-				});
-			})();
-		</script>
+		// Image fixe, direct et arrêt : static/app.js.
 		</div>
 	}
 }

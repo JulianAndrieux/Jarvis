@@ -12,7 +12,7 @@ templ Sidebar(v SidebarView) {
 			<section class="side-block side-envs">
 				<form method="post" action="/env/switch">
 					<label for="env-switch">Environnement</label>
-					<select id="env-switch" name="env" onchange="this.form.submit()">
+					<select id="env-switch" name="env" data-autosubmit>
 						for _, e := range v.Envs {
 							<option value={ e.ID } selected?={ e.ID == v.CurrentEnv }>{ e.Name }</option>
 						}

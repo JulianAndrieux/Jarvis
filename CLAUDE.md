@@ -5180,6 +5180,51 @@ décisions : `docs/plan-multi-environnement.md`.
     -tags=sandbox ./internal/sandbox/ ./internal/workspace/`), dont la suite
     complète et le vrai CLI de Claude sous bac à sable.
 
+- **Ticket « Audit 16 — CSP complète (scripts inline sortis) [SEC-02] » :
+  fait, testé sans navigateur.** Un script injecté dans une page (texte de
+  tiers mal échappé) pouvait encore s'exécuter : seule `frame-ancestors`
+  était posée.
+  - **Politique** : `webguard.PageCSP`, posée par `SecurityHeaders` sur
+    tout — `default-src 'self'; script-src 'self'; style-src 'self'
+    'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'
+    data:; connect-src 'self'; base-uri 'self'; frame-ancestors 'self'`. Ni
+    `object-src` (visionneuse PDF) ni `form-action` (redirection de la
+    connexion vers Google). Le PDF servi inline (`/documents/{id}/pdf`) ne
+    porte que `frame-ancestors 'self'` ; les aperçus en bac à sable gardent
+    `default-src 'none'`.
+  - **`cmd/jarvisapp/static/app.js`** (nouveau), chargé dans le `<head>`
+    sans `defer`, juste après htmx : tout le JavaScript des pages (rail,
+    barre latérale, Ctrl+K, onglets, éditeur de notes, diagramme, filtre
+    des classes, glisser-déposer de l'assistant, import de dossier,
+    caméras). Conventions : délégation sur `document` —
+    `data-action="toggle-nav|toggle-sidebar|quick-open|diagram-zoom-in|
+    diagram-zoom-out|diagram-fit|prevent-default"`, `data-confirm` (en
+    capture, avant htmx), `data-autosubmit`, `data-fallback` (miniature en
+    erreur, écouteur capturant), `data-filter-types`, `data-md`,
+    `data-file-label`, `data-dir-paths` — et `htmx.onLoad` (chargement et
+    chaque échange, marqueurs idempotents) pour ce qui s'initialise par
+    page. **Règle : un nouveau comportement JS va dans `app.js`, jamais
+    inline.**
+  - **htmx** : `<meta name="htmx-config">` coupe `allowEval` et
+    `allowScriptTags` (aucun `hx-on`, `js:` ni filtre d'évènement utilisé).
+  - Le `templ.Raw` d'`upload.templ` a disparu (`allowedTemplRaw` : cinq
+    fichiers, six usages).
+  - **Normes** (`cmd/jarvisapp/csp_norm_test.go`) :
+    `TestTemplates_NoInlineScriptOrHandler` (gabarits et `.go` écrits à la
+    main : `<script` seulement avec `src="/static/…"`, aucun `on…=`),
+    `TestRenderedPages_NoInlineScriptOrHandler` (toutes les routes GET
+    rendues, fiches de documents comprises), chargement d'`app.js` et
+    configuration d'htmx, `app.js` sans `eval`/`fetch`/`innerHTML`, chaque
+    crochet des gabarits lu par `app.js`, confirmations gardées ; et la
+    politique de script vérifiée sur chaque route GET HTML
+    (`TestEveryGETRoute_SetsSecurityHeaders`).
+  - **Limites** : styles inline encore admis ; le favori « Envoyer à
+    Jarvis » cliqué sur une page de Jarvis est bloqué (il sert sur les
+    autres sites) ; le comportement du JavaScript n'est vérifié par aucun
+    navigateur — **REC-21** (console sans violation, chaque action, PDF dans
+    son cadre, direct des caméras : `blob:` à ajouter à `media-src` s'il est
+    refusé).
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).
