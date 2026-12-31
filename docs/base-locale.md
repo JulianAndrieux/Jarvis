@@ -8,6 +8,8 @@ vers un service cloud.
 
 Tant que `MONGO_LOCAL_URI` est vide, rien ne change : Atlas seul, comme avant.
 
+Recette : `docs/recette.md`, REC-02 et REC-03.
+
 ## 1. Installer mongod en replica set à un nœud (WSL2 / systemd)
 
 Les change streams exigent un replica set. Un seul nœud suffit.

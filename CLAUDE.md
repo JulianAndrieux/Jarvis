@@ -5096,13 +5096,43 @@ décisions : `docs/plan-multi-environnement.md`.
     vérifiés par `go vet -tags=integration` seulement), à repasser :
     `go test -tags=integration ./internal/webapp/`.
 
-**Reste à valider en conditions réelles** (impossible depuis
-l'environnement de développement de ce chantier) : les contrats Mongo
-contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
-passent ; les trois tests des jobs en échec sont corrigés (Audit 13) mais
-à repasser —, le flux Google avec
-un vrai client OAuth et un navigateur, un parcours à deux comptes, et
-l'import d'un dossier entier depuis un vrai navigateur (`webkitdirectory`).
+- **Ticket « Audit 14 — Liste de recette [QUA-05] » : fait (document et
+  norme ; aucune vérification réelle faite).** Plusieurs fonctions n'étaient
+  validées que par des fakes, et la liste de ce qui restait à vérifier était
+  éparpillée dans ce fichier.
+  - **`docs/recette.md`** : 19 points (`### REC-NN — titre`), chacun avec
+    **Geste** (commande ou geste), **Attendu**, **Dernière vérification**
+    (`jamais` ou `AAAA-MM-JJ`) et des **Notes** facultatives. Thèmes :
+    contrats Mongo sur Atlas, réplication et repli de la base locale,
+    sauvegarde et restauration, quota Atlas, connexion Google à deux
+    comptes, vrai CLI de Claude, message réel de limite d'usage, assistant
+    avec les modèles locaux, glisser-déposer et `webkitdirectory`,
+    brouillons sur Gmail, iPhone par Tailscale Serve, LibreOffice, agenda,
+    notifications, sources des marchés (GDELT), arrêt propre et
+    déploiement, supervision, `make vuln`/`make lint`, Ctrl+K et favori.
+    **Toutes les dates sont à `jamais`** : CLAUDE.md ne donne aucune date
+    sûre, et l'environnement de développement n'a ni secret ni appareil ;
+    ce qui est déjà passé sans date est dit dans les notes. Aucun secret,
+    aucune adresse ni URI dans ce document, qui est poussé sur GitHub.
+  - **Norme `internal/projectinfo/recette_norm_test.go`** : sections
+    exigées ; au moins 12 points, identifiants croissants, les trois
+    lignes présentes, date valide et pas dans le futur ; chaque paquet cité
+    par `go test -tags=X ./…/` existe et a encore un test `//go:build X`
+    (sinon « commande périmée ») ; chaque thème du constat QUA-05 dans un
+    titre. Mutations vues rouges à la main : « Gmail » retiré d'un titre,
+    `./internal/backupx/`, date `2027-12-31`.
+  - **Règle** : dater un point quand on le vérifie (un échec aussi, avec
+    sa raison), ne jamais renuméroter, ajouter à la fin.
+  - **Limite** : la norme garantit la forme et des commandes non périmées,
+    pas que la recette ait été faite — QUA-05 est « corrigé » au sens de
+    sa recommandation. Une contrainte de build composée
+    (`//go:build a && b`) n'est pas lue par la norme (aucune aujourd'hui).
+  - Renvois depuis `docs/iphone.md` (REC-11), `docs/base-locale.md`
+    (REC-02, REC-03) et le document d'architecture.
+
+**Reste à valider en conditions réelles** : voir `docs/recette.md` (points
+à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
+Audit 13 mais à repasser (REC-01).
 
 ## Atelier de code (cmd/codebrowser) — travail parallèle, outil de développement
 

@@ -67,6 +67,8 @@ y est noté avec l'hôte demandé.
 
 ## Limites
 
+Recette : `docs/recette.md`, REC-11.
+
 - La machine doit être allumée et Tailscale actif sur les deux appareils.
 - Pas de mode hors ligne : aucune page n'est mise en cache sur le téléphone
   (elles contiennent des données privées).

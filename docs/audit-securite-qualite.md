@@ -96,7 +96,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
-| QUA-05 | Validations réelles manquantes | moyenne | M | 2 |
+| QUA-05 | Validations réelles manquantes (corrigé) | moyenne | M | 2 |
 | QUA-06 | CLAUDE.md surdimensionné | faible | M | 3 |
 | QUA-07 | Pas d'analyse statique au-delà de `go vet` (corrigé) | faible | S | 2 |
 | QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
@@ -542,9 +542,9 @@ plusieurs `MongoStore`). Un test jamais vu rouge peut ne rien tester.
 **Recommandation** : sur ces tests, un essai de mutation manuel (casser
 la ligne testée, constater l'échec), noté dans CLAUDE.md. Effort M.
 
-### QUA-05 — Validations réelles manquantes
+### QUA-05 — Validations réelles manquantes (corrigé)
 **Gravité** : moyenne
-**Emplacement** : `CLAUDE.md`, `docs/iphone.md`, `docs/base-locale.md`
+**Emplacement** : `CLAUDE.md`, `docs/iphone.md`, `docs/base-locale.md`, `docs/recette.md`
 **Constat** : plusieurs fonctions ne sont validées que par des fakes :
 contrats Mongo de certains stores sur Atlas, flux Google réel, quota
 Atlas, message réel de limite d'usage, assistant avec les modèles
@@ -553,6 +553,14 @@ Gmail, réplication et sauvegarde réelles, iPhone par Tailscale Serve.
 **Recommandation** : une liste de recette (`docs/recette.md`) avec, pour
 chaque point, la commande ou le geste, le résultat attendu et la date de
 la dernière vérification. Effort M.
+**Correction** : `docs/recette.md` liste 19 points (geste ou commande,
+résultat attendu, date de dernière vérification — `jamais` tant qu'aucune
+n'a été faite, l'environnement de développement n'ayant ni secrets ni
+appareils), gardée par la norme `internal/projectinfo/recette_norm_test.go`
+(forme des points, dates valides et pas dans le futur, commandes
+`go test -tags` qui visent des paquets ayant ce tag, chaque thème de ce
+constat couvert) ; les vérifications elles-mêmes restent à faire sur la
+machine.
 
 ### QUA-06 — CLAUDE.md surdimensionné
 **Gravité** : faible

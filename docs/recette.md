@@ -1,0 +1,170 @@
+# Liste de recette (validations réelles)
+
+Ce que les tests automatiques ne prouvent pas : les fonctions validées
+seulement par des fakes, ou qui demandent un secret, un appareil, un
+navigateur ou un service réel (constat QUA-05 de
+`docs/audit-securite-qualite.md`). Chaque point donne le geste ou la
+commande, le résultat attendu et la date de la dernière vérification.
+
+Gardé par la norme `internal/projectinfo/recette_norm_test.go` : forme des
+points, dates valides et pas dans le futur, commandes `go test -tags=…`
+qui visent des paquets ayant encore des tests sous ce tag, chaque thème du
+constat QUA-05 couvert. La norme ne dit pas que la recette a été faite :
+seules les dates le disent.
+
+**Ni secret, ni adresse, ni URI dans ce document** (il est poussé sur
+GitHub) : `MONGO_URI` et `MONGO_LOCAL_URI` s'écrivent en variables, jamais
+en valeur.
+
+## Comment s'en servir
+
+- Après une vérification, remplacer `jamais` par la date du jour
+  (`AAAA-MM-JJ`) et, au besoin, compléter **Notes**.
+- Un échec se note aussi : la date, et la raison dans **Notes** ; puis un
+  ticket pour le corriger.
+- Ne jamais renuméroter un point ; en ajouter seulement à la fin.
+- Les points sous `-tags=claude` appellent le vrai CLI de Claude : payants.
+- Les commandes se lancent à la racine du dépôt, sur la machine (pas dans
+  une copie de travail de ticket : elle n'a ni secret ni réseau).
+
+## Points de recette
+
+### REC-01 — Contrats Mongo des stores sur Atlas
+**Geste** : `MONGO_URI` exporté, `go test -tags=integration ./internal/webapp/ ./internal/notes/ ./internal/mail/ ./internal/tickets/ ./internal/agents/ ./internal/assistant/ ./internal/accounts/ ./internal/changes/ ./internal/trading/ ./internal/collect/ ./internal/projects/ ./internal/notify/ ./internal/sysmon/`
+**Attendu** : tout vert, `TestMongoStore_IsolationContract` des jobs compris
+(corrigé par le ticket Audit 13).
+**Dernière vérification** : jamais
+**Notes** : déjà passés sans date consignée (cf. CLAUDE.md) : dossiers,
+import en masse, brouillons, projets, préférences, notifications ; les
+trois tests des jobs sont à repasser.
+
+### REC-02 — Base locale : réplication vers Atlas et repli
+**Geste** : `MONGO_LOCAL_URI` et `MONGO_URI` exportés,
+`go test -tags=integration ./internal/dbsync/` ; puis, comme dans
+`docs/base-locale.md` : arrêter mongod, redémarrer Jarvis, relancer
+mongod, redémarrer Jarvis.
+**Attendu** : test vert ; repli noté dans `~/.jarvis/db-fallback.json`,
+Admin › Architecture affiche « Atlas (repli) » ; au retour, copie Atlas →
+local et marqueur retiré ; la réplique est à jour dans l'Admin.
+**Dernière vérification** : jamais
+
+### REC-03 — Sauvegarde du soir et restauration
+**Geste** : `go test -tags=integration ./internal/backup/` ; puis attendre
+22:00 (ou redémarrer après un créneau manqué) et restaurer l'archive dans
+une base à part avec `mongorestore` (`docs/base-locale.md`).
+**Attendu** : archive dans `~/.jarvis/backups`, une complète tous les 7
+jours ; restauration lisible ; envoi par `--backup-upload-cmd` réussi s'il
+est configuré.
+**Dernière vérification** : jamais
+
+### REC-04 — Quota Atlas plein pendant un import
+**Geste** : sur un cluster de test jetable rempli (ou au premier vrai
+dépassement), lancer un import en masse.
+**Attendu** : un seul message « Atlas plein », 507 côté API, pause de 15
+min, puis reprise des indexations d'elles-mêmes.
+**Dernière vérification** : jamais
+
+### REC-05 — Connexion Google réelle et parcours à deux comptes
+**Geste** : `~/.jarvis/oauth.json` en place ; se connecter par `/login` ;
+essayer le lien de secours du journal de démarrage ; inviter un second
+compte dans Admin › Environnements et se connecter avec.
+**Attendu** : session ouverte ; un compte non invité refusé ; données de
+chaque environnement cloisonnées (404 d'un environnement à l'autre).
+**Dernière vérification** : jamais
+
+### REC-06 — Vrai CLI de Claude (tickets, assistant)
+**Geste** : `go test -tags=claude ./internal/claudecode/` (payant).
+**Attendu** : vert : tâche créée par l'outil de Jarvis, lecture de
+`/etc/hosts` refusée, aucune variable `MONGO_*` dans l'environnement de la
+session.
+**Dernière vérification** : jamais
+
+### REC-07 — Message réel de limite d'usage de Claude
+**Geste** : à la première limite rencontrée, relever le texte dans le fil
+du ticket et le journal.
+**Attendu** : ticket en « pause Claude » avec l'heure de reprise, reprise
+automatique à l'heure ; consigne planifiée reportée ; bandeau sur la page
+Assistant.
+**Dernière vérification** : jamais
+**Notes** : le texte du 20/12/2026 est reconnu (fixture) ; un autre format
+retombe sur un essai toutes les 30 min — le consigner ici s'il apparaît.
+
+### REC-08 — Assistant avec les modèles locaux
+**Geste** : onglet Assistant, nouvelle discussion avec le modèle des
+documents (Qwen3-8B), puis Devstral s'il est servi ; demander de lire un
+document et de créer une tâche.
+**Attendu** : réponse sans « Context size has been exceeded », action
+visible sous la réponse, rien n'est envoyé hors de la machine.
+**Dernière vérification** : jamais
+
+### REC-09 — Glisser-déposer et `webkitdirectory` dans un navigateur
+**Geste** : Importer › dossier entier avec sous-dossiers ; puis glisser un
+fichier dans le champ de question de l'Assistant.
+**Attendu** : arborescence recréée dans Documents ; fichier joint à la
+question et lu par l'assistant.
+**Dernière vérification** : jamais
+
+### REC-10 — Brouillons de réponse sur le vrai Gmail
+**Geste** : fiche d'un email › « ✉ Préparer une réponse ».
+**Attendu** : brouillon dans le dossier qui porte l'attribut `\Drafts`
+(compte en français), rattaché au fil, rien d'envoyé.
+**Dernière vérification** : jamais
+**Notes** : noter si Gmail demande `\Seen` en plus de `\Draft`.
+
+### REC-11 — iPhone par Tailscale Serve
+**Geste** : suivre `docs/iphone.md` ; ouvrir l'adresse de `--public-url`
+depuis l'iPhone, l'ajouter à l'écran d'accueil, se connecter par Google
+(adresse de retour ajoutée dans la console Google).
+**Attendu** : aucune réponse 421 ; barre d'onglets en bas, rail en tiroir ;
+portrait et paysage lisibles.
+**Dernière vérification** : jamais
+
+### REC-12 — Conversions LibreOffice réelles
+**Geste** : `go test -tags=integration ./internal/formats/ ./internal/filegen/`
+**Attendu** : vert ; noms des filtres d'export (xlsx, docx, pdf) confirmés.
+**Dernière vérification** : jamais
+
+### REC-13 — Agenda Google (ICS)
+**Geste** : Emails › réglages › Agenda, ajouter l'adresse secrète iCal.
+**Attendu** : événements dans la barre latérale ; adresse jamais
+réaffichée.
+**Dernière vérification** : jamais
+
+### REC-14 — Notifications du navigateur
+**Geste** : page Notifications › autoriser ; puis lancer le traitement d'un
+document.
+**Attendu** : notification système à la fin du traitement.
+**Dernière vérification** : jamais
+
+### REC-15 — Sources publiques des marchés
+**Geste** : `go test -tags=polymarket ./internal/polymarket/ ./internal/collect/`
+et `go test -tags=news ./internal/news/` (depuis la machine, pour GDELT).
+**Attendu** : vert.
+**Dernière vérification** : jamais
+**Notes** : Polymarket déjà passé sans date ; GDELT jamais (429 depuis
+l'environnement de développement).
+
+### REC-16 — Arrêt propre et déploiement réel
+**Geste** : `systemctl stop` (ou SIGTERM) ; puis un vrai ticket déployé.
+**Attendu** : boucles arrêtées en moins de 10 s (journal) ; même PID après
+le déploiement ; ticket « Déployé ».
+**Dernière vérification** : jamais
+
+### REC-17 — Supervision sur la vraie machine
+**Geste** : Admin › Supervision.
+**Attendu** : CPU, mémoire, disque C: et GPU (`nvidia-smi`) cohérents ;
+tailles des collections Atlas affichées.
+**Dernière vérification** : jamais
+
+### REC-18 — `make vuln` et `make lint`
+**Geste** : `make vuln` puis `make lint` (réseau requis).
+**Attendu** : aucune vulnérabilité appelée par le code ; rapport de lint
+noté ici.
+**Dernière vérification** : jamais
+
+### REC-19 — Raccourci Ctrl+K et favori « Envoyer à Jarvis »
+**Geste** : dans Chrome et Firefox, Ctrl+K sur une page de l'application ;
+puis le favori depuis une page web.
+**Attendu** : fenêtre de recherche ; page Assistant pré-remplie, sans
+conversation créée.
+**Dernière vérification** : jamais

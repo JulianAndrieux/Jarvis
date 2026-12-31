@@ -478,7 +478,10 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
   - outils de l'assistant classés (retenus ou directs), aucun destinataire
     choisi par le modèle, aucun SMTP ;
   - documentation : paquets décrits ici, forme de l'audit
-    (`internal/projectinfo/docs_norm_test.go`).
+    (`internal/projectinfo/docs_norm_test.go`) ;
+  - liste de recette (`docs/recette.md`) : forme des points, dates,
+    commandes `go test -tags` non périmées, thèmes du constat QUA-05
+    (`internal/projectinfo/recette_norm_test.go`).
 - Onglet Admin › Tests : lancer les tests depuis l'interface.
 
 ## Fonctionnalités par écran
