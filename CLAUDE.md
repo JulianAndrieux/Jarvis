@@ -5046,6 +5046,28 @@ décisions : `docs/plan-multi-environnement.md`.
   réseau, `GOPROXY=off` ; base non nettoyée) — `make lint` est informatif.
   **Non validé** : un vrai `make vuln`/`make lint` (réseau).
 
+- **Ticket « Audit 12 — Normes `templ.Raw` et `GET` sans action [SEC-09,
+  SEC-16] » : fait.** Deux normes, aucun code de production modifié.
+  - **`templ.Raw`** (`cmd/jarvisapp/templates/raw_norm_test.go`) : parcourt
+    les `.go` et `.templ` écrits à la main du module (ni `_test.go`, ni
+    `_templ.go`, ni dossiers cachés, `testdata`, `bin`, `dist`, `data`) et
+    compare le nombre d'appels par fichier à `allowedTemplRaw` (six
+    fichiers, sept usages, chacun avec sa preuve d'échappement). Un fichier
+    nouveau, un nombre qui change (en plus ou en moins), une entrée périmée
+    ou un import de templ sous un alias font échouer. Règle : préférer
+    `{ … }` ; sinon prouver l'échappement (test avec un `<script>`) puis
+    ajouter le fichier à la liste.
+  - **GET sans action** (`cmd/jarvisapp/get_norm_test.go`) : `chi.Walk` sur
+    le routeur réel ; une route `GET`/`HEAD` dont un mot du chemin est un
+    verbe d'action (`delete`, `commit`, `toggle`, `archive`…) échoue — une
+    action se déclare en POST/DELETE. Listes justifiées : `getWriters`
+    (`/auth/local`, `/auth/callback`, miniature) et `getActionNamedPages`
+    (`/import`) ; chaque entrée doit encore être une route GET montée.
+  - **Limites** : la norme GET repose sur les mots du chemin, elle ne
+    prouve pas qu'un handler GET n'écrit rien, et sa liste de verbes est
+    indicative ; celle de `templ.Raw` ne voit ni un `templ.ComponentFunc`
+    qui écrirait du HTML brut, ni `templ.SafeURL`.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

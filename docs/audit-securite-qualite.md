@@ -83,14 +83,14 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
 | SEC-07 | Serveur HTTP sans délais ni arrêt propre (corrigé) | faible | S | 2 |
 | SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
-| SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
+| SEC-09 | Usages de `templ.Raw` non verrouillés par une norme (corrigé) | info | S | 2 |
 | SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué (corrigé) | faible | M | 2 |
 | SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
 | SEC-12 | Actions directes de l'assistant hors mode validation (corrigé) | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
 | SEC-14 | Réponses HTTP lues sans borne de taille (corrigé) | faible | S | 2 |
 | SEC-15 | Vulnérabilités des dépendances jamais vérifiées (corrigé) | faible | S | 2 |
-| SEC-16 | Routes GET à effet de bord | info | S | 3 |
+| SEC-16 | Routes GET à effet de bord (corrigé) | info | S | 3 |
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) | moyenne | M | 2 |
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
@@ -290,7 +290,7 @@ modifier l'état.
 navigateurs ; l'authentification reste la seule protection contre un
 processus local. Le rappeler dans la documentation (fait ici). Effort S.
 
-### SEC-09 — Usages de `templ.Raw` non verrouillés par une norme
+### SEC-09 — Usages de `templ.Raw` non verrouillés par une norme (corrigé)
 **Gravité** : info
 **Emplacement** : `cmd/jarvisapp/templates/architecture.go:93`, `cmd/jarvisapp/templates/code.go:51`, `cmd/jarvisapp/templates/diff.go:58`, `cmd/jarvisapp/templates/notes.templ:129`, `cmd/jarvisapp/templates/architecture.templ:170`, `cmd/jarvisapp/templates/upload.templ:80`
 **Constat** : sept usages, tous vérifiés sûrs (annexe B) : Markdown rendu
@@ -300,6 +300,11 @@ rien n'empêche un nouvel usage de passer du texte de tiers tel quel.
 **Recommandation** : norme qui liste les fichiers autorisés à appeler
 `templ.Raw` et échoue sur tout nouvel usage (« prouve l'échappement et
 ajoute-le à la liste »). Effort S.
+**Correction** : norme `TestTemplRaw_OnlyInAllowedFiles`
+(`cmd/jarvisapp/templates/raw_norm_test.go`) : `templ.Raw` n'est permis que
+dans les six fichiers listés, avec leur nombre d'usages et leur preuve
+d'échappement ; tout nouvel usage, ou un import de templ sous un alias, fait
+échouer le test.
 
 ### SEC-10 — Sous-processus : environnement hérité, groupe de processus non tué (corrigé)
 **Gravité** : faible
@@ -440,7 +445,7 @@ réseau (`GOPROXY=off`, SEC-03/SEC-10). Norme :
 `internal/projectinfo/makefile_norm_test.go` (cible présente, outil hors
 `go.mod`).
 
-### SEC-16 — Routes GET à effet de bord
+### SEC-16 — Routes GET à effet de bord (corrigé)
 **Gravité** : info
 **Emplacement** : `cmd/jarvisapp/auth.go:151`, `cmd/jarvisapp/server.go`
 **Constat** : inventaire des routes `GET` (annexe E) : aucune n'a d'action
@@ -452,6 +457,11 @@ bien en `POST`.
 **Recommandation** : norme `chi.Walk` qui liste les `GET` autorisés à
 écrire et échoue si une route d'action (`/…/delete`, `/…/commit`…) est
 déclarée en `GET`. Effort S.
+**Correction** : norme `TestGETRoutes_DeclareNoAction`
+(`cmd/jarvisapp/get_norm_test.go`, `chi.Walk`) : une route GET dont le chemin
+contient un verbe d'action échoue ; les GET qui écrivent (`/auth/local`,
+`/auth/callback`, miniature) et la page `/import` sont listés et justifiés, et
+ces listes sont vérifiées contre le routeur.
 
 ### SEC-17 — Code écrit par un modèle exécuté sans bac à sable
 **Gravité** : haute
