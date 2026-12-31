@@ -45,6 +45,18 @@ Safari. Il n'y a pas d'application native (pas de Swift, pas d'App Store).
 5. Sur l'iPhone, dans Safari : ouvrir l'adresse, se connecter, puis
    Partager › « Sur l'écran d'accueil ».
 
+## Hôtes acceptés
+
+Jarvis refuse (421 « hôte inconnu ») toute requête dont l'en-tête `Host`
+n'est pas l'un des siens — protection contre le rebinding DNS. Sont
+acceptés d'office : `localhost`, toute adresse IP de bouclage, de la machine
+ou des plages Tailscale (donc `http://100.x.y.z:8090` directement), l'hôte de
+`public_url` et le nom de la machine (court et complet). Un nom MagicDNS
+différent du nom de la machine, ou tout autre nom, s'ajoute par
+`allowed_hosts` dans `launcher.json` (`--allowed-hosts`, séparés par des
+virgules). Le journal de démarrage liste les noms acceptés, et chaque refus
+y est noté avec l'hôte demandé.
+
 ## Recommandations
 
 - Restreindre par les ACL Tailscale l'accès au nœud de Jarvis à tes seuls

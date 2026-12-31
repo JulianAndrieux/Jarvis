@@ -486,9 +486,10 @@ vide = aucun agenda téléchargé), `--calendar-interval` (15 min — ticket
 « Agenda »), `--notifications` (défaut vrai ; false = aucune notification),
 `--notifications-collection` et `--notification-settings-collection`
 (défauts `notifications`/`notification_settings` — ticket « Notifications »),
-`--audit-tickets` (défaut vrai ; false = aucun ticket d'audit créé) et
+`--audit-tickets` (défaut vrai ; false = aucun ticket d'audit créé),
 `--audit-doc` (`docs/audit-securite-qualite.md` — ticket « Sécurité et
-qualité »).
+qualité ») et `--allowed-hosts` (noms d'hôte acceptés en plus ; tout autre
+en-tête `Host` reçoit 421 — ticket « Audit 01 »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
 
@@ -4722,6 +4723,34 @@ décisions : `docs/plan-multi-environnement.md`.
     une validation, contrairement au mode « sans relecture » du 29/12 —
     voulu par l'audit. Plusieurs points touchent `main.go`/`server.go` et
     le document d'audit : conflits possibles, intégrés au développement.
+
+- **Ticket « Audit 01 — Refuser les hôtes inconnus (rebinding DNS)
+  [SEC-01] » : fait, testé sans iPhone ni MagicDNS réels.** Une page dont
+  le nom se met à résoudre vers la machine passait tous les contrôles
+  (même origine, connexion depuis 127.0.0.1).
+  - `webguard.Hosts` répond **421** à tout en-tête `Host` hors liste. Sont
+    acceptées les **adresses IP** de bouclage, de la machine (lues au
+    démarrage) et des plages Tailscale (une IP littérale n'est pas
+    rebindable : une page servie depuis l'IP de l'attaquant lui envoie ses
+    requêtes). Sont acceptés aussi ces **noms** : `localhost`, l'hôte de
+    `--public-url`, l'hôte de `--addr` (sauf joker), le nom de la machine
+    (court et complet), et `--allowed-hosts` (`allowed_hosts` dans
+    `launcher.json`). Comparaison sans casse ni point final ; **port
+    ignoré** (l'essai à blanc et la relecture visuelle tournent sur des
+    ports libres de 127.0.0.1). IPv6 à zone, Host vide ou illisible :
+    refusés. Liste journalisée au démarrage, chaque refus aussi.
+  - Monté **avant tout le reste**, filtre Tailscale compris, autour du
+    routeur et des fichiers statiques (`frontHandler`, `mountStatic`,
+    `cmd/jarvisapp/front.go`, partagés par `main.go` et la norme) — pas
+    dans `Routes()`, que les tests appellent avec l'hôte `example.com`.
+  - Norme `TestEveryRoute_RejectsUnknownHost` (`chi.Walk`, toutes
+    méthodes, `GET` compris, statiques et caméras ; cas du rebinding :
+    127.0.0.1 + `same-origin`) et son pendant (bouclage, IP Tailscale,
+    hôte public avec `X-Forwarded-For` et authentification). Le serveur MCP
+    de l'assistant, hors de ce routeur, est protégé par son jeton de
+    session (noté dans le test).
+  - **Non validé** : un vrai iPhone par Tailscale Serve, un nom MagicDNS
+    réel. Un nom légitime oublié reçoit 421 : l'ajouter à `allowed_hosts`.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo

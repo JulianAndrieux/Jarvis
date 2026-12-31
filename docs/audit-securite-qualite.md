@@ -75,7 +75,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 
 | ID | Titre | Gravité | Effort | Priorité |
 |----|-------|---------|--------|----------|
-| SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) | haute | S | 1 |
+| SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) (corrigé) | haute | S | 1 |
 | SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents | moyenne | S | 1 |
 | SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application | haute | S | 1 |
 | SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
@@ -106,7 +106,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 
 ## Sécurité
 
-### SEC-01 — Aucun contrôle de l'en-tête Host (rebinding DNS)
+### SEC-01 — Aucun contrôle de l'en-tête Host (rebinding DNS) (corrigé)
 **Gravité** : haute
 **Emplacement** : `cmd/jarvisapp/server.go:185`, `internal/webguard/webguard.go:96`, `cmd/jarvisapp/tailnet.go`, `cmd/jarvisapp/main.go:1031`
 **Constat** : aucun middleware ne vérifie que l'hôte demandé (`r.Host`) est
@@ -129,6 +129,14 @@ autre hôte → 421. Norme `chi.Walk` comme au jalon 42 (chaque route, `GET`
 compris, refuse un hôte inconnu), y compris les fichiers statiques et les
 caméras. Le serveur MCP de l'assistant (`internal/mcp/mcp.go`) est déjà
 protégé par un jeton par session : le noter dans le test. Effort S.
+**Correction** : `webguard.Hosts`, monté avant tous les autres contrôles
+(filtre Tailscale compris) par `frontHandler` (`cmd/jarvisapp/front.go`),
+répond 421 à tout hôte hors liste — adresses IP de bouclage, de la machine
+et des plages Tailscale (une IP littérale n'est pas rebindable), `localhost`,
+hôte de `--public-url`, nom de la machine et `--allowed-hosts` (aussi
+`allowed_hosts` dans le lanceur) ; le port est ignoré. Norme
+`TestEveryRoute_RejectsUnknownHost` (chaque route, toutes méthodes,
+statiques et caméras comprises), qui note la protection du serveur MCP.
 
 ### SEC-02 — Pages encadrables (clickjacking), en-têtes de sécurité absents
 **Gravité** : moyenne

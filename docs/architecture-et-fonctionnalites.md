@@ -125,7 +125,7 @@ jetables.
 | `internal/tenancy` | Portée (environnement, user, session, rôle) transportée par le contexte | — |
 | `internal/accounts` | Users, environnements, appartenances, sessions | `Store` : fake, Mongo |
 | `internal/googleauth` | Connexion Google (code + PKCE) | `Provider` : fake, Google |
-| `internal/webguard` | Contrôle d'origine des requêtes modifiantes | — |
+| `internal/webguard` | Contrôle d'origine des requêtes modifiantes et de l'hôte demandé | — |
 | `internal/publicurl` | Validation de l'adresse publique (Tailscale Serve) | — |
 | `internal/secretbox` | Chiffrement AES-256-GCM des identifiants (clé locale) | — |
 | `internal/appicon` | Icônes de l'application web installable, dessinées en Go | — |
@@ -214,7 +214,9 @@ indexations sont reprises).
 Stack : `net/http` + `chi` + `templ` + HTMX (vendoré, aucun appel réseau
 au chargement).
 
-**Middlewares, dans l'ordre** : filtre « Tailscale ou machine locale »
+**Middlewares, dans l'ordre** : contrôle de l'hôte (`webguard.Hosts`,
+421 à tout en-tête `Host` hors liste — rebinding DNS ; `--allowed-hosts`)
+→ filtre « Tailscale ou machine locale »
 (`--tailnet-only`, monté autour du routeur) → `Recoverer` (une panique
 n'emporte pas le processus) → `webguard` (contrôle d'origine des requêtes
 modifiantes) → `withScope` (session → portée, ou redirection vers

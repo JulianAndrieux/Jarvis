@@ -176,6 +176,7 @@ func main() {
 	worktreesDir := flag.String("worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
 	deployOn := flag.Bool("deploy", true, "Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev)")
 	publicURL := flag.String("public-url", "", "Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)")
+	allowedHosts := flag.String("allowed-hosts", "", "Noms d'hôte acceptés en plus de localhost, des adresses IP de la machine et de Tailscale, de --public-url et du nom de la machine (séparés par des virgules, ex. nom MagicDNS) ; tout autre en-tête Host reçoit 421 (protection contre le rebinding DNS)")
 	authConfig := flag.String("auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")
 	accountsPrefix := flag.String("accounts-prefix", "accounts_", "Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions)")
 	deployMarker := flag.String("deploy-marker", "", "Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)")
@@ -1000,6 +1001,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
+	// Hôtes acceptés (audit SEC-01, rebinding DNS) : tout autre reçoit 421.
+	hosts, err := hostAllowList(hostConfig{
+		AllowedHosts: *allowedHosts, Addr: *addr, Public: srv.Public,
+		Hostname: os.Hostname, InterfaceAddrs: net.InterfaceAddrs, Logf: log.Printf,
+	})
+	if err != nil {
+		log.Fatalf("jarvisapp: %v", err)
+	}
+	log.Printf("jarvisapp: hôtes acceptés : localhost, IP de la machine et de Tailscale, %s", strings.Join(hosts.Names(), ", "))
 	if hasAuth {
 		if loose, err := accounts.InsecurePermissions(*authConfig); err == nil && loose {
 			log.Printf("jarvisapp: ATTENTION — %s est lisible par d'autres utilisateurs : chmod 600 (il contient le secret du client OAuth)", *authConfig)
@@ -1116,7 +1126,7 @@ func main() {
 	}
 
 	mux := srv.Routes()
-	mux.Handle("/static/*", http.StripPrefix("/static/", http.FileServer(http.FS(staticContent))))
+	mountStatic(mux, staticContent)
 
 	log.Printf("jarvisapp: listening on http://%s (doc types: %v)", *addr, registry.Names())
 	log.Printf("jarvisapp: jobs -> mongodb %s/%s", *mongoDB, *mongoCollection)
@@ -1168,12 +1178,10 @@ func main() {
 		// même seuls.
 		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
 	}
-	var handler http.Handler = mux
-	if *tailnet {
-		handler = tailnetOnly(mux, srv.authEnabled())
-	} else {
+	if !*tailnet {
 		log.Printf("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
 	}
+	handler := srv.frontHandler(mux, hosts, *tailnet)
 	if err := http.Serve(ln, handler); err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}

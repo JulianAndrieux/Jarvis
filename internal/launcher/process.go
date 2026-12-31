@@ -105,6 +105,9 @@ func ArgsForJarvisApp(cfg Config) []string {
 	if cfg.PublicURL != "" {
 		args = append(args, "--public-url", cfg.PublicURL)
 	}
+	if len(cfg.AllowedHosts) > 0 {
+		args = append(args, "--allowed-hosts", strings.Join(cfg.AllowedHosts, ","))
+	}
 	if cfg.CodeEnabled() {
 		// Réglages mesurés sur le ticket d'exemple (Devstral) : l'agent voit
 		// bien plus que les 3000 caractères calibrés pour Qwen3-8B à 8k.

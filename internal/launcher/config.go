@@ -56,6 +56,9 @@ type Config struct {
 	// derrière un proxy TLS local (Tailscale Serve — accès depuis
 	// l'iPhone, cf. docs/iphone.md). Vide : rien n'est exposé.
 	PublicURL string `json:"public_url,omitempty"`
+	// AllowedHosts : noms d'hôte acceptés en plus par jarvisapp (nom
+	// MagicDNS de Tailscale…) ; tout autre hôte reçoit 421 (audit SEC-01).
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
 
 	MongoURI        string `json:"mongo_uri"`
 	MongoDB         string `json:"mongo_db"`
