@@ -4832,6 +4832,20 @@ décisions : `docs/plan-multi-environnement.md`.
     **Non validé** : un vrai navigateur (lecteur PDF dans l'iframe, iPhone
     par Tailscale Serve).
 
+- **Ticket « Audit 03 — Environnement minimal pour Claude Code [SEC-03] » :
+  fait, testé avec un faux binaire.** Le CLI de Claude (et ce qu'il lance,
+  dont `go test`) recevait tout l'environnement de jarvisapp, URI MongoDB
+  comprises. `claudecode.sessionEnv` : liste blanche (`PATH`, `HOME`,
+  `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`/`LC_*`, `TZ`, `TMPDIR`,
+  `XDG_*`, proxys et certificats, `ANTHROPIC_*`/`CLAUDE_*` — l'authentification
+  passe par `HOME`/`~/.claude` et ces familles, `ANTHROPIC_MODEL` compris) ;
+  en développement, chemins Go plus `GOPROXY=off`, `GOFLAGS=-mod=readonly`,
+  `GOTOOLCHAIN=local`. Tout le reste est retiré (`MONGO_*`…). Limite : une
+  authentification par d'autres variables (`AWS_*` pour Bedrock…) serait
+  coupée, à ajouter à la liste. **Non validé** : le vrai CLI
+  (`go test -tags=claude ./internal/claudecode/`). Fichiers de `~/.jarvis`
+  toujours lisibles : SEC-17.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

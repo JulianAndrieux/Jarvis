@@ -77,7 +77,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 |----|-------|---------|--------|----------|
 | SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) (corrigé) | haute | S | 1 |
 | SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents (corrigé) | moyenne | S | 1 |
-| SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application | haute | S | 1 |
+| SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application (corrigé) | haute | S | 1 |
 | SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
 | SEC-05 | Pilote automatique actif sans authentification | haute | S | 1 |
 | SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
@@ -167,7 +167,7 @@ caméras retire les en-têtes de go2rtc. Norme
 encadrables par Jarvis (`TestPreviews_StillFramableBySelf`). La CSP
 complète (`script-src 'self'`) reste à faire : point 16 du plan.
 
-### SEC-03 — Le CLI de Claude hérite de tout l'environnement de l'application
+### SEC-03 — Le CLI de Claude hérite de tout l'environnement de l'application (corrigé)
 **Gravité** : haute
 **Emplacement** : `internal/claudecode/cli.go:150`, `internal/claudecode/agents.go:23`
 **Constat** : `CLI.Run` lance `claude` sans `cmd.Env` : le processus hérite
@@ -186,6 +186,14 @@ pour les sessions de développement. Test : un faux binaire `claude` qui
 écrit son environnement, et une assertion qu'aucune variable `MONGO_*` n'y
 figure. Effort S. Le fond du problème (fichiers de `~/.jarvis` lisibles)
 relève de SEC-17.
+**Correction** : `CLI.Run` lance `claude` avec `sessionEnv`
+(`internal/claudecode/env.go`), un environnement sur liste blanche (`PATH`,
+`HOME`, `USER`, `LANG`/`LC_*`, `TMPDIR`, `XDG_*`, proxys et certificats,
+`ANTHROPIC_*`/`CLAUDE_*`) ; une session de développement reçoit en plus les
+chemins Go et `GOPROXY=off`, `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`.
+Test : un faux `claude` écrit son environnement, sans aucune variable
+`MONGO_*` (`TestCLI_Run_ChildEnvironmentHasNoSecrets`). Les fichiers de
+`~/.jarvis` restent lisibles : SEC-17.
 
 ### SEC-04 — `go mod tidy` autorisé à l'agent de développement Claude
 **Gravité** : moyenne

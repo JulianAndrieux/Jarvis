@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,8 @@ type Request struct {
 	// Tools : les seuls outils autorisés sans demander (un outil absent est
 	// refusé : personne ne répond aux demandes en mode non interactif).
 	Tools []string
-	// Edit : modifications de fichiers acceptées (dans Dir).
+	// Edit : modifications de fichiers acceptées (dans Dir) et, pour les
+	// commandes Go, GOPROXY=off/GOFLAGS=-mod=readonly (développement, SEC-03).
 	Edit bool
 	// Schema : la réponse finale suit ce schéma JSON (Result.Structured).
 	Schema json.RawMessage
@@ -149,6 +151,10 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	}
 	cmd := exec.CommandContext(ctx, bin, c.args(req)...)
 	cmd.Dir = req.Dir
+	// SEC-03 : environnement sur liste blanche. Le CLI et tout ce qu'il
+	// lance (dont `go test` sur du code qu'il vient d'écrire) en héritent :
+	// ni URI MongoDB ni autre secret de jarvisapp.
+	cmd.Env = sessionEnv(os.Environ(), req.Edit)
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
