@@ -19,6 +19,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
 	"github.com/JulianAndrieux/Jarvis/internal/textview"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
+	"github.com/JulianAndrieux/Jarvis/internal/webguard"
 )
 
 // Fichiers et aperçus des documents de tous types (jalon 25).
@@ -40,8 +41,11 @@ const (
 // aucune ressource distante (pas de pixel de suivi d'un e-mail), styles
 // et images intégrés seulement, et le document est traité comme une
 // origine opaque (directive sandbox). L'iframe qui l'affiche porte en
-// plus l'attribut sandbox.
-const sandboxCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"
+// plus l'attribut sandbox. Header().Set remplace la CSP posée par
+// webguard.SecurityHeaders : d'où frame-ancestors répété ici (audit
+// SEC-02 ; la fiche du document, de même origine, reste seule à pouvoir
+// l'encadrer).
+const sandboxCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox; " + webguard.FrameAncestors
 
 // fileJob charge le job de la route et répond 404/500 lui-même en cas
 // d'échec.
@@ -381,7 +385,7 @@ func thumbnailError(w http.ResponseWriter, r *http.Request, err error) {
 // qu'un brut « 404 page not found » (constat du jalon 34).
 func previewUnavailable(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "+webguard.FrameAncestors)
 	w.WriteHeader(http.StatusNotFound)
 	fmt.Fprint(w, `<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><body style="font-family:-apple-system,system-ui,sans-serif;color:#4b5160;display:grid;place-items:center;height:90vh;margin:0"><p>Aperçu indisponible pour ce fichier.</p></body></html>`)
 }

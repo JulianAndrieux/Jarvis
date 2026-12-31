@@ -105,3 +105,28 @@ func TestServeMedia_HidesUpstreamError(t *testing.T) {
 		t.Errorf("code %d, corps %q", rec.Code, rec.Body.String())
 	}
 }
+
+// Jarvis pose lui-même ses en-têtes de sécurité (audit SEC-02) ; ceux de
+// go2rtc s'y ajouteraient (ReverseProxy recopie par Add).
+func TestProxy_DropsUpstreamSecurityHeaders(t *testing.T) {
+	c := fakeGo2rtc(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src *")
+		w.Header().Set("Referrer-Policy", "unsafe-url")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		io.WriteString(w, "ok")
+	})
+	rec := httptest.NewRecorder()
+	c.ServeMedia(rec, httptest.NewRequest("GET", "/x", nil), "c1", "frame.mp4")
+	if rec.Code != 200 {
+		t.Fatalf("code %d", rec.Code)
+	}
+	for _, k := range []string{"X-Frame-Options", "Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options"} {
+		if v := rec.Header().Values(k); len(v) != 0 {
+			t.Errorf("%s recopié de go2rtc : %q", k, v)
+		}
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Error("en-têtes de Jarvis perdus")
+	}
+}

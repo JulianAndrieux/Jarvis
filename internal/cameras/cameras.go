@@ -132,6 +132,11 @@ func (c *Client) ServeMedia(w http.ResponseWriter, r *http.Request, name, file s
 				return fmt.Errorf("go2rtc répond %d", res.StatusCode)
 			}
 			res.Header.Del("Access-Control-Allow-Origin")
+			// Les en-têtes de sécurité sont posés par Jarvis (audit
+			// SEC-02) : ReverseProxy ajouterait ceux de go2rtc aux siens.
+			for _, k := range []string{"X-Frame-Options", "Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options"} {
+				res.Header.Del(k)
+			}
 			res.Header.Set("Cache-Control", "no-store")
 			res.Header.Set("Cross-Origin-Resource-Policy", "same-origin")
 			return nil

@@ -4808,6 +4808,30 @@ décisions : `docs/plan-multi-environnement.md`.
   Valeur inconnue = défaut, jamais réaffichée. Filtrage en Go sur les
   `MaxList` tickets les plus récents (store et contrat inchangés).
 
+- **Ticket « Audit 02 — En-têtes anti-encadrement et de sécurité
+  [SEC-02] » : fait, testé sans navigateur.** Une page tierce pouvait
+  encadrer Jarvis et faire cliquer l'utilisateur (le contrôle d'origine
+  laisse passer un clic dans le cadre : même origine).
+  - `webguard.SecurityHeaders`, monté dans `frontHandler` autour de tout
+    (contrôle d'hôte, refus 421, redirections vers `/login`, fichiers
+    statiques, caméras) — pas dans `Routes()`. Chaque réponse porte
+    `Content-Security-Policy: frame-ancestors 'self'`,
+    `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`,
+    `Referrer-Policy: same-origin` (les liens sortants n'envoient plus de
+    `Referer`).
+  - `'self'`/`SAMEORIGIN` et non `'none'`/`DENY` : la fiche d'un document
+    encadre ses aperçus (`/pdf`, `/view` en bac à sable). Les handlers qui
+    posent leur propre CSP par `Set` (`sandboxCSP`, `previewUnavailable`)
+    l'écrasent : ils reprennent `webguard.FrameAncestors`.
+  - Le proxy des caméras retire les en-têtes de sécurité de go2rtc
+    (`ReverseProxy` les ajouterait aux nôtres).
+  - Norme `TestEveryGETRoute_SetsSecurityHeaders` (`chi.Walk`, 80 routes
+    `GET`, statiques, caméras et aperçus exigés), plus 421, `/login` et
+    aperçus encadrables (`TestPreviews_StillFramableBySelf`).
+  - **Reste** : la CSP complète (`script-src 'self'`, point 16 du plan).
+    **Non validé** : un vrai navigateur (lecteur PDF dans l'iframe, iPhone
+    par Tailscale Serve).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

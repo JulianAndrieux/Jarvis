@@ -119,5 +119,7 @@ func (s *Server) frontHandler(mux http.Handler, hosts webguard.Hosts, tailnet bo
 	if hosts.Logf == nil {
 		hosts.Logf = log.Printf
 	}
-	return hosts.Middleware(h)
+	// Les en-têtes de sécurité (audit SEC-02 : anti-encadrement, nosniff,
+	// Referrer-Policy) sont posés sur tout, refus 421 compris.
+	return webguard.SecurityHeaders(hosts.Middleware(h))
 }

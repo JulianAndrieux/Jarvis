@@ -76,7 +76,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | ID | Titre | Gravité | Effort | Priorité |
 |----|-------|---------|--------|----------|
 | SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) (corrigé) | haute | S | 1 |
-| SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents | moyenne | S | 1 |
+| SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents (corrigé) | moyenne | S | 1 |
 | SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application | haute | S | 1 |
 | SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
 | SEC-05 | Pilote automatique actif sans authentification | haute | S | 1 |
@@ -138,7 +138,7 @@ hôte de `--public-url`, nom de la machine et `--allowed-hosts` (aussi
 `TestEveryRoute_RejectsUnknownHost` (chaque route, toutes méthodes,
 statiques et caméras comprises), qui note la protection du serveur MCP.
 
-### SEC-02 — Pages encadrables (clickjacking), en-têtes de sécurité absents
+### SEC-02 — Pages encadrables (clickjacking), en-têtes de sécurité absents (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `cmd/jarvisapp/server.go:185`, `cmd/jarvisapp/files.go:221`, `cmd/jarvisapp/templates/upload.templ:80`
 **Constat** : seules les pages d'aperçu posent une CSP et `nosniff`. Les
@@ -155,6 +155,17 @@ qui vérifie ces en-têtes sur chaque route `GET` (`chi.Walk`). Plus tard :
 CSP complète (`script-src 'self'`), qui demande de sortir le script inline
 d'`upload.templ` et le zoom inline du diagramme dans des fichiers
 statiques. Effort S (puis M pour la CSP complète).
+**Correction** : `webguard.SecurityHeaders`, monté par `frontHandler`
+(`cmd/jarvisapp/front.go`) autour de tout (contrôle d'hôte, fichiers
+statiques et caméras compris), pose `Content-Security-Policy:
+frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`,
+`X-Content-Type-Options: nosniff` et `Referrer-Policy: same-origin` sur
+chaque réponse ; les CSP propres aux aperçus (`sandboxCSP`,
+`previewUnavailable`) reprennent `frame-ancestors 'self'`, et le proxy des
+caméras retire les en-têtes de go2rtc. Norme
+`TestEveryGETRoute_SetsSecurityHeaders` (`chi.Walk`) ; les aperçus restent
+encadrables par Jarvis (`TestPreviews_StillFramableBySelf`). La CSP
+complète (`script-src 'self'`) reste à faire : point 16 du plan.
 
 ### SEC-03 — Le CLI de Claude hérite de tout l'environnement de l'application
 **Gravité** : haute

@@ -103,7 +103,7 @@ func TestPDF_ServesRenditionForConvertedFilesAnd404ForStoredOnly(t *testing.T) {
 func assertSandboxed(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	csp := rec.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "sandbox"} {
+	for _, want := range []string{"default-src 'none'", "sandbox", "frame-ancestors 'self'"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("Content-Security-Policy = %q, want it to contain %q", csp, want)
 		}
