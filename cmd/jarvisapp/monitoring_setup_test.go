@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,5 +53,30 @@ func TestStartMonitoring_Enabled(t *testing.T) {
 	}
 	if len(p.Volumes) == 0 {
 		t.Error("aucun volume")
+	}
+}
+
+// Les boucles de la supervision passent par le point d'entrée de l'arrêt
+// propre (audit QUA-03) : trois boucles, attendues à l'arrêt.
+func TestStartMonitoring_LaunchesLoopsThroughGo(t *testing.T) {
+	home := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	calls := 0
+	startMonitoring(ctx, monitorConfig{
+		Enabled: true, Interval: time.Hour, AvailabilityFile: filepath.Join(home, "availability.json"),
+		Home: home, ModuleDir: home, NvidiaSMI: "none",
+		Go: func(fn func(context.Context)) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			go fn(ctx)
+		},
+	}, nil)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 3 {
+		t.Errorf("Go appelé %d fois, voulu 3 (disponibilité, échantillonneur, dossiers)", calls)
 	}
 }

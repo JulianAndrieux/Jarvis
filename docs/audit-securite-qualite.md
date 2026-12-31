@@ -81,7 +81,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude (corrigé) | moyenne | S | 2 |
 | SEC-05 | Pilote automatique actif sans authentification (corrigé) | haute | S | 1 |
 | SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
-| SEC-07 | Serveur HTTP sans délais ni arrêt propre | faible | S | 2 |
+| SEC-07 | Serveur HTTP sans délais ni arrêt propre (corrigé) | faible | S | 2 |
 | SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
 | SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
 | SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué | faible | M | 2 |
@@ -94,7 +94,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) | moyenne | M | 2 |
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
-| QUA-03 | Goroutines de fond sans arrêt coordonné | faible | M | 2 |
+| QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
 | QUA-05 | Validations réelles manquantes | moyenne | M | 2 |
 | QUA-06 | CLAUDE.md surdimensionné | faible | M | 3 |
@@ -256,7 +256,7 @@ mais rien dans l'interface ne le rappelle.
 la barre latérale et l'Admin, avec un lien vers la marche à suivre ; page
 de documentation de la mise en place d'`oauth.json`. Effort S.
 
-### SEC-07 — Serveur HTTP sans délais ni arrêt propre
+### SEC-07 — Serveur HTTP sans délais ni arrêt propre (corrigé)
 **Gravité** : faible
 **Emplacement** : `cmd/jarvisapp/main.go:1031`
 **Constat** : `http.Serve(ln, handler)` utilise un serveur sans
@@ -267,6 +267,12 @@ SIGTERM (cf. QUA-03).
 IdleTimeout: 2 * time.Minute}` (pas de `WriteTimeout` global : les
 téléchargements de fichiers et l'import en masse sont longs), `Shutdown`
 borné sur signal. Effort S.
+**Correction** : l'application est servie par `lifecycle.Serve`
+(`cmd/jarvisapp/lifecycle.go`), un `http.Server` à `ReadHeaderTimeout` de
+10 s et `IdleTimeout` de 2 min, sans `ReadTimeout` ni `WriteTimeout`
+(téléchargements et import en masse longs) ; sur SIGTERM/SIGINT,
+`Shutdown` borné à 10 s, puis `Close`. Normes :
+`TestMain_ServesThroughLifecycle`, `TestLifecycle_SlowClientHeaderIsCut`.
 
 ### SEC-08 — Requête sans `Sec-Fetch-Site` ni `Origin` acceptée
 **Gravité** : info
@@ -444,7 +450,7 @@ error)` testées (comme `withCheckIsolation`), regrouper les flags par
 domaine dans des structures ; découper `jobs.go` en `queue.go`,
 `index.go`, `ai.go`. Sans changement de comportement. Effort M.
 
-### QUA-03 — Goroutines de fond sans arrêt coordonné
+### QUA-03 — Goroutines de fond sans arrêt coordonné (corrigé)
 **Gravité** : faible
 **Emplacement** : `cmd/jarvisapp/main.go:789`, `cmd/jarvisapp/main.go:1031`
 **Constat** : les boucles de fond (relève des emails, collecte, consignes
@@ -456,6 +462,14 @@ propre (une réplication ou une sauvegarde peut être coupée au milieu).
 **Recommandation** : un contexte racine annulé sur SIGTERM/SIGINT et avant
 `syscall.Exec`, `http.Server.Shutdown`, attente bornée (10 s) des boucles
 par un `sync.WaitGroup`. Effort M.
+**Correction** : un contexte racine (`lifecycle`) est annulé sur
+SIGTERM/SIGINT et avant `syscall.Exec` (`Deployer.Restart =
+lc.Restarter(deploy.Exec)`) ; les boucles de fond sont lancées par `lc.Go`
+et attendues 10 s au plus, celles encore en cours nommées dans le journal ;
+un second signal force la sortie ; `mail.Service.Run` attend désormais sa
+boucle de tri. Un `Exec` en échec après l'arrêt fait sortir le processus :
+le lanceur rétablit l'ancienne version (retour arrière du jalon 30).
+Norme : `TestMain_NoGoroutineOnContextBackground`.
 
 ### QUA-04 — Tests écrits en même temps que leur code
 **Gravité** : faible

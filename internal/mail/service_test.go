@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,5 +303,43 @@ func TestService_TriageStillSeesArchived(t *testing.T) {
 	s.Cycle(ctx)
 	if m, _, _ := store.Get(ctx, "m1"); m.Triage.Category != Newsletter || !m.Archived {
 		t.Errorf("archived mail = %+v, archived=%v, want triaged and still archived", m.Triage, m.Archived)
+	}
+}
+
+// Run ne rend la main qu'une fois sa boucle de tri terminée : l'arrêt de
+// l'application attend les écritures en cours (audit QUA-03).
+func TestService_RunWaitsForTriageLoop(t *testing.T) {
+	model := &scriptedLLM{reply: `{"category":"information","summary":"s","action":""}`}
+	s, store := newService(t, oneMailbox(), model)
+	s.Interval = time.Hour
+	store.Save(context.Background(), Mail{ID: "m1", Subject: "À trier"}, nil)
+	entered := make(chan struct{}, 1)
+	var finished atomic.Bool
+	s.Acquire = func(ctx context.Context) (func(), error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		finished.Store(true)
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("le tri n'a jamais demandé la file des modèles")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run ne s'est pas arrêté")
+	}
+	if !finished.Load() {
+		t.Error("Run a rendu avant la fin de sa boucle de tri")
 	}
 }

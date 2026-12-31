@@ -225,8 +225,9 @@ func seedLocal(ctx context.Context, atlasURI, localURI, dbName string, localOnly
 	return dbsync.NewMongoStateStore(ldb).Save(ctx, dbsync.State{ResumeToken: token, SeededAt: time.Now()})
 }
 
-// startReplication lance le réplicateur local → Atlas en arrière-plan.
-func startReplication(ctx context.Context, localURI, atlasURI, dbName string, localOnly []string, logf func(string, ...any)) (*dbsync.Replicator, error) {
+// startReplication prépare le réplicateur local → Atlas ; l'appelant lance
+// r.Run (par lc.Go : il s'arrête avec l'application).
+func startReplication(localURI, atlasURI, dbName string, localOnly []string, logf func(string, ...any)) (*dbsync.Replicator, error) {
 	local, err := mongo.Connect(options.Client().ApplyURI(localURI))
 	if err != nil {
 		return nil, err
@@ -252,7 +253,6 @@ func startReplication(ctx context.Context, localURI, atlasURI, dbName string, lo
 		},
 		Logf: logf,
 	}
-	go r.Run(ctx)
 	return r, nil
 }
 

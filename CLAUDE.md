@@ -4917,6 +4917,38 @@ décisions : `docs/plan-multi-environnement.md`.
     mais le diff est retenu et `GOPROXY=off`/`-mod=readonly` (SEC-03)
     empêchent tout téléchargement.
 
+- **Ticket « Audit 07 — Serveur HTTP avec délais et arrêt propre [SEC-07,
+  QUA-03] » : fait, testé sans le lanceur.**
+  - **Serveur HTTP** (`cmd/jarvisapp/lifecycle.go`) : `ReadHeaderTimeout`
+    10 s, `IdleTimeout` 2 min ; ni `ReadTimeout` ni `WriteTimeout` (les
+    téléchargements et l'import en masse sont longs — testé : une réponse
+    longue n'est pas coupée).
+  - **Contexte racine** (`lifecycle`) annulé sur SIGTERM/SIGINT et avant le
+    `syscall.Exec` d'un déploiement (`Deployer.Restart =
+    lc.Restarter(deploy.Exec)`). Les boucles de fond (sauvegardes,
+    réplication, dossier surveillé, chargement des modèles, emails, agenda,
+    collecte, supervision, agent sécurité, consignes planifiées, relève et
+    reprise des tickets) passent par `lc.Go` ; le serveur MCP de
+    l'assistant se ferme avec le contexte racine. À l'arrêt : `Shutdown`
+    (requêtes en cours terminées) et attente des boucles, **10 s au plus**
+    en tout, puis `Close` et journal des boucles encore en cours, par nom.
+    Un second signal pendant l'arrêt force la sortie. `mail.Service.Run`
+    attend désormais sa boucle de tri (il rendait la main avant).
+  - **Déploiement** : arrêt propre, puis `Exec`. Un `Exec` en échec fait
+    sortir le processus (`os.Exit(1)`) au lieu de rester vivant sans HTTP :
+    le marqueur de déploiement est encore là, le lanceur rétablit l'ancien
+    binaire et l'ancienne version ramène main (retour arrière du jalon 30).
+  - **Normes** sur le source de `main.go` (`lifecycle_norm_test.go`) :
+    aucune goroutine sur `context.Background()`, service par `lc.Serve`
+    (jamais `http.Serve`), `deploy.Deployer` avec `Restart`.
+  - **Limites** : un `mongodump` en cours est tué par l'annulation (archive
+    partielle supprimée, créneau rattrapé au démarrage) ; les agents des
+    tickets ne sont pas suivis (ils tournent sur leur propre contexte ; un
+    déploiement n'a lieu qu'au calme) ; sans lanceur, un `Exec` raté laisse
+    main avancé et le nouveau binaire installé jusqu'au démarrage suivant
+    (marqueur) ; un arrêt demandé sort en 0. **Non validé** : un vrai
+    SIGTERM du lanceur et un vrai déploiement.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

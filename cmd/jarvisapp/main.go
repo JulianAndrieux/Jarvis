@@ -28,8 +28,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/accounts"
@@ -211,6 +213,13 @@ func main() {
 	if mongoConn == "" {
 		log.Fatal("jarvisapp: MONGO_URI (ou --mongo-uri) est requis (les jobs sont persistés dans MongoDB)")
 	}
+	// Arrêt propre (audit SEC-07, QUA-03) : contexte racine annulé sur
+	// SIGTERM/SIGINT et avant le redémarrage d'un déploiement ; les boucles
+	// de fond passent par lc.Go et sont attendues 10 s au plus.
+	lc := newLifecycle(context.Background(), lifecycleConfig{Logf: log.Printf})
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	lc.HandleSignals(sigCh)
 	// Base locale prioritaire, Atlas en réplique, sauvegarde du soir
 	// (jalon 57). Choisie avant tout store : chacun reçoit l'URI retenue.
 	atlasConn := mongoConn
@@ -286,17 +295,20 @@ func main() {
 	}
 	var replicator *dbsync.Replicator
 	if choice.Plan.StartReplication {
-		replicator, err = startReplication(context.Background(), localConn, atlasConn, *mongoDB, localOnly, log.Printf)
+		replicator, err = startReplication(localConn, atlasConn, *mongoDB, localOnly, log.Printf)
 		if err != nil {
 			log.Printf("jarvisapp: ATTENTION — réplication vers Atlas : %v", err)
+		} else {
+			r := replicator
+			lc.Go("réplication", func(ctx context.Context) { r.Run(ctx) })
 		}
 	}
 	if fullBackups != nil {
-		go fullBackups.Run(context.Background())
+		lc.Go("sauvegarde complète", fullBackups.Run)
 		log.Printf("jarvisapp: sauvegarde complète tous les %d jours dans %s (%d gardées)", *backupFullDays, fullBackups.Dir, fullBackups.Keep)
 	}
 	if backups != nil {
-		go backups.Run(context.Background())
+		lc.Go("sauvegarde", backups.Run)
 		upload := "envoi non configuré"
 		if backups.Uploader != nil {
 			upload = "envoi configuré"
@@ -571,11 +583,11 @@ func main() {
 			MaxBacklog: *watchMaxBacklog,
 			Logf:       log.Printf,
 		}
-		go func() {
-			if err := w.Run(context.Background()); err != nil {
+		lc.Go("dossier surveillé", func(ctx context.Context) {
+			if err := w.Run(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("jarvisapp: watcher arrêté: %v", err)
 			}
-		}()
+		})
 		log.Printf("jarvisapp: ingestion automatique depuis %s (toutes les %s)", *watchDir, *watchInterval)
 	}
 
@@ -610,15 +622,17 @@ func main() {
 		modelGate.Switch = switcher.Use
 		// Au démarrage, les modèles de documents (l'usage courant), à son
 		// tour dans la file : jamais pendant un ticket.
-		go func() {
-			release, err := modelGate.AcquireFair(context.Background(), gate.Documents, tenancy.Local)
+		lc.Go("modèles de documents", func(ctx context.Context) {
+			release, err := modelGate.AcquireFair(ctx, gate.Documents, tenancy.Local)
 			if err != nil {
-				log.Printf("jarvisapp: modèles de documents : %v", err)
+				if ctx.Err() == nil {
+					log.Printf("jarvisapp: modèles de documents : %v", err)
+				}
 				return
 			}
 			release()
 			log.Printf("jarvisapp: modèles de documents prêts")
-		}()
+		})
 		log.Printf("jarvisapp: bascule des modèles activée (%s)", *modelsFile)
 	}
 	jobs.Gate = modelGate
@@ -657,7 +671,7 @@ func main() {
 		Log:        log.Printf,
 	}
 	if *mailConfig != "" {
-		go mailService.Run(context.Background())
+		lc.Go("emails", mailService.Run)
 		log.Printf("jarvisapp: emails : relève toutes les %s (configuration %s)", *mailInterval, *mailConfig)
 	} else {
 		log.Printf("jarvisapp: emails : relève désactivée (--mail-config vide)")
@@ -666,7 +680,7 @@ func main() {
 	var calendarService *calendar.Service
 	if *calendarConfig != "" {
 		calendarService = &calendar.Service{ConfigPath: *calendarConfig, Key: secretKey, Interval: *calendarInterval, Log: log.Printf}
-		go calendarService.Run(context.Background())
+		lc.Go("agenda", calendarService.Run)
 		log.Printf("jarvisapp: agenda : rafraîchi toutes les %s (configuration %s)", *calendarInterval, *calendarConfig)
 	} else {
 		log.Printf("jarvisapp: agenda : désactivé (--calendar-config vide)")
@@ -775,6 +789,8 @@ func main() {
 			Binary:     binary,
 			MarkerPath: *deployMarker,
 			Smoke:      smokeTest(*mongoCollection, *ticketsCollection),
+			// Arrêt propre avant syscall.Exec (audit QUA-03).
+			Restart: lc.Restarter(deploy.Exec),
 		}
 		ticketManager.Busy = busyReason(jobs, ticketManager)
 		ticketManager.Pusher, ticketManager.AutoPush = git, *ticketAutoPush
@@ -875,7 +891,7 @@ func main() {
 				collector.GDELT = &news.GDELT{BaseURL: *gdeltURL, HTTP: &http.Client{Timeout: 60 * time.Second}}
 			}
 			srv.Collect, srv.Collector = collectStore, collector
-			go collector.Run(context.Background())
+			lc.Go("collecte", collector.Run)
 			log.Printf("jarvisapp: collecte des marchés active (%d flux, GDELT %s, catégories %s)", len(feeds), *gdeltURL, *collectTags)
 		}
 	}
@@ -893,7 +909,7 @@ func main() {
 		} else {
 			// Le Hub MCP n'est ouvert que pour Claude.
 			hub := mcp.NewHub()
-			toolsURL, err := hub.Listen(context.Background())
+			toolsURL, err := hub.Listen(lc.Context())
 			if err != nil {
 				log.Fatalf("jarvisapp: assistant : %v", err)
 			}
@@ -1122,9 +1138,10 @@ func main() {
 	})
 	// Supervision : la session de disponibilité s'ouvre avant l'écoute.
 	if *monitorOn {
-		parts := startMonitoring(context.Background(), monitorConfig{
+		parts := startMonitoring(lc.Context(), monitorConfig{
 			Enabled: true, Interval: *monitorInterval, AvailabilityFile: *availabilityFile,
 			Home: home, ModuleDir: dir, WorkDir: *workDir, NvidiaSMI: *nvidiaSMI,
+			Go: func(fn func(context.Context)) { lc.Go("supervision", fn) },
 		}, log.Printf)
 		srv.SysMon, srv.Availability, srv.DirSizes = parts.SysMon, parts.Availability, parts.DirSizes
 		srv.Volumes, srv.WSL = parts.Volumes, parts.WSL
@@ -1180,7 +1197,7 @@ func main() {
 		}
 	}
 	if secAudit != nil {
-		go secAudit.Run(context.Background())
+		lc.Go("agent sécurité", secAudit.Run)
 		log.Printf("jarvisapp: agent sécurité : réveil toutes les %s (audit si main a changé, complet toutes les %s)", *securityAuditInterval, *securityAuditMaxAge)
 	} else if *securityAudit {
 		log.Printf("jarvisapp: agent sécurité inactif (Claude Code introuvable)")
@@ -1188,25 +1205,28 @@ func main() {
 	if scheduler != nil {
 		// Le premier passage rattrape ce qui a été manqué pendant l'arrêt
 		// (moins de 12 h), puis une fois par minute.
-		go scheduler.Run(context.Background())
+		lc.Go("consignes planifiées", scheduler.Run)
 		log.Printf("jarvisapp: consignes planifiées actives (fuseau %s)", time.Local)
 	}
 	if *ticketPickup > 0 {
-		go ticketManager.RunPickUp(context.Background(), *ticketPickup)
+		interval := *ticketPickup
+		lc.Go("relève des tickets", func(ctx context.Context) { ticketManager.RunPickUp(ctx, interval) })
 		log.Printf("jarvisapp: relève des tickets toutes les %s", *ticketPickup)
 	} else if ticketManager.Claude != nil || ticketManager.Developer != nil {
 		// Sans relève des brouillons, les tickets en pause (limite d'usage
 		// de Claude) et ceux que l'utilisateur a mis en file démarrent quand
 		// même seuls.
-		go ticketManager.RunResumes(context.Background(), 5*time.Minute)
+		lc.Go("reprise des tickets", func(ctx context.Context) { ticketManager.RunResumes(ctx, 5*time.Minute) })
 	}
 	if !*tailnet {
 		log.Printf("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
 	}
 	handler := srv.frontHandler(mux, hosts, *tailnet)
-	if err := http.Serve(ln, handler); err != nil {
+	if err := lc.Serve(ln, handler); err != nil {
 		log.Fatalf("jarvisapp: %v", err)
 	}
+	lc.Wait()
+	log.Printf("jarvisapp: arrêt propre terminé")
 }
 
 // persistJobLocally branche une copie locale additionnelle (internal/store,

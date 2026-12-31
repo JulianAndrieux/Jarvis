@@ -69,6 +69,8 @@ type monitorConfig struct {
 	// NvidiaSMI : chemin de nvidia-smi ; vide = recherche, « none » = pas
 	// de GPU supervisé.
 	NvidiaSMI string
+	// Go lance une boucle de fond (l'arrêt propre l'attend) ; nil = go fn(ctx).
+	Go func(fn func(context.Context))
 }
 
 // monitorParts : ce que la supervision fournit au serveur web.
@@ -90,6 +92,13 @@ func startMonitoring(ctx context.Context, cfg monitorConfig, logf func(string, .
 	if !cfg.Enabled {
 		return monitorParts{}
 	}
+	start := func(fn func(context.Context)) {
+		if cfg.Go != nil {
+			cfg.Go(fn)
+			return
+		}
+		go fn(ctx)
+	}
 	var p monitorParts
 	tracker := &sysmon.Tracker{Path: cfg.AvailabilityFile, Tick: time.Minute, Logf: logf}
 	if err := tracker.Start(); err != nil {
@@ -97,7 +106,7 @@ func startMonitoring(ctx context.Context, cfg monitorConfig, logf func(string, .
 		tracker = &sysmon.Tracker{Tick: time.Minute, Logf: logf}
 		_ = tracker.Start()
 	}
-	go tracker.Run(ctx)
+	start(tracker.Run)
 	p.Availability = tracker
 
 	src := sysmon.ProcSource{}
@@ -112,7 +121,7 @@ func startMonitoring(ctx context.Context, cfg monitorConfig, logf func(string, .
 		logf("jarvisapp: supervision : aucun nvidia-smi, GPU non supervisé")
 	}
 	p.SysMon = &sysmon.Sampler{Source: src, Interval: cfg.Interval, Keep: 240, Logf: logf}
-	go p.SysMon.Run(ctx)
+	start(p.SysMon.Run)
 
 	var roots []sysmon.DirRoot
 	if cfg.Home != "" {
@@ -122,7 +131,7 @@ func startMonitoring(ctx context.Context, cfg monitorConfig, logf func(string, .
 		roots = append(roots, sysmon.DirRoot{Label: "Dépôt", Path: cfg.ModuleDir})
 	}
 	p.DirSizes = &sysmon.DirSizer{Roots: roots}
-	go p.DirSizes.Run(ctx)
+	start(p.DirSizes.Run)
 
 	osrelease, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	p.WSL = sysmon.IsWSL(string(osrelease))

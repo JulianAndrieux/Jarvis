@@ -199,11 +199,17 @@ func (s *Service) ArchiveNoReply(ctx context.Context) (int, error) {
 }
 
 // Run relève tout de suite, puis à chaque intervalle ou demande ; le tri
-// tourne à côté, relancé après chaque relève. Jusqu'à l'arrêt de ctx.
+// tourne à côté, relancé après chaque relève. Jusqu'à l'arrêt de ctx ; Run
+// ne rend la main qu'une fois le tri en cours terminé (arrêt propre,
+// audit QUA-03).
 func (s *Service) Run(ctx context.Context) {
 	interval := s.interval()
 	kick, triage := s.channelsBoth()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		for {
 			if more := s.triageOnce(ctx); more && ctx.Err() == nil {
 				continue // d'autres attendent : sans attendre l'intervalle
