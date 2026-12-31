@@ -216,6 +216,7 @@ func main() {
 	atlasConn := mongoConn
 	localConn := mongoLocalURI(*mongoLocalFlag, os.Getenv)
 	home, _ := os.UserHomeDir()
+	tightenJarvisDir(home, log.Printf) // SEC-11, avant le lien de secours
 	if *dbFallbackMarker == "" {
 		*dbFallbackMarker = filepath.Join(home, ".jarvis", "db-fallback.json")
 	}

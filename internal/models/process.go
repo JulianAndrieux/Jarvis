@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 // ProcessRunner démarre les serveurs llama.cpp en processus détachés et
@@ -22,10 +23,7 @@ type ProcessRunner struct {
 }
 
 func (r ProcessRunner) Start(s Server) error {
-	if err := os.MkdirAll(r.LogDir, 0o755); err != nil {
-		return err
-	}
-	logFile, err := os.OpenFile(filepath.Join(r.LogDir, s.Name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	logFile, err := privfs.OpenLog(filepath.Join(r.LogDir, s.Name+".log")) // SEC-11
 	if err != nil {
 		return err
 	}

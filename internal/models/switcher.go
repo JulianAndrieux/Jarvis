@@ -11,10 +11,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 // Server : un serveur llama.cpp d'un profil.
@@ -50,10 +51,8 @@ func SaveConfig(path string, c Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
+	// 0600, dossier 0700 (SEC-11).
+	return privfs.WriteFile(path, data)
 }
 
 // Runner démarre et arrête les serveurs (ProcessRunner en production).

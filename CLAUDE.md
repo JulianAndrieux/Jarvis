@@ -4871,6 +4871,27 @@ décisions : `docs/plan-multi-environnement.md`.
     écrit par un modèle avant tout regard (SEC-17). Le hold ne dépend que
     de la présence de l'authentification, pas de l'auteur du ticket.
 
+- **Ticket « Audit 05 — Journaux et dossiers de `~/.jarvis` privés
+  [SEC-11] » : fait.** Les journaux (lien de secours du propriétaire
+  compris) étaient en 0644 dans des dossiers en 0755.
+  - **`internal/privfs`** (nouveau, bibliothèque standard) : `OpenLog`
+    (0600, droits d'un journal existant corrigés à l'ouverture, dossier
+    0700), `MkdirAll` (0700, même si le dossier existait), `WriteFile`
+    (0600). Utilisé par le lanceur (`StartProcess`, `setupLogging`,
+    `SaveConfig`), les serveurs de modèles (`ProcessRunner.Start`,
+    `models.SaveConfig` — **`models.json` passé de 0644 à 0600**) et le
+    marqueur de déploiement ; `~/.jarvis/worktrees` créé en 0700.
+  - **Correction au démarrage** (`privfs.Tighten`, lanceur avant d'ouvrir
+    son journal, jarvisapp avant d'écrire le lien de secours) : `~/.jarvis`
+    et ses sous-dossiers directs en 0700, ses fichiers et ceux de `logs/`
+    en 0600 ; rien n'est élargi, liens jamais suivis, pas de descente dans
+    les copies de travail ; nombre de chemins corrigés journalisé, une
+    erreur n'est jamais fatale.
+  - **Limites** : sous systemd, la sortie de jarvisapp (lien de secours
+    compris) va dans journald, dont l'accès dépend du système ; URI Atlas
+    et clé de `secretbox` restent sur disque (trousseau du système à
+    faire).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

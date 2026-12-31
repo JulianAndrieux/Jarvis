@@ -2,13 +2,13 @@ package launcher
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/JulianAndrieux/Jarvis/internal/models"
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 // ResolvePath retourne path tel quel s'il est absolu, sinon path joint
@@ -148,10 +148,9 @@ func EnvForJarvisApp(cfg Config, base []string) []string {
 // pensé pour tourner sans terminal visible (raccourci Dock) — sans ce
 // fichier, toute sortie des serveurs serait perdue.
 func StartProcess(name string, args, env []string, dir, logPath string) (*exec.Cmd, error) {
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return nil, fmt.Errorf("launcher: create log dir for %s: %w", logPath, err)
-	}
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	// Journal privé (0600, dossier 0700) : il contient le lien de secours
+	// du propriétaire (SEC-11).
+	logFile, err := privfs.OpenLog(logPath)
 	if err != nil {
 		return nil, fmt.Errorf("launcher: open log file %s: %w", logPath, err)
 	}

@@ -85,7 +85,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
 | SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
 | SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué | faible | M | 2 |
-| SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans | moyenne | S | 1 |
+| SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
 | SEC-12 | Actions directes de l'assistant hors mode validation | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
 | SEC-14 | Réponses HTTP lues sans borne de taille | faible | S | 2 |
@@ -294,7 +294,7 @@ environnement sur liste blanche, `Setpgid`, arrêt du groupe au délai,
 sortie bornée ; l'adopter d'abord dans `claudecode` puis dans `formats` et
 `testrunner`. Test : un enfant qui dort est tué avec son parent. Effort M.
 
-### SEC-11 — Journaux lisibles par tous, lien de secours écrit dedans
+### SEC-11 — Journaux lisibles par tous, lien de secours écrit dedans (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `internal/launcher/process.go:151`, `cmd/jarvisapp/main.go:928`, `internal/launcher/config.go:121`, `internal/deploy/marker.go:61`
 **Constat** : les journaux de `~/.jarvis/logs` sont créés en 0644 dans un
@@ -312,6 +312,18 @@ recommandé, cf. exception 10).
 0700 (corriger aussi les dossiers existants au démarrage) ; test sur les
 permissions. À terme : URI et clé dans le trousseau du système (Keychain,
 Secret Service). Effort S.
+**Correction** : `internal/privfs` — journaux ouverts par `privfs.OpenLog`
+en 0600 (droits d'un journal existant corrigés à l'ouverture : lanceur,
+jarvisapp, serveurs de modèles), dossiers créés en 0700
+(`launcher.SaveConfig`, `deploy.WriteMarker`, `models.SaveConfig` — dont
+`models.json`, passé de 0644 à 0600 —, `workspace`) ; au démarrage, le
+lanceur et jarvisapp appellent `privfs.Tighten(~/.jarvis)` : `~/.jarvis` et
+ses sous-dossiers directs en 0700, ses fichiers et ceux de `logs/` en 0600,
+rien n'est élargi, liens jamais suivis. Tests : `internal/privfs`,
+`TestStartProcess_LogIsPrivate`, `TestTightenJarvisDir_FixesAtStartup`.
+Restent ouverts : URI et clé dans le trousseau du système ; sous systemd,
+la sortie de jarvisapp (lien de secours compris) va dans journald, dont
+l'accès dépend de la configuration du système.
 
 ### SEC-12 — Actions directes de l'assistant hors mode validation
 **Gravité** : moyenne
@@ -619,10 +631,10 @@ validés.
 | `~/.jarvis/secret.key` | clé AES-256 | 0600 |
 | `~/.jarvis/mail.json` | boîte, mot de passe chiffré | 0600 |
 | `~/.jarvis/oauth.json` | client OAuth Google | 0600 (attendu) |
-| `~/.jarvis/launcher.json` | réglages, URI Atlas en clair | 0600, dossier 0755 |
+| `~/.jarvis/launcher.json` | réglages, URI Atlas en clair | 0600, dossier 0700 |
 | `~/.jarvis/models.json`, `deploy.json`, `db-fallback.json` | profils, marqueurs | 0600 |
 | `~/.jarvis/backups/` | archives de la base, non chiffrées | dossier 0700 |
-| `~/.jarvis/logs/*.log` | journaux, **lien de secours** | **0644**, dossier 0755 (SEC-11) |
+| `~/.jarvis/logs/*.log` | journaux, **lien de secours** | 0600, dossier 0700 (SEC-11, corrigé) |
 
 ### D. Sorties réseau
 

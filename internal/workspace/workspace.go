@@ -58,7 +58,7 @@ func (m Manager) Prepare(ctx context.Context, id string) (string, error) {
 		}
 		return dir, nil
 	}
-	if err := os.MkdirAll(m.Root, 0o755); err != nil {
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
 		return "", fmt.Errorf("workspace: %w", err)
 	}
 	args := []string{"worktree", "add", "-b", branchName(id), dir, m.base()}
@@ -127,7 +127,7 @@ func (m Manager) Discard(ctx context.Context, id string) error {
 // sans jamais voir les données locales du dépôt (data/…). release la
 // supprime.
 func (m Manager) Snapshot(ctx context.Context) (dir string, release func(), err error) {
-	if err := os.MkdirAll(m.Root, 0o755); err != nil {
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
 		return "", nil, fmt.Errorf("workspace: %w", err)
 	}
 	dir, err = os.MkdirTemp(m.Root, "snapshot-")

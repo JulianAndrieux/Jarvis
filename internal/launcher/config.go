@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 // Config rassemble tout ce que le lanceur doit savoir pour démarrer les
@@ -121,7 +123,7 @@ func LoadConfig(path string) (Config, error) {
 // parents si besoin. Permissions restreintes au propriétaire (0600) :
 // le fichier contient l'URI MongoDB en clair (identifiants compris).
 func SaveConfig(path string, cfg Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := privfs.MkdirAll(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("launcher: create config dir: %w", err)
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")

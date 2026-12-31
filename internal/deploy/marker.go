@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 // Marker décrit un déploiement en attente de confirmation.
@@ -58,7 +60,7 @@ func WriteMarker(path string, m Marker) error {
 	if err != nil {
 		return fmt.Errorf("deploy: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := privfs.MkdirAll(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("deploy: %w", err)
 	}
 	tmp := path + ".tmp"

@@ -23,6 +23,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/deploy"
 	"github.com/JulianAndrieux/Jarvis/internal/launcher"
 	"github.com/JulianAndrieux/Jarvis/internal/models"
+	"github.com/JulianAndrieux/Jarvis/internal/privfs"
 )
 
 func main() {
@@ -33,12 +34,20 @@ func main() {
 	}
 
 	jarvisDir := filepath.Join(home, ".jarvis")
+	// SEC-11 : droits de ~/.jarvis resserrés avant d'ouvrir le journal.
+	tightened, tightenErr := privfs.Tighten(jarvisDir)
 	logFile, err := setupLogging(filepath.Join(jarvisDir, "logs", "launcher.log"))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jarvis-launcher: %v\n", err)
 		os.Exit(1)
 	}
 	defer logFile.Close()
+	if len(tightened) > 0 {
+		log.Printf("droits de ~/.jarvis resserrés (%d chemin(s), SEC-11)", len(tightened))
+	}
+	if tightenErr != nil {
+		log.Printf("avertissement : droits de ~/.jarvis : %v", tightenErr)
+	}
 
 	if err := run(jarvisDir, home); err != nil {
 		log.Fatalf("jarvis-launcher: %v", err)
@@ -49,10 +58,7 @@ func main() {
 // depuis un terminal) et dans un fichier (seul moyen d'observer quoi
 // que ce soit une fois lancé sans terminal, depuis le Dock).
 func setupLogging(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("créer le répertoire de logs: %w", err)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := privfs.OpenLog(path) // 0600, dossier 0700 (SEC-11)
 	if err != nil {
 		return nil, fmt.Errorf("ouvrir %s: %w", path, err)
 	}
