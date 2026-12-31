@@ -60,13 +60,14 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 	if !s.ticketsEnabled(w) {
 		return
 	}
-	list, err := s.Tickets.List(r.Context(), "")
+	all, err := s.Tickets.List(r.Context(), "")
 	if err != nil {
 		http.Error(w, "erreur de lecture des tickets : "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	v := templates.TicketsView{List: list}
+	value := r.URL.Query().Get("status")
+	v := templates.TicketsView{List: templates.FilterTickets(all, value), Filters: templates.BuildTicketFilters(all, value), Total: len(all)}
 	if err := templates.TicketsPage(v).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render tickets: %v\n", err)
 	}

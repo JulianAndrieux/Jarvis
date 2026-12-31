@@ -35,6 +35,20 @@ const (
 	Queued Status = "en_file"
 )
 
+// AllStatuses : tous les statuts, dans l'ordre du cycle de vie (filtres de
+// la page Tickets).
+var AllStatuses = []Status{Draft, Queued, Analyzing, PlanReady, PlanApproved, Developing, Paused, Review, Accepted, Deploying, Deployed, Failed, Cancelled}
+
+// ParseStatus : le statut nommé s, s'il existe (comparaison exacte).
+func ParseStatus(s string) (Status, bool) {
+	for _, st := range AllStatuses {
+		if string(st) == s {
+			return st, true
+		}
+	}
+	return "", false
+}
+
 // transitions : seules ces étapes s'enchaînent. Pas de plan validé sans
 // analyse, un ticket annulé repart en brouillon (ressuscité) ; un échec
 // se relance.

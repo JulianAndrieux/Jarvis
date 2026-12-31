@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"net/url"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
@@ -9,7 +10,95 @@ import (
 
 // TicketsView : la liste des tickets et le formulaire de création.
 type TicketsView struct {
-	List []tickets.Ticket
+	List    []tickets.Ticket
+	Filters []TicketFilter
+	// Total : tickets chargés, tous statuts confondus.
+	Total int
+}
+
+// TicketFilter : une pastille de filtre par statut.
+type TicketFilter struct {
+	Value  string // "" (non déployés), "all", ou un statut
+	Label  string
+	Count  int
+	Active bool
+}
+
+// TicketFilterAll : la valeur de ?status= qui montre tous les tickets.
+const TicketFilterAll = "all"
+
+// normalizeTicketFilter : "", "all" ou un statut connu ; toute autre valeur
+// retombe sur le défaut (un vieux favori ne casse pas la page).
+func normalizeTicketFilter(value string) string {
+	if value == TicketFilterAll {
+		return value
+	}
+	if st, ok := tickets.ParseStatus(value); ok {
+		return string(st)
+	}
+	return ""
+}
+
+func ticketMatches(t tickets.Ticket, value string) bool {
+	switch value {
+	case TicketFilterAll:
+		return true
+	case "":
+		return t.Status != tickets.Deployed
+	}
+	return string(t.Status) == value
+}
+
+// FilterTickets : les tickets du filtre value, dans l'ordre d'origine. Par
+// défaut, tous sauf les déployés.
+func FilterTickets(list []tickets.Ticket, value string) []tickets.Ticket {
+	value = normalizeTicketFilter(value)
+	out := []tickets.Ticket{}
+	for _, t := range list {
+		if ticketMatches(t, value) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// BuildTicketFilters : « Non déployés », « Tous », puis chaque statut qui a
+// au moins un ticket (ou celui demandé), dans l'ordre du cycle de vie.
+func BuildTicketFilters(list []tickets.Ticket, value string) []TicketFilter {
+	value = normalizeTicketFilter(value)
+	counts := map[tickets.Status]int{}
+	for _, t := range list {
+		counts[t.Status]++
+	}
+	out := []TicketFilter{
+		{Value: "", Label: "Non déployés", Count: len(list) - counts[tickets.Deployed], Active: value == ""},
+		{Value: TicketFilterAll, Label: "Tous", Count: len(list), Active: value == TicketFilterAll},
+	}
+	for _, st := range tickets.AllStatuses {
+		if counts[st] == 0 && string(st) != value {
+			continue
+		}
+		out = append(out, TicketFilter{Value: string(st), Label: st.Label(), Count: counts[st], Active: string(st) == value})
+	}
+	return out
+}
+
+// ticketFilterURL : l'adresse d'une pastille.
+func ticketFilterURL(value string) string {
+	if value == "" {
+		return "/tickets"
+	}
+	return "/tickets?" + url.Values{"status": {value}}.Encode()
+}
+
+// activeTicketFilter : la valeur du filtre actif ("" par défaut).
+func activeTicketFilter(filters []TicketFilter) string {
+	for _, f := range filters {
+		if f.Active {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 // TicketActions : ce que la page d'un ticket doit savoir en plus de lui.

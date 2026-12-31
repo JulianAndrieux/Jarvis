@@ -1,6 +1,10 @@
 package templates
 
-import "github.com/JulianAndrieux/Jarvis/internal/tickets"
+import (
+	"strconv"
+
+	"github.com/JulianAndrieux/Jarvis/internal/tickets"
+)
 
 templ TicketsPage(v TicketsView) {
 	@Layout("Jarvis — tickets", "tickets") {
@@ -18,8 +22,24 @@ templ TicketsPage(v TicketsView) {
 					<button type="submit" class="button-primary">Créer le ticket</button>
 				</form>
 				<div class="ticket-list">
-					if len(v.List) == 0 {
+					if v.Total > 0 {
+						<div class="type-filters ticket-filters">
+							for _, f := range v.Filters {
+								<a class={ "chip", "filter-chip", templ.KV("active", f.Active) } href={ templ.SafeURL(ticketFilterURL(f.Value)) }>{ f.Label } <span class="muted">{ strconv.Itoa(f.Count) }</span></a>
+							}
+						</div>
+					}
+					if v.Total == 0 {
 						<div class="empty-state"><p>Aucun ticket pour l'instant.</p></div>
+					} else if len(v.List) == 0 {
+						<div class="empty-state">
+							if activeTicketFilter(v.Filters) == "" {
+								<p>Aucun ticket non déployé.</p>
+							} else {
+								<p>Aucun ticket dans cet état.</p>
+							}
+							<p><a href="/tickets?status=all">Voir tous les tickets</a></p>
+						</div>
 					}
 					for _, t := range v.List {
 						<a class="ticket-row" href={ templ.SafeURL("/tickets/" + t.ID) }>

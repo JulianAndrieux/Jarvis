@@ -4801,6 +4801,13 @@ décisions : `docs/plan-multi-environnement.md`.
   - **Non validé** : un vrai audit par le CLI de Claude, la notification
     dans un navigateur.
 
+- **Ticket « Filtrer les tickets par statut » : fait.** Pastilles au-dessus
+  de la liste des tickets (`?status=`) : « Non déployés » par défaut (tout
+  sauf « Déployé », annulés et échecs compris), « Tous », puis chaque statut
+  présent avec son nombre (`tickets.AllStatuses`, ordre du cycle de vie).
+  Valeur inconnue = défaut, jamais réaffichée. Filtrage en Go sur les
+  `MaxList` tickets les plus récents (store et contrat inchangés).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
