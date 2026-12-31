@@ -20,6 +20,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/news"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
+	"github.com/JulianAndrieux/Jarvis/internal/secaudit"
 	"github.com/JulianAndrieux/Jarvis/internal/trading"
 	"io/fs"
 	"log"
@@ -169,6 +170,11 @@ func main() {
 	ticketAutoPush := flag.Bool("ticket-auto-push", true, "Pousser main vers GitHub après chaque ticket déployé (jamais de push forcé)")
 	auditTickets := flag.Bool("audit-tickets", true, "Au démarrage, créer et lancer un ticket par ligne du plan de remédiation de l'audit (une seule fois par ligne)")
 	auditDoc := flag.String("audit-doc", projectinfo.AuditPath, "Document d'audit sécurité et qualité, relatif à la racine du module")
+	securityAudit := flag.Bool("security-audit", true, "Agent sécurité : Claude Code audite main (lecture seule, instantané git) si main a changé, ouvre un ticket par faille et notifie les critiques ; sans effet sans Claude Code")
+	securityAuditInterval := flag.Duration("security-audit-interval", time.Hour, "Intervalle des réveils de l'agent sécurité (un audit seulement si main a changé)")
+	securityAuditMaxAge := flag.Duration("security-audit-max-age", 24*time.Hour, "Audit complet du dépôt par l'agent sécurité au moins aussi souvent")
+	securityAuditMaxTickets := flag.Int("security-audit-max-tickets", secaudit.DefaultMaxTickets, "Tickets non critiques ouverts par l'agent sécurité à chaque audit, au plus (les critiques le sont toujours)")
+	securityAuditState := flag.String("security-audit-state", defaultSecurityAuditState(), "État de l'agent sécurité (dernier commit audité, constats) — fichier local 0600 ; vide = en mémoire, chaque redémarrage refait un audit complet")
 	ticketPickup := flag.Duration("ticket-pickup", 5*time.Minute, "Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée")
 	ticketAutoRetry := flag.Int("ticket-auto-retry", 2, "Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand un nouveau plan est proposé) ; 0 = désactivées")
 	ticketRetryDelay := flag.Duration("ticket-retry-delay", 10*time.Minute, "Délai avant la relance automatique d'un ticket en échec, doublé à chaque relance")
@@ -776,6 +782,7 @@ func main() {
 	log.Printf("jarvisapp: agent des tickets -> %s (%s)", *agentURL, *agentModel)
 	// Claude Code (jalon 41) : mêmes étapes, même vérification par Jarvis,
 	// mais le travail d'agent part à Claude plutôt qu'au modèle local.
+	var secAudit *secaudit.Service
 	if bin, err := findClaude(*claudeBin); err == nil {
 		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout, Limits: claudeLimits}
 		snapRoot := *worktreesDir
@@ -794,6 +801,11 @@ func main() {
 		ticketManager.Claude = set
 		ticketManager.DefaultAgent = tickets.AgentKind(*ticketAgent)
 		log.Printf("jarvisapp: Claude Code pour les tickets -> %s", bin)
+		secAudit = newSecurityAudit(securityAuditDeps{
+			On: *securityAudit, Runner: cli, Repo: snapshots, Tickets: ticketManager, Limits: claudeLimits,
+			Notifier: notifier, StatePath: *securityAuditState, Interval: *securityAuditInterval,
+			MaxAge: *securityAuditMaxAge, MaxTickets: *securityAuditMaxTickets, Log: log.Printf,
+		})
 	} else {
 		log.Printf("jarvisapp: Claude Code introuvable (%v) : tickets au modèle local seulement", err)
 	}
@@ -1162,6 +1174,12 @@ func main() {
 		if err != nil {
 			log.Printf("jarvisapp: tickets de l'audit : %v", err)
 		}
+	}
+	if secAudit != nil {
+		go secAudit.Run(context.Background())
+		log.Printf("jarvisapp: agent sécurité : réveil toutes les %s (audit si main a changé, complet toutes les %s)", *securityAuditInterval, *securityAuditMaxAge)
+	} else if *securityAudit {
+		log.Printf("jarvisapp: agent sécurité inactif (Claude Code introuvable)")
 	}
 	if scheduler != nil {
 		// Le premier passage rattrape ce qui a été manqué pendant l'arrêt

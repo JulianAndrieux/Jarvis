@@ -53,6 +53,10 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Ni création ni lancement des tickets de l'audit (ticket « Sécurité et
 	// qualité »).
 	overrides["audit-tickets"] = "false"
+	// Ni audit par l'agent sécurité (il lancerait Claude et créerait des
+	// tickets), ni écriture de son état.
+	overrides["security-audit"] = "false"
+	overrides["security-audit-state"] = ""
 	overrides["mail-config"] = ""
 	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
 	// de contrôle.

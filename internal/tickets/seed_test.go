@@ -71,6 +71,27 @@ func TestSeed_CreatesInOrderAndStartsOneAtATime(t *testing.T) {
 	}
 }
 
+func TestSeed_OriginInEvent(t *testing.T) {
+	analyst := &fakeAnalyst{plan: "p", proceed: make(chan struct{})}
+	defer close(analyst.proceed)
+	m, s := newManager(analyst)
+	m.Now = steppingClock()
+	props := []Proposal{
+		{Key: "Sécu x", Title: "Sécu x — faille", Need: "n", Origin: "l'agent sécurité"},
+		{Key: "Audit 01", Title: "Audit 01 — titre", Need: "n"},
+	}
+	if _, err := m.Seed(context.Background(), props); err != nil {
+		t.Fatal(err)
+	}
+	got := byTitle(t, s)
+	if tk := got["Sécu x — faille"]; !hasEvent(tk, EventStatus, "Créé depuis l'agent sécurité (Sécu x)") {
+		t.Errorf("events = %+v", tk.Events)
+	}
+	if tk := got["Audit 01 — titre"]; !hasEvent(tk, EventStatus, "Créé depuis l'audit sécurité et qualité (Audit 01)") {
+		t.Errorf("events = %+v", tk.Events)
+	}
+}
+
 func TestSeed_IsIdempotent(t *testing.T) {
 	analyst := &fakeAnalyst{plan: "p", proceed: make(chan struct{})}
 	defer close(analyst.proceed)

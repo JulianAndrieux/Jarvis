@@ -173,6 +173,32 @@ func TestService_DefaultScopeWithoutContext(t *testing.T) {
 	}
 }
 
+// Agent sécurité : sa catégorie, en dernier, réglable comme les autres.
+func TestSecurityCategory(t *testing.T) {
+	if KindSecurityCritical.Category() != CatSecurity {
+		t.Errorf("catégorie = %s", KindSecurityCritical.Category())
+	}
+	cats := Categories()
+	if cats[len(cats)-1] != CatSecurity {
+		t.Errorf("Categories() = %v, veut Sécurité en dernier", cats)
+	}
+	if CatSecurity.Label() != "Sécurité" || CatSecurity.Icon() != "🛡" {
+		t.Errorf("libellé = %q, icône = %q", CatSecurity.Label(), CatSecurity.Icon())
+	}
+	s, c, _ := newService()
+	ctx := scoped(userScope("e", "u"))
+	s.Publish(ctx, "e", Event{User: "u", Kind: KindSecurityCritical, Title: "faille"})
+	if f, _ := s.Feed(ctx, c.Now().Add(-time.Hour)); len(f.Events) != 1 {
+		t.Fatalf("Feed = %+v", f)
+	}
+	if err := s.SetEnabled(ctx, CatSecurity, false); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := s.Feed(ctx, c.Now().Add(-time.Hour)); len(f.Events) != 0 {
+		t.Errorf("Feed après désactivation = %+v", f)
+	}
+}
+
 func TestKindCategories(t *testing.T) {
 	for k, c := range map[Kind]Category{
 		KindAssistantReply: CatAssistant, KindDocumentDone: CatDocuments, KindDocumentFailed: CatDocuments,

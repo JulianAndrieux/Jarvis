@@ -26,11 +26,12 @@ const (
 	CatDocuments Category = "documents"
 	CatTickets   Category = "tickets"
 	CatSchedules Category = "schedules"
+	CatSecurity  Category = "security"
 )
 
 // Categories, dans l'ordre d'affichage.
 func Categories() []Category {
-	return []Category{CatAssistant, CatDocuments, CatTickets, CatSchedules}
+	return []Category{CatAssistant, CatDocuments, CatTickets, CatSchedules, CatSecurity}
 }
 
 // Label : le nom affiché d'une catégorie.
@@ -44,6 +45,8 @@ func (c Category) Label() string {
 		return "Tickets"
 	case CatSchedules:
 		return "Résumés planifiés"
+	case CatSecurity:
+		return "Sécurité"
 	}
 	return string(c)
 }
@@ -59,6 +62,8 @@ func (c Category) Icon() string {
 		return "🎫"
 	case CatSchedules:
 		return "☀"
+	case CatSecurity:
+		return "🛡"
 	}
 	return "🔔"
 }
@@ -75,6 +80,9 @@ const (
 	KindTicketWaiting  Kind = "ticket_waiting"
 	KindScheduleReady  Kind = "schedule_ready"
 	KindScheduleFailed Kind = "schedule_failed"
+	// KindSecurityCritical : l'agent sécurité a trouvé une faille critique
+	// nouvelle (réservée au propriétaire).
+	KindSecurityCritical Kind = "security_critical"
 )
 
 // Category : la catégorie d'un genre d'événement.
@@ -88,6 +96,8 @@ func (k Kind) Category() Category {
 		return CatTickets
 	case KindScheduleReady, KindScheduleFailed:
 		return CatSchedules
+	case KindSecurityCritical:
+		return CatSecurity
 	}
 	return ""
 }

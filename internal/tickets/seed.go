@@ -12,6 +12,9 @@ import (
 // l'identifie, Title commence par Key suivie de « — ».
 type Proposal struct {
 	Key, Title, Need, Acceptance string
+	// Origin : d'où vient la proposition, dans le fil (« l'agent
+	// sécurité ») ; vide = l'audit sécurité et qualité.
+	Origin string
 }
 
 // SeedResult : les identifiants des tickets créés, les clés déjà présentes,
@@ -57,7 +60,11 @@ func (m *Manager) Seed(ctx context.Context, props []Proposal) (SeedResult, error
 			return res, errors.Join(append(launchErrs, err)...)
 		}
 		res.Created = append(res.Created, t.ID)
-		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Créé depuis l'audit sécurité et qualité (" + p.Key + ")"})
+		origin := strings.TrimSpace(p.Origin)
+		if origin == "" {
+			origin = "l'audit sécurité et qualité"
+		}
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Créé depuis " + origin + " (" + p.Key + ")"})
 		if err := m.StartAnalysis(ctx, t.ID); err != nil {
 			res.NotStarted = append(res.NotStarted, t.ID)
 			launchErrs = append(launchErrs, fmt.Errorf("%s non lancé : %w", p.Key, err))

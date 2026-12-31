@@ -65,7 +65,7 @@ des **exceptions décidées explicitement** par l'utilisateur (CLAUDE.md,
 | 2 | documents importés, PDF compris | MongoDB Atlas (réplique) | `--db-sync=false` + base locale |
 | 3 | notes et tâches | Atlas | idem |
 | 4 | emails et pièces jointes ≤ 15 Mo ; brouillons déposés par IMAP | Atlas ; boîte de l'utilisateur | `--mail-config` absent |
-| 5 | code versionné et texte des tickets | API Anthropic (Claude Code) | `--ticket-default-agent local` |
+| 5 | code versionné et texte des tickets ; instantané de main pour l'agent sécurité | API Anthropic (Claude Code) | `--ticket-default-agent local`, `--security-audit=false` |
 | 6 | échange d'authentification | Google | `oauth.json` absent |
 | 7 | slugs, jetons, recherches de marchés | API publiques Polymarket | `--polymarket=false` |
 | 8 | mots-clés des marchés ; téléchargement de flux | GDELT, flux RSS | `--collect=false`, `--gdelt-url ""` |
@@ -117,6 +117,7 @@ jetables.
 | `internal/webapp` | Documents (jobs) : `JobManager`, file de traitement, indexation, dossiers, miniatures, doublons, overlay du changeset | `Store`, `FolderStore` : fake, Mongo + GridFS |
 | `internal/notes` | Notes en boîtes Markdown, tâches (échéance, priorité, lignes `^`), saisie rapide | `Store` : fake, Mongo |
 | `internal/notify` | Notifications de fin de long travail (assistant, document, ticket, résumé planifié), par user et par environnement, sondées par la page ; réglage par catégorie ; aucun accès réseau hors de la base | `Store` : fake, Mongo ; `Service` |
+| `internal/secaudit` | Agent sécurité : audit horaire du code par Claude Code (si main a changé, complet une fois par jour), un ticket par faille, notification des failles critiques | `Auditor` : fake, Claude Code (`claudecode.SecurityAuditor`) ; `Service` ; état `~/.jarvis/security-audit.json` |
 | `internal/projects` | Projets : dossiers, emails, notes et tâches rattachés, consignes de l'assistant ; rattachements par le changeset | `Store` : fake, Mongo ; `Overlay`, `Applier` |
 | `internal/mail` | Relève, tri, réponses attendues, paiements, brouillons | `Store` : fake, Mongo |
 | `internal/imap` | Client IMAP4rev1 minimal (EXAMINE, FETCH en PEEK, LIST, APPEND) | — |
@@ -316,6 +317,7 @@ stockage sur disque (`internal/store`), sans base.
 | Lecture des agendas ICS | 15 min | `--calendar-config`, `--calendar-interval` |
 | Consignes planifiées de l'assistant | chaque minute | `--assistant-schedules` |
 | Relève des tickets (reprises, file, relances, brouillons) | 5 min | `--ticket-pickup` |
+| Agent sécurité (audit si main a changé, complet toutes les 24 h) | 1 h | `--security-audit`, `--security-audit-interval`, `--security-audit-max-age`, `--security-audit-max-tickets`, `--security-audit-state` |
 | Réplication local → Atlas | continue (change stream) | `--db-sync` |
 | Sauvegarde | chaque soir à 22:00 | `--backup`, `--backup-time` |
 

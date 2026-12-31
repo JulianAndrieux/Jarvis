@@ -74,7 +74,8 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      ticket** (choix de l'agent). Seul le code versionné est visible :
      l'analyse lit un instantané git de main, le développement et la
      relecture la copie de travail du ticket (jamais `data/`, ni rien de
-     non versionné) ; outils de fichiers bornés au dossier de travail
+     non versionné), **et l'agent sécurité** (ticket « Agent sécurité ») le
+     même instantané de main, toutes les heures si main a changé ; outils de fichiers bornés au dossier de travail
      (`Read(./**)`… — sans ce motif, Claude lit toute la machine, vérifié).
      Documents, emails, notes et identifiants ne lui sont jamais donnés.
      Limite assumée : `go test` exécute du code écrit par Claude, sans bac à
@@ -488,7 +489,10 @@ vide = aucun agenda téléchargé), `--calendar-interval` (15 min — ticket
 (défauts `notifications`/`notification_settings` — ticket « Notifications »),
 `--audit-tickets` (défaut vrai ; false = aucun ticket d'audit créé),
 `--audit-doc` (`docs/audit-securite-qualite.md` — ticket « Sécurité et
-qualité ») et `--allowed-hosts` (noms d'hôte acceptés en plus ; tout autre
+qualité »), `--security-audit` (défaut vrai), `--security-audit-interval`
+(1 h), `--security-audit-max-age` (24 h), `--security-audit-max-tickets`
+(3) et `--security-audit-state` (`~/.jarvis/security-audit.json` — ticket
+« Agent sécurité ») et `--allowed-hosts` (noms d'hôte acceptés en plus ; tout autre
 en-tête `Host` reçoit 421 — ticket « Audit 01 »).
 `make run-app` lance tout avec les valeurs par défaut du setup ci-dessus
 (`MONGO_URI` doit être exporté dans l'environnement).
@@ -4751,6 +4755,51 @@ décisions : `docs/plan-multi-environnement.md`.
     session (noté dans le test).
   - **Non validé** : un vrai iPhone par Tailscale Serve, un nom MagicDNS
     réel. Un nom légitime oublié reçoit 421 : l'ajouter à `allowed_hosts`.
+
+- **Ticket « Agent sécurité » : fait, testé sans le vrai CLI.** Toutes
+  les heures, un agent sécurité audite le code, fait corriger les failles
+  par le cycle des tickets et prévient le propriétaire d'une faille
+  critique.
+  - **`internal/secaudit`** (nouveau) : port `Auditor` (`FakeAuditor`,
+    `claudecode.SecurityAuditor` : Claude Code en lecture seule dans un
+    instantané git de main, constats par JSON Schema — id stable, titre,
+    gravité `critique`/`haute`/`moyenne`/`basse`, fichier, ligne,
+    description, correctif). `Normalize` contrôle la sortie (gravité
+    connue, id ramené à un slug de 40 caractères, titre non vide, doublons
+    écartés, textes bornés, tri par gravité).
+  - **Quand** (`Service.Pass`, `Run`) : premier réveil 2 min après le
+    démarrage, puis toutes les heures ; audit **seulement si main a
+    changé** depuis le dernier audit réussi (fichiers modifiés,
+    `workspace.Manager.ChangedFiles`, hash hexadécimal seulement), **complet**
+    au premier passage et quand le dernier audit complet date de plus de
+    24 h ; rien pendant une pause de la limite d'usage de Claude ; un audit à
+    la fois, 30 min au plus. État local `~/.jarvis/security-audit.json`
+    (0600, écriture atomique, illisible → `.bad`) : un redémarrage ne
+    relance pas un audit déjà fait ; une erreur d'audit ou de création de
+    ticket garde le commit audité, donc l'audit est retenté au réveil
+    suivant.
+  - **Correction par les tickets** : chaque constat de gravité moyenne ou
+    plus devient un ticket « Sécu <id> — titre [gravité] » par
+    `tickets.Manager.Seed` (idempotent par la clé, tous statuts confondus :
+    un ticket annulé n'est jamais recréé ; fil : « Créé depuis l'agent
+    sécurité », `Proposal.Origin`), qui suit le cycle existant (analyse,
+    développement, vérification, relecture, déploiement, push). Au plus 3
+    tickets non critiques par audit, aucun si 5 tickets de l'agent sont
+    ouverts ; un critique est toujours ouvert. Les tickets existants de
+    l'agent sont donnés à l'auditeur (réutiliser l'id, ne pas resignaler).
+    Les constats « basse » ne sont que notés dans l'état.
+  - **Notification** : une faille critique **nouvelle** publie un
+    événement réservé au propriétaire, dans l'environnement local, nouvelle
+    catégorie **Sécurité** (🛡) de l'onglet Notifications, lien vers le
+    ticket.
+  - L'essai à blanc et la relecture visuelle tournent avec
+    `--security-audit=false --security-audit-state=` (test de garde).
+  - **Limites assumées** : chaque audit est payant (le coût est noté dans
+    l'état et le journal) ; le modèle peut reformuler une faille sous un
+    autre id (doublon possible, à annuler) ou surévaluer une gravité ; un
+    critique passe dans la file des tickets après ceux déjà en attente.
+  - **Non validé** : un vrai audit par le CLI de Claude, la notification
+    dans un navigateur.
 
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
