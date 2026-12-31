@@ -14,11 +14,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
@@ -149,15 +149,18 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	if bin == "" {
 		bin = "claude"
 	}
-	cmd := exec.CommandContext(ctx, bin, c.args(req)...)
+	// SEC-10 : son propre groupe de processus, tué au délai et après la
+	// session — un `go test` ou un serveur lancé par le Bash de Claude ne
+	// lui survit pas.
+	cmd := safecmd.Command(ctx, bin, c.args(req)...)
 	cmd.Dir = req.Dir
 	// SEC-03 : environnement sur liste blanche. Le CLI et tout ce qu'il
 	// lance (dont `go test` sur du code qu'il vient d'écrire) en héritent :
 	// ni URI MongoDB ni autre secret de jarvisapp.
 	cmd.Env = sessionEnv(os.Environ(), req.Edit)
 	cmd.Stdin = strings.NewReader(req.Prompt)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &safecmd.TailBuffer{} // borné : la fin, là où est l'erreur
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return Result{}, fmt.Errorf("claude code : %w", err)
@@ -165,6 +168,7 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("claude code : lancement impossible (%s) : %w", bin, err)
 	}
+	defer safecmd.Reap(cmd)
 	res, perr := parse(stdout, req.Dir, onStep)
 	io.Copy(io.Discard, stdout)
 	werr := cmd.Wait()
@@ -173,12 +177,12 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	}
 	if perr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			perr = fmt.Errorf("%w — %s", perr, clip(msg, 2000))
+			perr = fmt.Errorf("%w — %s", perr, clipTail(msg, 2000))
 		}
 		return Result{}, c.limited(perr, stderr.String())
 	}
 	if werr != nil {
-		return Result{}, c.limited(fmt.Errorf("claude code : %w — %s", werr, clip(strings.TrimSpace(stderr.String()), 2000)), stderr.String())
+		return Result{}, c.limited(fmt.Errorf("claude code : %w — %s", werr, clipTail(strings.TrimSpace(stderr.String()), 2000)), stderr.String())
 	}
 	return res, nil
 }
@@ -340,6 +344,16 @@ func resultText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// clipTail garde les max derniers caractères (la fin d'une sortie
+// d'erreur, là où est la cause).
+func clipTail(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return "…" + string(r[len(r)-max:])
 }
 
 func clip(s string, max int) string {

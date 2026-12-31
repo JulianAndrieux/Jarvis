@@ -1,7 +1,6 @@
 package formats
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 	"github.com/JulianAndrieux/Jarvis/internal/textview"
 )
 
@@ -138,10 +138,11 @@ func (c *LocalConverter) soffice(ctx context.Context, work, src, to, infilter st
 		args = append(args, "--infilter="+infilter)
 	}
 	args = append(args, "--convert-to", to, "--outdir", outDir, src)
-	var output bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdout, cmd.Stderr = &output, &output
+	output := &safecmd.TailBuffer{}
+	cmd := convCommand(ctx, bin, args...)
+	cmd.Stdout, cmd.Stderr = output, output
 	runErr := cmd.Run()
+	safecmd.Reap(cmd) // soffice.bin et ses enfants ne survivent pas
 
 	// LibreOffice sort souvent en 0 même quand la conversion échoue
 	// ("Error: source file could not be loaded") : c'est la présence du
@@ -237,22 +238,47 @@ func BrowserDisplayable(mime string) bool {
 	return false
 }
 
+// convEnv : variables gardées pour les outils de conversion (SEC-10) —
+// la base de safecmd, plus les chemins de bibliothèques et les réglages
+// de LibreOffice (SAL_*).
+var convEnv = &safecmd.Allow{
+	Keys:     []string{"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"},
+	Prefixes: []string{"SAL_"},
+}
+
+// convCommand : un outil de conversion dans son propre groupe (tué au
+// délai), environnement sur liste blanche (ni URI MongoDB ni secret).
+func convCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	cmd := safecmd.Command(ctx, bin, args...)
+	cmd.Env = safecmd.Env(os.Environ(), convEnv)
+	return cmd
+}
+
 func run(ctx context.Context, bin string, args ...string) error {
-	var output bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdout, cmd.Stderr = &output, &output
-	if err := cmd.Run(); err != nil {
+	output := &safecmd.TailBuffer{}
+	cmd := convCommand(ctx, bin, args...)
+	cmd.Stdout, cmd.Stderr = output, output
+	err := cmd.Run()
+	safecmd.Reap(cmd)
+	if err != nil {
 		return fmt.Errorf("%s: %w: %s", bin, err, lastLines(output.String(), 3))
 	}
 	return nil
 }
+
+// maxDetail : longueur maximale du détail d'une erreur d'outil (sa fin).
+const maxDetail = 2000
 
 func lastLines(s string, n int) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	return strings.Join(lines, " | ")
+	out := strings.Join(lines, " | ")
+	if r := []rune(out); len(r) > maxDetail {
+		out = "…" + string(r[len(r)-maxDetail:])
+	}
+	return out
 }
 
 // tableHTML met un tableau CSV en page HTML (texte échappé).

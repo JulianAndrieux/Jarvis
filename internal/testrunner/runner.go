@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // Status est le statut d'un test ou d'un package.
@@ -69,8 +72,12 @@ func Run(ctx context.Context, opts Options) ([]PackageResult, error) {
 	}
 	args = append(args, opts.Patterns...)
 
-	cmd := exec.CommandContext(ctx, "go", args...)
+	// SEC-10 : son propre groupe (le binaire de test lancé par `go test`
+	// est tué avec lui à l'annulation et après la fin), environnement sur
+	// liste blanche.
+	cmd := safecmd.Command(ctx, "go", args...)
 	cmd.Dir = opts.Dir
+	cmd.Env = testEnv(os.Environ(), opts.Integration)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -81,6 +88,7 @@ func Run(ctx context.Context, opts Options) ([]PackageResult, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("testrunner: start go test: %w", err)
 	}
+	defer safecmd.Reap(cmd)
 
 	results, parseErr := parseEvents(stdout)
 
@@ -102,6 +110,24 @@ func Run(ctx context.Context, opts Options) ([]PackageResult, error) {
 	}
 
 	return results, nil
+}
+
+// goTestKeys : chemins et réglages Go gardés pour `go test` — une liste
+// explicite, jamais un préfixe « GO » (qui laisserait passer GOOGLE_*).
+var goTestKeys = []string{
+	"GOPATH", "GOCACHE", "GOMODCACHE", "GOROOT", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN",
+	"GOPRIVATE", "GONOSUMDB", "GONOSUMCHECK", "GOENV", "CGO_ENABLED",
+}
+
+// testEnv : l'environnement de `go test`. Les URI MongoDB ne passent que
+// pour les tests d'intégration, choix explicite de l'utilisateur dans
+// l'onglet Tests (ils en ont besoin) ; tout autre secret est retiré.
+func testEnv(environ []string, integration bool) []string {
+	keys := append([]string(nil), goTestKeys...)
+	if integration {
+		keys = append(keys, "MONGO_URI", "MONGO_LOCAL_URI")
+	}
+	return safecmd.Env(environ, &safecmd.Allow{Keys: keys})
 }
 
 // event est la forme d'une ligne de `go test -json` (voir `go help

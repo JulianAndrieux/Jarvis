@@ -4958,6 +4958,37 @@ décisions : `docs/plan-multi-environnement.md`.
     effacé.
   - Une fois `oauth.json` en place : effacer ce fichier.
 
+- **Ticket « Audit 08 — Commande sûre pour les sous-processus [SEC-10] » :
+  fait, testé avec de faux binaires (et LibreOffice, pdftotext, pdftoppm
+  réels en intégration).** La plupart des sous-processus héritaient de tout
+  l'environnement de jarvisapp, et un petit-enfant (le `go test` lancé par
+  Claude, `soffice.bin`, le binaire de test de l'onglet Tests) survivait au
+  délai.
+  - **`internal/safecmd`** (nouveau, bibliothèque standard, Unix) : `Env`
+    (liste blanche : `PATH HOME USER LOGNAME SHELL TERM LANG TZ TMPDIR`,
+    proxys, certificats, `LC_*`, `XDG_*`, plus `Allow` de l'appelant ;
+    première valeur d'une clé répétée), `Command`/`Prepare` (`Setpgid`, le
+    **groupe** tué en SIGKILL à l'annulation, `WaitDelay` 5 s), `Reap` (tue
+    après la fin ce que la commande a laissé en arrière-plan), `TailBuffer`
+    (garde les 64 Kio de la fin, sans couper un caractère).
+  - **Adopté** : `claudecode` (environnement de SEC-03 inchangé ; groupe tué
+    au délai **et après la session** — rien de lancé par le Bash de Claude
+    ne survit ; stderr borné et erreur montrant sa **fin**, la limite d'usage
+    écrite au bout d'un long stderr reste reconnue), `formats` (soffice,
+    sips, heif-convert ; `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, `SAL_*` ;
+    détail d'erreur borné à 2 000 caractères), `testrunner` (variables Go
+    explicites, jamais un préfixe « GO » ; **`MONGO_URI`/`MONGO_LOCAL_URI`
+    seulement avec « integration »**, choix explicite de l'onglet Tests),
+    `triage`, `bbox`, `parsing` (pdftotext, pdftoppm). `models` : environnement
+    filtré (`LLAMA_*`, `GGML_*`, `CUDA_*`, chemins de bibliothèques), groupe
+    toujours détaché et sans arrêt au délai (il survit à un redémarrage) ;
+    `ProcessRunner.ExtraEnv` pour les tests.
+  - **Limites** : une variable utile oubliée (LibreOffice, Go, llama.cpp)
+    coupe l'outil — l'ajouter à la liste de l'appelant ; un service démarré
+    par Claude dans sa session ne lui survit plus (voulu). Hors périmètre :
+    git, `go build` du déploiement, Chrome de la relecture visuelle, le
+    lanceur, `osascript`/`open`. Pas de bac à sable (SEC-13, SEC-17).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

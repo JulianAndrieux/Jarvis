@@ -130,6 +130,7 @@ jetables.
 | `internal/publicurl` | Validation de l'adresse publique (Tailscale Serve) | — |
 | `internal/secretbox` | Chiffrement AES-256-GCM des identifiants (clé locale) | — |
 | `internal/privfs` | Droits privés des fichiers de `~/.jarvis` (journaux 0600, dossiers 0700) | — |
+| `internal/safecmd` | Lancement sûr des sous-processus : environnement sur liste blanche, groupe tué au délai et après la fin, sortie bornée (SEC-10) | — |
 | `internal/appicon` | Icônes de l'application web installable, dessinées en Go | — |
 | `internal/cameras` | Relais d'une liste fermée de flux go2rtc (image fixe, HLS) | — |
 

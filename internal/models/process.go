@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/privfs"
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // ProcessRunner démarre les serveurs llama.cpp en processus détachés et
@@ -20,6 +22,17 @@ import (
 type ProcessRunner struct {
 	Binary string // llama-server
 	LogDir string
+	// ExtraEnv : variables ajoutées telles quelles après le filtrage de
+	// l'environnement (tests).
+	ExtraEnv []string
+}
+
+// serverEnv : variables gardées pour llama-server (SEC-10) — la base de
+// safecmd, plus les chemins de bibliothèques et les réglages de llama.cpp,
+// de GGML (Metal) et de CUDA. Ni URI MongoDB ni autre secret.
+var serverEnv = &safecmd.Allow{
+	Keys:     []string{"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"},
+	Prefixes: []string{"LLAMA_", "GGML_", "CUDA_"},
 }
 
 func (r ProcessRunner) Start(s Server) error {
@@ -29,8 +42,10 @@ func (r ProcessRunner) Start(s Server) error {
 	}
 	cmd := exec.Command(r.Binary, s.Args...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
+	cmd.Env = append(safecmd.Env(os.Environ(), serverEnv), r.ExtraEnv...)
 	// Son propre groupe : il survit à un redémarrage de jarvisapp
-	// (déploiement) et n'est pas tué avec lui.
+	// (déploiement) et n'est pas tué avec lui. Pas d'arrêt au délai
+	// (safecmd.Prepare) : c'est un serveur détaché, arrêté par Stop.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		logFile.Close()
@@ -65,7 +80,9 @@ func (r ProcessRunner) Stop(port int) error {
 
 // listeners : les processus qui écoutent sur port.
 func listeners(port int) ([]int, error) {
-	out, err := exec.Command("lsof", "-t", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN").Output()
+	cmd := exec.Command("lsof", "-t", "-nP", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN")
+	cmd.Env = safecmd.Env(os.Environ(), nil)
+	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
 			return nil, nil // rien n'écoute

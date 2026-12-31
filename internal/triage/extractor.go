@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // TextExtractor extrait le texte brut de chaque page d'un PDF. C'est un
@@ -47,10 +49,12 @@ func (e PdftotextExtractor) ExtractPerPage(ctx context.Context, path string) ([]
 	}
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, "-layout", path, "-")
+	// SEC-10 : groupe tué au délai, environnement sur liste blanche.
+	cmd := safecmd.Command(ctx, bin, "-layout", path, "-")
 	cmd.Stderr = &stderr
 
 	out, err := cmd.Output()
+	safecmd.Reap(cmd)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

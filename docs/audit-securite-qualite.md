@@ -84,7 +84,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-07 | Serveur HTTP sans délais ni arrêt propre (corrigé) | faible | S | 2 |
 | SEC-08 | Requête sans `Sec-Fetch-Site` ni `Origin` acceptée | info | S | 3 |
 | SEC-09 | Usages de `templ.Raw` non verrouillés par une norme | info | S | 2 |
-| SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué | faible | M | 2 |
+| SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué (corrigé) | faible | M | 2 |
 | SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
 | SEC-12 | Actions directes de l'assistant hors mode validation | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
@@ -301,7 +301,7 @@ rien n'empêche un nouvel usage de passer du texte de tiers tel quel.
 `templ.Raw` et échoue sur tout nouvel usage (« prouve l'échappement et
 ajoute-le à la liste »). Effort S.
 
-### SEC-10 — Sous-processus : environnement hérité, groupe de processus non tué
+### SEC-10 — Sous-processus : environnement hérité, groupe de processus non tué (corrigé)
 **Gravité** : faible
 **Emplacement** : `internal/claudecode/cli.go:150`, `internal/formats/local.go:134`, `internal/testrunner/runner.go:72`, `internal/models/process.go:32`
 **Constat** : 21 lancements de sous-processus (annexe A), tous sans shell
@@ -315,6 +315,16 @@ session.
 environnement sur liste blanche, `Setpgid`, arrêt du groupe au délai,
 sortie bornée ; l'adopter d'abord dans `claudecode` puis dans `formats` et
 `testrunner`. Test : un enfant qui dort est tué avec son parent. Effort M.
+**Correction** : paquet `internal/safecmd` (environnement sur liste
+blanche, `Setpgid`, groupe tué au délai et après la fin par `Reap`, sortie
+bornée par `TailBuffer`), adopté par `claudecode` (groupe tué au délai et
+après la session, stderr borné dont la fin est montrée), `formats`
+(soffice, sips, heif-convert), `testrunner` (`MONGO_URI` et
+`MONGO_LOCAL_URI` seulement pour les tests d'intégration), `triage`,
+`bbox` et `parsing` ; `llama-server` garde son groupe détaché, avec un
+environnement filtré. Hors périmètre : git (`workspace`, `projectinfo`),
+`go build` du déploiement, Chrome de la relecture visuelle, le lanceur,
+`osascript`/`open`.
 
 ### SEC-11 — Journaux lisibles par tous, lien de secours écrit dedans (corrigé)
 **Gravité** : moyenne
@@ -624,20 +634,20 @@ validés.
 
 | Fichier | Binaire | Environnement | Délai | Groupe tué |
 |---------|---------|---------------|-------|------------|
-| `internal/claudecode/cli.go` | claude | hérité | oui (1 h) | non |
+| `internal/claudecode/cli.go` | claude | liste blanche (SEC-03) | oui (1 h) | oui, au délai et après la session |
 | `internal/workspace/checker.go` | go, gofmt, templ | vidé | oui | oui |
 | `internal/workspace/workspace.go` | git | contrôlé (pas d'invite) | contexte | non |
 | `internal/deploy/deployer.go` | go build | hérité | contexte | non |
 | `internal/deploy/smoke.go` | nouveau binaire | contrôlé | oui | oui |
 | `cmd/jarvisapp/visual.go` | binaire du ticket | contrôlé | oui | oui |
 | `internal/visual/reviewer.go` | Chrome sans interface | hérité, profil temporaire | oui | non |
-| `internal/formats/local.go` | soffice, sips | hérité, profil dédié | oui (3 min) | non |
-| `internal/triage/extractor.go` | pdftotext | hérité | contexte | non |
-| `internal/bbox/pdftotext_extractor.go` | pdftotext -bbox | hérité | contexte | non |
-| `internal/parsing/pdftoppm_renderer.go` | pdftoppm | hérité | contexte | non |
-| `internal/testrunner/runner.go` | go test -json | hérité | contexte | non |
+| `internal/formats/local.go` | soffice, sips, heif-convert | liste blanche, profil dédié | oui (3 min) | oui |
+| `internal/triage/extractor.go` | pdftotext | liste blanche | contexte | oui |
+| `internal/bbox/pdftotext_extractor.go` | pdftotext -bbox | liste blanche | contexte | oui |
+| `internal/parsing/pdftoppm_renderer.go` | pdftoppm | liste blanche | contexte | oui |
+| `internal/testrunner/runner.go` | go test -json | liste blanche (`MONGO_URI` pour l'intégration seulement) | contexte | oui |
 | `internal/projectinfo/git.go` | git (hash hexadécimal seulement) | hérité | contexte | non |
-| `internal/models/process.go` | llama-server, lsof | hérité | santé bornée | oui (détaché) |
+| `internal/models/process.go` | llama-server, lsof | liste blanche | santé bornée | oui (détaché) |
 | `internal/launcher/process.go` | llama-server, jarvisapp | contrôlé | non (longue durée) | non |
 | `internal/backup/dumper.go` | mongodump (URI par fichier 0600) | vidé | contexte | non |
 | `internal/backup/uploader.go` | commande configurée, sans shell | contrôlé | oui | oui |

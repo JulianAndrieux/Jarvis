@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // PdftotextBBoxExtractor extrait les mots positionnés d'un PDF via
@@ -26,10 +28,12 @@ func (e PdftotextBBoxExtractor) ExtractWords(ctx context.Context, path string) (
 	}
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, "-bbox", path, "-")
+	// SEC-10 : groupe tué au délai, environnement sur liste blanche.
+	cmd := safecmd.Command(ctx, bin, "-bbox", path, "-")
 	cmd.Stderr = &stderr
 
 	out, err := cmd.Output()
+	safecmd.Reap(cmd)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

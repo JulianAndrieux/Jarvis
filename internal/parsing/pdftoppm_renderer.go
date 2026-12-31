@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // PdftoppmRenderer rend une page de PDF en PNG en s'appuyant sur le binaire
@@ -38,7 +40,8 @@ func (r PdftoppmRenderer) RenderPage(ctx context.Context, path string, page int,
 	prefix := filepath.Join(tmpDir, "page")
 
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin,
+	// SEC-10 : groupe tué au délai, environnement sur liste blanche.
+	cmd := safecmd.Command(ctx, bin,
 		"-png",
 		"-r", strconv.Itoa(dpi),
 		"-f", strconv.Itoa(page),
@@ -48,7 +51,9 @@ func (r PdftoppmRenderer) RenderPage(ctx context.Context, path string, page int,
 	)
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	safecmd.Reap(cmd)
+	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			return nil, fmt.Errorf("parsing: pdftoppm failed on %s page %d: %w: %s", path, page, err, strings.TrimSpace(stderr.String()))
