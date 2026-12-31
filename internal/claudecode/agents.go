@@ -17,10 +17,13 @@ import (
 var readOnlyTools = []string{"Read(./**)", "Glob(./**)", "Grep(./**)"}
 
 // devTools : modifier la copie de travail, compiler, tester — jamais de
-// commit ni de push (Jarvis commite après sa propre vérification).
+// commit ni de push (Jarvis commite après sa propre vérification). Pas de
+// `go mod tidy` ni `go get` (audit SEC-04) : aucune dépendance nouvelle
+// sans regard humain — un diff qui touche go.mod/go.sum est de toute façon
+// retenu pour validation.
 var devTools = []string{
 	"Read(./**)", "Glob(./**)", "Grep(./**)", "Edit(./**)", "Write(./**)",
-	"Bash(go build:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(go doc:*)", "Bash(go mod tidy:*)",
+	"Bash(go build:*)", "Bash(go test:*)", "Bash(go vet:*)", "Bash(go doc:*)",
 	"Bash(gofmt:*)", "Bash(templ generate:*)", "Bash(git diff:*)", "Bash(git status:*)", "Bash(ls:*)",
 }
 
@@ -100,6 +103,7 @@ Développe ce ticket dans ce dossier, en suivant le plan et CLAUDE.md :
 - Après une modification d'un .templ, lance templ generate ./...
 - Vérifie toi-même avant de finir : gofmt -l ., go vet ./..., go test ./...
 - Ne modifie pas CLAUDE.md, sauf si le ticket le demande.
+- Ne modifie ni go.mod ni go.sum : aucune nouvelle dépendance (bibliothèque standard ou dépendances déjà présentes). Un diff qui les touche n'est jamais mis en service sans validation humaine.
 Ta réponse finale (summary) : 2 à 4 phrases en langage courant sur ce qui change pour l'utilisateur et où il le voit dans Jarvis, sans nom de fichier, de fonction ni de test. C'est tout ce qu'il lira de ton travail (et le message de commit). Décris le ticket entier, pas seulement ta dernière correction.`)
 	res, err := d.Runner.Run(ctx, Request{
 		Dir: req.Dir, Prompt: b.String(), Tools: devTools, Edit: true, Schema: devSchema,

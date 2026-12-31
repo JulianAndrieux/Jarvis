@@ -669,7 +669,9 @@ func (m *Manager) AcceptChanges(ctx context.Context, id string) error {
 		_, err := m.transition(ctx, id, Accepted, "Diff accepté")
 		return err
 	}
-	return m.startDeployment(ctx, id, "Diff accepté — déploiement lancé")
+	// Clic de l'utilisateur : il valide aussi une modification de go.mod
+	// (audit SEC-04).
+	return m.startDeployment(ctx, id, "Diff accepté — déploiement lancé", true)
 }
 
 // StartDeployment déploie un ticket déjà accepté (sans déploiement à
@@ -678,10 +680,12 @@ func (m *Manager) StartDeployment(ctx context.Context, id string) error {
 	if m.Deployer == nil {
 		return fmt.Errorf("tickets: le déploiement n'est pas configuré")
 	}
-	return m.startDeployment(ctx, id, "Déploiement lancé")
+	return m.startDeployment(ctx, id, "Déploiement lancé", true) // clic de l'utilisateur
 }
 
-func (m *Manager) startDeployment(ctx context.Context, id, label string) error {
+// startDeployment : approved — l'utilisateur a cliqué ; seul ce clic
+// autorise la mise en service d'une modification des fichiers de module.
+func (m *Manager) startDeployment(ctx context.Context, id, label string, approved bool) error {
 	t, err := m.transition(ctx, id, Deploying, label)
 	if err != nil {
 		return err
@@ -692,14 +696,17 @@ func (m *Manager) startDeployment(ctx context.Context, id, label string) error {
 	if err := m.Store.SetDeployStarted(ctx, id, time.Time{}); err != nil {
 		fmt.Fprintf(os.Stderr, "tickets: %s : marque de déploiement non effacée : %v\n", id, err)
 	}
-	go m.deploy(t)
+	go m.deploy(t, approved)
 	return nil
 }
 
 // deploy attend que l'application puisse redémarrer, prend la file des
 // modèles (plus aucun document ni agent ne démarre), puis déploie.
-func (m *Manager) deploy(t Ticket) {
+func (m *Manager) deploy(t Ticket, approved bool) {
 	ctx := context.Background()
+	if approved {
+		ctx = WithModuleChangesApproved(ctx)
+	}
 	poll, maxWait := m.DeployPoll, m.DeployMaxWait
 	if poll <= 0 {
 		poll = 15 * time.Second
@@ -750,7 +757,10 @@ func (m *Manager) deploy(t Ticket) {
 	err := m.Deployer.Deploy(ctx, t.ID, func(text, detail string) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: text, Detail: clip(detail, m.detailChars())})
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrModuleChangeNeedsApproval):
+		m.holdForApproval(ctx, t.ID, "Non mis en service : "+err.Error()+" — valide le diff pour le déployer.")
+	case err != nil:
 		m.backToReview(ctx, t.ID, "Déploiement impossible — l'application et main restent comme avant.", err.Error())
 	}
 }
@@ -767,13 +777,24 @@ func (m *Manager) busy(ctx context.Context) string {
 // En pilote automatique, c'est un échec : la relance automatique le
 // reprend.
 func (m *Manager) backToReview(ctx context.Context, id, msg, detail string) {
+	m.toReview(ctx, id, msg, detail, true)
+}
+
+// holdForApproval : le diff attend la validation de l'utilisateur (audit
+// SEC-04, fichiers de module) — toujours en revue, jamais en échec : la
+// relance automatique referait le même diff.
+func (m *Manager) holdForApproval(ctx context.Context, id, msg string) {
+	m.toReview(ctx, id, msg, "", false)
+}
+
+func (m *Manager) toReview(ctx context.Context, id, msg, detail string, failUnattended bool) {
 	t, ok, err := m.Store.Get(ctx, id)
 	if err != nil || !ok {
 		fmt.Fprintf(os.Stderr, "tickets: %s introuvable après déploiement : %v\n", id, err)
 		return
 	}
 	t.Status = Review
-	if m.unattended() {
+	if failUnattended && m.unattended() {
 		t.Status = Failed
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
@@ -928,7 +949,11 @@ func (m *Manager) resumeDeployments(ts []Ticket) {
 	ctx := context.Background()
 	for _, t := range ts {
 		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Déploiement repris après redémarrage de l'application : il n'avait fait qu'attendre le calme, rien n'avait été touché — main sera réintégré, vérification et essai à blanc refaits."})
-		m.deploy(t)
+		// Sans pilote automatique (ou sous DeployHold), tout déploiement a
+		// été lancé par un clic : la validation tient. Sans surveillance, elle
+		// est perdue ; le déployeur refuse alors un diff de module, qui
+		// revient en revue.
+		m.deploy(t, !m.unattended())
 	}
 }
 
@@ -954,11 +979,17 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 		}
 		list = append(list, l...)
 	}
+	n := 0
 	for _, t := range list {
 		t, ok, err := m.Store.Get(ctx, t.ID) // la liste n'a pas diff ni rapport
 		if err != nil || !ok {
 			continue
 		}
+		// Un diff de module attend légitimement l'utilisateur (audit SEC-04).
+		if t.Status == Review && len(ModuleFiles(t.Diff)) > 0 {
+			continue
+		}
+		n++
 		t.Status = Failed
 		if err := m.Store.Update(ctx, t); err != nil {
 			return 0, err
@@ -966,7 +997,7 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Travail de l'agent interrompu par un redémarrage de l'application — relance-le."})
 		m.notify(t)
 	}
-	return len(list), nil
+	return n, nil
 }
 
 func (m *Manager) transition(ctx context.Context, id string, to Status, label string) (Ticket, error) {
@@ -1194,7 +1225,13 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			return
 		}
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
+		mods := ModuleFiles(diff)
 		switch {
+		case len(mods) > 0 && m.Autopilot:
+			// Audit SEC-04 : une dépendance n'entre jamais dans main sans
+			// regard humain, même en pilote automatique.
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Diff prêt, vérifié et relu, mais il modifie " + strings.Join(mods, ", ") + " (dépendances) — il attend ta validation pour être mis en service (audit SEC-04)."})
+			m.notify(t)
 		case m.unattended():
 			m.autoDeploy(ctx, t)
 		case m.Autopilot:
@@ -1237,7 +1274,7 @@ func (m *Manager) cannotDeploy(t Ticket) (why, detail string) {
 
 // autoDeploy : pilote automatique, le diff vérifié et relu part en service.
 func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
-	if err := m.startDeployment(ctx, t.ID, "Déploiement automatique : vérification et relecture réussies (pilote automatique)"); err != nil {
+	if err := m.startDeployment(ctx, t.ID, "Déploiement automatique : vérification et relecture réussies (pilote automatique)", false); err != nil {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Pilote automatique : déploiement non lancé — " + err.Error()})
 	}
 }

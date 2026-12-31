@@ -4892,6 +4892,31 @@ décisions : `docs/plan-multi-environnement.md`.
     et clé de `secretbox` restent sur disque (trousseau du système à
     faire).
 
+- **Ticket « Audit 06 — Retirer `go mod tidy` et bloquer les changements
+  de `go.mod` [SEC-04] » : fait, testé sans modèle.** Une dépendance
+  nouvelle pouvait entrer dans main par le pilote automatique.
+  - Le développeur Claude n'a plus `go mod tidy` ; sa consigne lui
+    interdit de toucher `go.mod`/`go.sum`.
+  - `tickets.ModuleFiles` repère dans un diff (en-têtes `diff --git`
+    seulement) `go.mod`, `go.sum`, `go.work`, `go.work.sum` à tout niveau.
+    Un diff vérifié et relu qui en modifie un **n'est jamais déployé
+    seul**, même en pilote automatique sans `DeployHold` : il reste en
+    « Diff à valider », le fil nomme les fichiers, l'utilisateur est
+    notifié ; un redémarrage ne le passe pas en échec.
+  - **Défense en profondeur** : `deploy.Deployer` refuse, après
+    l'intégration de main, une branche qui touche ces fichiers sans
+    `tickets.WithModuleChangesApproved` dans le contexte
+    (`ErrModuleChangeNeedsApproval`). Seul un clic (« Accepter »,
+    « Déployer ») la pose, jamais le pilote automatique ; la reprise d'un
+    déploiement après redémarrage la garde seulement hors mode sans
+    surveillance. Un tel refus ramène le ticket en revue, jamais en échec
+    (la relance referait le même diff).
+  - **Limites** : en pilote automatique, un tel ticket tient la file
+    jusqu'au clic ; un `go.mod` déjà dans main n'est pas compté (diff
+    depuis la base commune) ; l'agent peut encore éditer `go.mod` (`Edit`),
+    mais le diff est retenu et `GOPROXY=off`/`-mod=readonly` (SEC-03)
+    empêchent tout téléchargement.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

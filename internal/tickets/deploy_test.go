@@ -3,6 +3,7 @@ package tickets
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,14 +17,30 @@ type fakeDeployer struct {
 	mu    sync.Mutex
 	err   error
 	calls []string
+	// approved : chaque appel portait-il la validation de l'utilisateur
+	// pour les fichiers de module (audit SEC-04) ?
+	approved []bool
+	// refuseModule : refuse, comme deploy.Deployer, un appel sans
+	// validation.
+	refuseModule bool
 }
 
 func (d *fakeDeployer) Deploy(ctx context.Context, id string, onStep func(text, detail string)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, id)
+	d.approved = append(d.approved, ModuleChangesApproved(ctx))
+	if d.refuseModule && !ModuleChangesApproved(ctx) {
+		return fmt.Errorf("%w : la branche modifie go.mod", ErrModuleChangeNeedsApproval)
+	}
 	onStep("Vérification complète réussie", "ok")
 	return d.err
+}
+
+func (d *fakeDeployer) Approved() []bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]bool(nil), d.approved...)
 }
 
 func (d *fakeDeployer) Calls() []string {

@@ -247,6 +247,142 @@ func TestManager_AutopilotRecoversTicketsWaitingForNobody(t *testing.T) {
 	}
 }
 
+const moduleTicketDiff = "diff --git a/go.mod b/go.mod\n+++ b/go.mod\n+require x\n+++ b/x_test.go\n+x"
+
+func waitDeploys(dep *fakeDeployer, n int) {
+	deadline := time.Now().Add(2 * time.Second)
+	for len(dep.Calls()) < n && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// Audit SEC-04 : un diff qui touche go.mod n'est jamais déployé seul, même
+// en pilote automatique sans DeployHold ; le clic de l'utilisateur porte
+// la validation jusqu'au déployeur.
+func TestManager_AutopilotHoldsModuleChangesForValidation(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: moduleTicketDiff}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	var mu sync.Mutex
+	var notified []Status
+	m.OnStatus = func(t Ticket) {
+		mu.Lock()
+		defer mu.Unlock()
+		notified = append(notified, t.Status)
+	}
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("a go.mod change was deployed without the user's validation")
+	}
+	got, _, _ := s.Get(ctx, tk.ID)
+	found := false
+	for _, e := range got.Events {
+		found = found || (strings.Contains(e.Text, "go.mod") && strings.Contains(e.Text, "attend ta validation"))
+	}
+	if !found {
+		t.Errorf("thread does not say go.mod waits for validation: %+v", got.Events)
+	}
+	mu.Lock()
+	sawReview := false
+	for _, st := range notified {
+		sawReview = sawReview || st == Review
+	}
+	mu.Unlock()
+	if !sawReview {
+		t.Errorf("user not notified: %v", notified)
+	}
+	if err := m.AcceptChanges(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitDeploys(dep, 1)
+	if a := dep.Approved(); len(a) != 1 || !a[0] {
+		t.Errorf("deploys after the click: %v, want one carrying the approval", a)
+	}
+}
+
+func TestManager_AutoDeployNeverCarriesModuleApproval(t *testing.T) {
+	m, _ := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: "+++ b/x_test.go\n+x"}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	m.StartAnalysis(ctx, tk.ID)
+	waitDeploys(dep, 1)
+	if a := dep.Approved(); len(a) != 1 || a[0] {
+		t.Errorf("automatic deploys: %v, want one without approval", a)
+	}
+}
+
+// Un refus du déployeur pour cause de module revient en revue, même en
+// pilote automatique : un échec serait relancé et referait le même diff.
+func TestManager_ModuleRefusalGoesBackToReviewEvenUnattended(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot = true
+	dep := &fakeDeployer{refuseModule: true}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "d", Status: Deploying, Diff: moduleTicketDiff})
+	if _, err := m.RecoverOrphaned(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitDeploys(dep, 1)
+	got := waitTicket(t, s, "d", Review)
+	if !hasEvent(got, EventError, "valide le diff") {
+		t.Errorf("thread: %+v", got.Events)
+	}
+	if a := dep.Approved(); len(a) != 1 || a[0] {
+		t.Errorf("unattended resume carried an approval: %v", a)
+	}
+}
+
+// Sans pilote automatique, tout déploiement a été lancé par un clic : sa
+// reprise après redémarrage garde la validation.
+func TestManager_ResumedDeploymentKeepsApprovalWhenAttended(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "d", Status: Deploying, Diff: moduleTicketDiff})
+	if _, err := m.RecoverOrphaned(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitDeploys(dep, 1)
+	if a := dep.Approved(); len(a) != 1 || !a[0] {
+		t.Errorf("resumed deploys: %v, want the approval kept", a)
+	}
+}
+
+// Au redémarrage sans surveillance, un diff de module en revue attend
+// légitimement l'utilisateur : il n'est pas passé en échec.
+func TestManager_UnattendedRestartKeepsModuleReviewTickets(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot = true
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "r", Status: Review, Diff: moduleTicketDiff})
+	s.Create(ctx, Ticket{ID: "r2", Status: Review, Diff: "+++ b/x_test.go\n+x"})
+	if n, err := m.RecoverOrphaned(ctx); n != 1 || err != nil {
+		t.Fatalf("RecoverOrphaned = %d, %v, want 1", n, err)
+	}
+	if got, _, _ := s.Get(ctx, "r"); got.Status != Review {
+		t.Errorf("module ticket = %s, want review", got.Status)
+	}
+	if got, _, _ := s.Get(ctx, "r2"); got.Status != Failed {
+		t.Errorf("other ticket = %s, want failed", got.Status)
+	}
+}
+
 // Audit SEC-05 : sans authentification (DeployHold), le pilote automatique
 // valide encore le plan et développe, mais le diff prêt attend
 // l'utilisateur — jamais déployé seul.

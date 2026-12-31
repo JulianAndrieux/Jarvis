@@ -78,7 +78,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-01 | Aucun contrôle de l'en-tête Host (rebinding DNS) (corrigé) | haute | S | 1 |
 | SEC-02 | Pages encadrables (clickjacking), en-têtes de sécurité absents (corrigé) | moyenne | S | 1 |
 | SEC-03 | Le CLI de Claude hérite de tout l'environnement de l'application (corrigé) | haute | S | 1 |
-| SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude | moyenne | S | 2 |
+| SEC-04 | `go mod tidy` autorisé à l'agent de développement Claude (corrigé) | moyenne | S | 2 |
 | SEC-05 | Pilote automatique actif sans authentification (corrigé) | haute | S | 1 |
 | SEC-06 | Authentification désactivée par défaut, sans avertissement visible | moyenne | S | 2 |
 | SEC-07 | Serveur HTTP sans délais ni arrêt propre | faible | S | 2 |
@@ -195,7 +195,7 @@ Test : un faux `claude` écrit son environnement, sans aucune variable
 `MONGO_*` (`TestCLI_Run_ChildEnvironmentHasNoSecrets`). Les fichiers de
 `~/.jarvis` restent lisibles : SEC-17.
 
-### SEC-04 — `go mod tidy` autorisé à l'agent de développement Claude
+### SEC-04 — `go mod tidy` autorisé à l'agent de développement Claude (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `internal/claudecode/agents.go:23`, `internal/deploy/deployer.go`
 **Constat** : l'agent Claude peut lancer `go mod tidy`, qui télécharge des
@@ -208,6 +208,17 @@ journée ».
 dans `deploy.Deployer` (ou dans la vérification finale des tickets) un diff
 qui modifie `go.mod`/`go.sum`, sauf validation humaine explicite. Test :
 un diff touchant `go.mod` n'est pas déployé automatiquement. Effort S.
+**Correction** : `Bash(go mod tidy:*)` retiré des outils du développeur
+Claude, qui reçoit la consigne de ne toucher ni `go.mod` ni `go.sum` ; un
+diff qui modifie un fichier de module (`tickets.ModuleFiles` : `go.mod`,
+`go.sum`, `go.work`, `go.work.sum`, à tout niveau) n'est jamais déployé
+automatiquement — il attend « Diff à valider », même en pilote automatique,
+et un redémarrage ne le passe pas en échec — et `deploy.Deployer` le refuse
+sans validation humaine explicite (`tickets.WithModuleChangesApproved`,
+posée par le seul clic de l'utilisateur ; erreur
+`ErrModuleChangeNeedsApproval`, ticket ramené en revue, jamais en échec
+relancé). Tests : `TestDeploy_ModuleChangeRefusedWithoutApproval`,
+`TestManager_AutopilotHoldsModuleChangesForValidation`.
 
 ### SEC-05 — Pilote automatique actif sans authentification (corrigé)
 **Gravité** : haute

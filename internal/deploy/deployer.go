@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 )
 
 // Git : opérations git du déploiement — workspace.Manager en production.
@@ -76,6 +78,16 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	}
 	if strings.TrimSpace(changes) == "" {
 		return fmt.Errorf("rien à déployer : une fois main intégré, la branche du ticket n'apporte aucune modification")
+	}
+	// Audit SEC-04 : une dépendance n'entre jamais dans main sans regard
+	// humain. Défense en profondeur : le gestionnaire des tickets retient
+	// déjà ces diffs en revue ; seul le clic de l'utilisateur pose la
+	// validation dans le contexte.
+	if files := tickets.ModuleFiles(changes); len(files) > 0 {
+		if !tickets.ModuleChangesApproved(ctx) {
+			return fmt.Errorf("%w : la branche modifie %s", tickets.ErrModuleChangeNeedsApproval, strings.Join(files, ", "))
+		}
+		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
 	}
 
 	checks, ok := d.Verifier.Checks(ctx, dir)

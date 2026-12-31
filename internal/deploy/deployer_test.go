@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 )
 
 type fakeGit struct {
 	calls                  []string
 	dirty, conflict, noFF  error
-	unchanged              bool // la branche n'apporte rien par rapport à main
+	unchanged              bool   // la branche n'apporte rien par rapport à main
+	diff                   string // diff rendu, s'il est donné
 	head                   string
 	restoredTo, restoreMsg string
 }
@@ -32,6 +35,9 @@ func (g *fakeGit) SyncWithBase(ctx context.Context, dir string) error {
 func (g *fakeGit) Diff(ctx context.Context, dir string) (string, error) {
 	if g.unchanged {
 		return "", nil
+	}
+	if g.diff != "" {
+		return g.diff, nil
 	}
 	return "+x", nil
 }
@@ -168,6 +174,52 @@ func TestDeploy_FailuresBeforePromotionTouchNothing(t *testing.T) {
 				t.Error("restarted")
 			}
 		})
+	}
+}
+
+const moduleDiff = "diff --git a/go.mod b/go.mod\n+++ b/go.mod\n+require example.com/x v1.0.0\n"
+
+// Audit SEC-04 : une branche qui touche go.mod n'est jamais mise en
+// service sans validation explicite de l'utilisateur.
+func TestDeploy_ModuleChangeRefusedWithoutApproval(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = moduleDiff
+	err := h.deploy()
+	if !errors.Is(err, tickets.ErrModuleChangeNeedsApproval) || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("Deploy() = %v, want ErrModuleChangeNeedsApproval naming go.mod", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want to stop before verification", got)
+	}
+	if read(h.bin) != "ancienne" {
+		t.Errorf("binary replaced: %q", read(h.bin))
+	}
+	if _, ok, _ := ReadMarker(h.marker); ok {
+		t.Error("marker written")
+	}
+	if len(h.restarts) != 0 {
+		t.Error("restarted")
+	}
+}
+
+func TestDeploy_ModuleChangeDeployedWhenApproved(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = moduleDiff
+	err := h.d.Deploy(tickets.WithModuleChangesApproved(context.Background()), "t1", func(text, detail string) { h.steps = append(h.steps, text) })
+	if err != nil {
+		t.Fatalf("Deploy() = %v", err)
+	}
+	if len(h.restarts) != 1 {
+		t.Errorf("restarts = %v", h.restarts)
+	}
+	found := false
+	for _, s := range h.steps {
+		if strings.Contains(s, "go.mod") && strings.Contains(s, "validée") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("steps = %v, want the approval reported", h.steps)
 	}
 }
 

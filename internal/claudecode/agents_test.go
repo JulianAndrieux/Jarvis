@@ -117,6 +117,29 @@ func TestDeveloper_EditsInTheWorkspace(t *testing.T) {
 	}
 }
 
+// Audit SEC-04 : le développeur ne peut ni télécharger ni ajouter de
+// dépendance, et la consigne le lui dit.
+func TestDevTools_CannotChangeModuleDependencies(t *testing.T) {
+	for _, tool := range devTools {
+		l := strings.ToLower(tool)
+		for _, bad := range []string{"go mod", "go get", "go install"} {
+			if strings.Contains(l, bad) {
+				t.Errorf("dev tool %q can change module dependencies", tool)
+			}
+		}
+	}
+}
+
+func TestDeveloper_PromptForbidsModuleChanges(t *testing.T) {
+	r := &fakeRunner{res: Result{Structured: []byte(`{"summary":"ok"}`)}}
+	Developer{Runner: r}.Develop(context.Background(), tickets.DevRequest{Title: "x", Dir: "/ws"}, func(tickets.AgentStep) {})
+	for _, want := range []string{"go.mod", "go.sum"} {
+		if !strings.Contains(r.got.Prompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+}
+
 // Sans résumé structuré, le texte final sert encore de résumé.
 func TestDeveloper_SummaryFallsBackToText(t *testing.T) {
 	r := &fakeRunner{res: Result{Text: "  Fait.  "}}
