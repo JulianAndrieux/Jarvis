@@ -3562,7 +3562,8 @@ décisions : `docs/plan-multi-environnement.md`.
     environnements ne peuvent pas avoir un job de même identifiant : `_id`
     n'est pas préfixé par l'environnement, contrairement aux dossiers) et
     `TestMongoStore_ReadFile_LegacyInlineContent` (le document « ancien »
-    inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné).
+    inséré sans `env_id` n'est plus trouvé par un `Get` cloisonné) —
+    corrigé par le ticket Audit 13.
 
 - **Jalon 57 — base locale prioritaire, Atlas en réplique, sauvegarde
   chaque soir (ticket « MongoDB ») : fait, testé sans base réelle, en
@@ -5068,10 +5069,38 @@ décisions : `docs/plan-multi-environnement.md`.
     indicative ; celle de `templ.Raw` ne voit ni un `templ.ComponentFunc`
     qui écrirait du HTML brut, ni `templ.SafeURL`.
 
+- **Ticket « Audit 13 — Réparer les tests d'intégration Mongo des jobs
+  [QUA-01] » : fait, testé sans Atlas.** Trois tests d'intégration de
+  `internal/webapp` échouaient sur Atlas depuis le cloisonnement.
+  - **Décision : contrat revu, pas de `_id` composé.** Un identifiant de
+    job est unique dans toute l'instance (`randomID`, 128 bits) ;
+    l'isolation tient au filtre `env_id` et aux fichiers GridFS préfixés.
+    Un `_id` composé aurait demandé de réécrire chaque document (copie puis
+    suppression, fichiers, `Duplicates`, réplication) pour aucun gain.
+  - `webapp.ErrJobExists` : `Create` refuse un identifiant déjà pris, dans
+    le même environnement ou un autre, sans rien modifier. La `FakeStore`
+    écrasait en silence là où Mongo échouait (E11000) : elle refuse
+    désormais pareil. `MongoStore.Create` vérifie l'existence avant
+    d'écrire l'original (`CountDocuments` sur `_id`, **seul filtre du store
+    sans `env_id`**, voulu : il ne rend qu'une existence) — sans quoi
+    `putFile` remplaçait puis supprimait l'original du job existant avant
+    l'échec de l'insertion. Une clé dupliquée à l'insertion (course entre
+    deux `Create` simultanés) rend aussi `ErrJobExists` ; limite assumée :
+    dans ce cas, l'original d'un même environnement a pu être réécrit.
+  - Le contrat d'isolation exige la collision refusée (A intact, B ne voit
+    rien) ; les tests « contenu ancien » et « migration des commentaires »
+    insèrent un `env_id`, forme d'un document ancien après `MigrateToEnv`.
+  - Testé : fake (contrat d'isolation, doublon dans le même environnement),
+    suite complète. **Non validé** : les contrats Mongo contre Atlas
+    (`MONGO_URI` absent de l'environnement de développement — compilés et
+    vérifiés par `go vet -tags=integration` seulement), à repasser :
+    `go test -tags=integration ./internal/webapp/`.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
-passent, deux tests anciens échouent (cf. jalon 56) —, le flux Google avec
+passent ; les trois tests des jobs en échec sont corrigés (Audit 13) mais
+à repasser —, le flux Google avec
 un vrai client OAuth et un navigateur, un parcours à deux comptes, et
 l'import d'un dossier entier depuis un vrai navigateur (`webkitdirectory`).
 

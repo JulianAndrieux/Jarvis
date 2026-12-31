@@ -153,6 +153,12 @@ var ErrBusy = errors.New("webapp: document déjà en cours de traitement")
 // ErrNotFound : aucun document de cet identifiant dans l'environnement.
 var ErrNotFound = errors.New("webapp: document introuvable")
 
+// ErrJobExists : Store.Create avec un identifiant déjà pris. Un
+// identifiant de job est unique dans toute l'instance, tous environnements
+// confondus (randomID tire 128 bits) ; l'isolation tient au filtre env_id,
+// pas à un espace de noms par environnement (audit QUA-01).
+var ErrJobExists = errors.New("webapp: un job de cet identifiant existe déjà")
+
 // ErrNotIndexed : le traitement IA à la demande ne vise qu'un document
 // indexé (ou un traitement en échec, à retenter) — un document déjà traité
 // se ré-extrait en changeant son type.

@@ -92,7 +92,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-15 | Vulnérabilités des dépendances jamais vérifiées (corrigé) | faible | S | 2 |
 | SEC-16 | Routes GET à effet de bord (corrigé) | info | S | 3 |
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
-| QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) | moyenne | M | 2 |
+| QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) (corrigé) | moyenne | M | 2 |
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
@@ -480,7 +480,7 @@ SEC-04 et SEC-05. Effort L.
 
 ## Qualité
 
-### QUA-01 — Tests d'intégration Mongo en échec (`_id` des jobs)
+### QUA-01 — Tests d'intégration Mongo en échec (`_id` des jobs) (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `internal/webapp/mongo_store.go`, `internal/webapp/mongo_store_test.go`, `internal/webapp/isolation_test.go`
 **Constat** : trois tests d'intégration échouent sur Atlas depuis le
@@ -493,6 +493,13 @@ rouge en permanence cache les vraies régressions.
 avec migration) et un contrat revu (identifiants uniques globalement, ce
 qui est déjà le cas en pratique) ; corriger les deux tests anciens pour
 qu'ils insèrent un `env_id`. Effort M.
+**Correction** : contrat revu, sans `_id` composé (aucune migration) — un
+identifiant de job est unique dans toute l'instance (`randomID`, 128 bits) ;
+`Create` rend `webapp.ErrJobExists` sur un identifiant déjà pris, sans rien
+modifier (la `FakeStore` aussi, qui écrasait ; `MongoStore` vérifie
+l'existence avant d'écrire l'original, sans quoi il l'aurait remplacé), et
+le contrat d'isolation l'exige ; les deux tests anciens insèrent un
+`env_id`, forme d'un document ancien après `MigrateToEnv`.
 
 ### QUA-02 — Fichiers trop longs (`main.go`, `jobs.go`)
 **Gravité** : faible

@@ -5,6 +5,7 @@ package webapp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -470,7 +471,9 @@ func TestMongoStore_ReadFile_LegacyInlineContent(t *testing.T) {
 	id := "test-legacy-" + time.Now().Format("150405.000000")
 	defer cleanupJob(t, store, id)
 
-	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": id, "filename": "ancien.pdf", "content": []byte("%PDF-ancien"), "status": "done", "created_at": time.Now()}); err != nil {
+	// Forme d'un document ancien après MigrateToEnv, qui estampille au
+	// démarrage tout document sans env_id (QUA-01).
+	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": id, "env_id": string(tenancy.Local), "filename": "ancien.pdf", "content": []byte("%PDF-ancien"), "status": "done", "created_at": time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := store.Get(ctx, id)
@@ -590,11 +593,12 @@ func TestMongoStore_MigrateComments_AddsEmptyCommentOnlyWhereMissing(t *testing.
 	legacy, commented := "test-legacy-"+stamp, "test-commented-"+stamp
 	defer cleanupJob(t, store, legacy)
 	defer cleanupJob(t, store, commented)
-	// Document d'avant le ticket : pas de champ comment du tout.
-	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": legacy, "filename": "old.pdf", "status": "done", "created_at": time.Now()}); err != nil {
+	// Document d'avant le ticket : pas de champ comment du tout. Il porte
+	// un env_id, comme tout document après MigrateToEnv (QUA-01).
+	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": legacy, "env_id": string(tenancy.Local), "filename": "old.pdf", "status": "done", "created_at": time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": commented, "filename": "c.pdf", "status": "done", "created_at": time.Now(), "comment": "garder"}); err != nil {
+	if _, err := store.Collection.InsertOne(ctx, bson.M{"_id": commented, "env_id": string(tenancy.Local), "filename": "c.pdf", "status": "done", "created_at": time.Now(), "comment": "garder"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -641,6 +645,28 @@ func TestMongoStore_List_FiltersByCreationDate(t *testing.T) {
 			ids = append(ids, j.ID)
 		}
 		t.Errorf("jobs = %v, want the 12th then the 10th", ids)
+	}
+}
+
+// Un second Create du même identifiant dans le même environnement échoue
+// sans toucher au job existant ni à son original (QUA-01) : putFile ne doit
+// pas avoir remplacé puis supprimé l'original avant l'échec de l'insertion.
+func TestMongoStore_Create_DuplicateIDInSameEnvFails(t *testing.T) {
+	store := newTestMongoStore(t)
+	ctx := context.Background()
+	id := "test-dupid-" + time.Now().Format("150405.000000")
+	defer cleanupJob(t, store, id)
+	if _, err := store.Create(ctx, Job{ID: id, Filename: "a.pdf", Status: StatusDone, CreatedAt: time.Now(), Content: []byte("%PDF-A")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Create(ctx, Job{ID: id, Filename: "b.pdf", Status: StatusPending, CreatedAt: time.Now(), Content: []byte("%PDF-B")}); !errors.Is(err, ErrJobExists) {
+		t.Fatalf("second Create = %v, veut ErrJobExists", err)
+	}
+	if got, ok, _ := store.Get(ctx, id); !ok || got.Filename != "a.pdf" {
+		t.Errorf("Get = %q (ok=%v), veut le premier job", got.Filename, ok)
+	}
+	if data, ok, err := store.ReadFile(ctx, id, FileOriginal); err != nil || !ok || string(data) != "%PDF-A" {
+		t.Errorf("ReadFile = (%q, ok=%v, err=%v), veut le premier original", data, ok, err)
 	}
 }
 

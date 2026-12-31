@@ -89,16 +89,25 @@ func storeIsolationContract(t *testing.T, root Store, stamp string) {
 		t.Errorf("A.ReadFile = (%q, ok=%v, err=%v)", data, ok, err)
 	}
 
-	// Le même identifiant peut exister dans les deux environnements sans
-	// collision : les identifiants ne sont pas un espace de noms partagé.
-	if _, err := b.Create(ctx, Job{ID: id, Filename: "autre.pdf", Status: StatusPending, CreatedAt: time.Now()}); err != nil {
-		t.Fatalf("B.Create avec le même identifiant : %v", err)
+	// Un identifiant de job est unique dans toute l'instance, tous
+	// environnements confondus (randomID : 128 bits aléatoires) ; l'isolation
+	// tient au filtre env_id, pas à un espace de noms par environnement
+	// (QUA-01). Recréer depuis B un identifiant pris dans A échoue sans
+	// écraser A, et B ne voit toujours rien.
+	if _, err := b.Create(ctx, Job{ID: id, Filename: "autre.pdf", Status: StatusPending, CreatedAt: time.Now(), Content: []byte("pirate")}); !errors.Is(err, ErrJobExists) {
+		t.Fatalf("B.Create avec l'identifiant d'un job de A = %v, veut ErrJobExists : une collision doit échouer, pas écraser", err)
 	}
 	if job, ok, _ := a.Get(ctx, id); !ok || job.Filename != "facture.pdf" {
-		t.Errorf("A voit %q après une création de même identifiant dans B", job.Filename)
+		t.Errorf("A voit %q après une création refusée dans B", job.Filename)
 	}
-	if job, ok, _ := b.Get(ctx, id); !ok || job.Filename != "autre.pdf" {
-		t.Errorf("B voit %q", job.Filename)
+	if data, ok, err := a.ReadFile(ctx, id, FileOriginal); err != nil || !ok || string(data) != "%PDF-1.4 A" {
+		t.Errorf("A.ReadFile après la collision = (%q, ok=%v, err=%v)", data, ok, err)
+	}
+	if _, ok, _ := b.Get(ctx, id); ok {
+		t.Error("B voit un job après une création refusée")
+	}
+	if jobs, err := b.List(ctx, ListQuery{}); err != nil || len(jobs) != 0 {
+		t.Errorf("B.List = %d jobs, err=%v, veut 0", len(jobs), err)
 	}
 }
 

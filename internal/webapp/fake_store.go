@@ -70,6 +70,14 @@ func (s *FakeStore) Create(ctx context.Context, job Job) (Job, error) {
 	}
 	s.shared.mu.Lock()
 	defer s.shared.mu.Unlock()
+	// Identifiant unique dans toute l'instance, comme la clé _id de
+	// MongoStore : un identifiant pris (ici ou dans un autre environnement)
+	// est refusé sans rien toucher, jamais écrasé (QUA-01).
+	for _, existing := range s.shared.jobs {
+		if existing.ID == job.ID {
+			return Job{}, fmt.Errorf("webapp: fake store create %s: %w", job.ID, ErrJobExists)
+		}
+	}
 	k := s.key(job.ID)
 	s.shared.files[k] = map[FileName][]byte{}
 	if job.Content != nil {

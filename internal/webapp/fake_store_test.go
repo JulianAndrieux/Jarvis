@@ -2,12 +2,32 @@ package webapp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
 )
+
+// Un identifiant déjà pris est refusé, comme par MongoDB (clé _id), au
+// lieu d'écraser le job existant en silence (QUA-01).
+func TestFakeStore_Create_DuplicateIDFails(t *testing.T) {
+	ctx := context.Background()
+	s := NewFakeStore().For(envScope("E"))
+	if _, err := s.Create(ctx, Job{ID: "dup", Filename: "a.pdf", Status: StatusDone, Content: []byte("A")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, Job{ID: "dup", Filename: "b.pdf", Status: StatusPending, Content: []byte("B")}); !errors.Is(err, ErrJobExists) {
+		t.Fatalf("second Create = %v, veut ErrJobExists", err)
+	}
+	if got, ok, _ := s.Get(ctx, "dup"); !ok || got.Filename != "a.pdf" || got.Status != StatusDone {
+		t.Errorf("Get = %+v (ok=%v), veut le premier job intact", got, ok)
+	}
+	if data, ok, err := s.ReadFile(ctx, "dup", FileOriginal); err != nil || !ok || string(data) != "A" {
+		t.Errorf("ReadFile = (%q, ok=%v, err=%v), veut le premier original", data, ok, err)
+	}
+}
 
 func TestFakeStore_CreateThenGet(t *testing.T) {
 	s := NewFakeStore()

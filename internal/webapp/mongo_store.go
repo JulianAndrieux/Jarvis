@@ -134,6 +134,18 @@ func (s *MongoStore) Create(ctx context.Context, job Job) (Job, error) {
 	if err != nil {
 		return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, err)
 	}
+	// L'identifiant est unique dans toute l'instance (clé _id, QUA-01). Ce
+	// pré-contrôle est le seul filtre du store sans env_id, et c'est voulu :
+	// l'unicité est globale. Il ne rend qu'une existence, jamais un contenu
+	// d'un autre environnement. Il évite surtout que putFile ci-dessous
+	// remplace l'original d'un job existant avant que l'insertion échoue.
+	n, err := s.Collection.CountDocuments(ctx, bson.M{"_id": job.ID}, options.Count().SetLimit(1))
+	if err != nil {
+		return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, err)
+	}
+	if n > 0 {
+		return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, ErrJobExists)
+	}
 	// Le fichier d'abord : un job n'existe jamais sans son original. Si
 	// l'insertion échoue ensuite, le fichier orphelin est retiré.
 	if job.Content != nil {
@@ -142,7 +154,16 @@ func (s *MongoStore) Create(ctx context.Context, job Job) (Job, error) {
 		}
 	}
 	if _, err := s.Collection.InsertOne(ctx, doc); err != nil {
-		_ = s.deleteFile(ctx, job.ID, FileOriginal)
+		if job.Content != nil {
+			_ = s.deleteFile(ctx, job.ID, FileOriginal)
+		}
+		// Deux Create simultanés du même identifiant : le pré-contrôle ne
+		// ferme pas la fenêtre, la clé _id refuse le second. Limite assumée
+		// (impossible en pratique avec randomID) : dans le même
+		// environnement, l'original du premier a pu être réécrit.
+		if mongo.IsDuplicateKeyError(err) {
+			return Job{}, fmt.Errorf("webapp: mongo create %s: %w", job.ID, ErrJobExists)
+		}
 		return Job{}, wrapQuota(fmt.Errorf("webapp: mongo create %s: %w", job.ID, err))
 	}
 	return job, nil

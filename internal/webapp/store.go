@@ -131,6 +131,9 @@ type Store interface {
 	// Create persiste job (déjà pourvu d'un ID par l'appelant) et retourne
 	// l'enregistrement tel que persisté. job.Content est écrit comme
 	// FileOriginal ; Get ne le recharge jamais (voir ReadFile).
+	// L'identifiant est unique dans toute l'instance, tous environnements
+	// confondus : un identifiant déjà pris rend ErrJobExists sans rien
+	// modifier (QUA-01).
 	Create(ctx context.Context, job Job) (Job, error)
 	// Get retourne le job id, s'il existe. ok=false (err=nil) signifie
 	// "non trouvé" ; err non-nil signifie un échec de la couche de
