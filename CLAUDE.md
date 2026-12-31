@@ -5033,6 +5033,19 @@ décisions : `docs/plan-multi-environnement.md`.
   - **Limite** : un corps d'erreur (statut ≠ 200) reste recopié dans le
     message d'erreur, jusqu'à 64 Mo.
 
+- **Ticket « Audit 11 — `make vuln` et `make lint` [SEC-15, QUA-07] » :
+  fait, testé sans réseau.** `make vuln` (govulncheck) et `make lint`
+  (staticcheck), lancés par `go run …@$(GOVULNCHECK_VERSION)` /
+  `$(STATICCHECK_VERSION)` (`latest` par défaut), hors `go.mod` ; réseau
+  requis. Norme `internal/projectinfo/makefile_norm_test.go` (cibles
+  présentes dans `.PHONY`, recette `go run …@ ./...`, outils absents de
+  `go.mod`). Un diff qui modifie `go.mod` (retenu, SEC-04) rappelle dans le
+  fil, avec ou sans pilote automatique, de lancer `make vuln` sur sa
+  branche avant de valider. **Non fait, dit** : ni govulncheck ni
+  staticcheck dans la vérification automatique des tickets (copie sans
+  réseau, `GOPROXY=off` ; base non nettoyée) — `make lint` est informatif.
+  **Non validé** : un vrai `make vuln`/`make lint` (réseau).
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers
