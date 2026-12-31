@@ -4949,6 +4949,15 @@ décisions : `docs/plan-multi-environnement.md`.
     (marqueur) ; un arrêt demandé sort en 0. **Non validé** : un vrai
     SIGTERM du lanceur et un vrai déploiement.
 
+- **Déploiement des tickets sans connexion : fait (31/12/2026), provisoire.**
+  L'utilisateur a levé la retenue de SEC-05 (Audit 04) en attendant la
+  connexion Google (tâche dans « À faire »).
+  - `~/.jarvis/deploiement-sans-connexion` présent : `deployHold` rend ""
+    et le démarrage le journalise (« ATTENTION — … »). Le défaut du code
+    reste la retenue : ne pas l'inverser, ni recréer ce fichier s'il a été
+    effacé.
+  - Une fois `oauth.json` en place : effacer ce fichier.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

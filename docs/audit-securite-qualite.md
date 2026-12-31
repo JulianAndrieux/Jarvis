@@ -244,6 +244,11 @@ fiche). Le démarrage le journalise (« ATTENTION — … ») et la page Tickets
 l'affiche. Tests : `TestManager_AutopilotWithDeployHoldWaitsForValidation`,
 `TestManager_NoAutoPushWithDeployHold`,
 `TestTicketsPage_SaysDeploymentWaitsWithoutAuth`.
+**Retenue levée provisoirement (31/12/2026)**, à la demande de
+l'utilisateur : le fichier `~/.jarvis/deploiement-sans-connexion` rétablit
+la mise en service et l'envoi automatiques sans authentification. **Le
+risque décrit ici est donc rouvert sur cette installation** jusqu'à la mise
+en place d'`oauth.json`. L'effacer et redémarrer rétablit la retenue.
 
 ### SEC-06 — Authentification désactivée par défaut, sans avertissement visible
 **Gravité** : moyenne

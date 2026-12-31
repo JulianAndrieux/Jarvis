@@ -1,5 +1,10 @@
 package main
 
+import (
+	"os"
+	"path/filepath"
+)
+
 // Audit SEC-05 : sans authentification, n'importe quelle requête qui
 // parvient à créer un ticket mènerait, en pilote automatique, à du code
 // déployé dans main puis poussé sur GitHub sans qu'un humain le voie. Le
@@ -7,9 +12,28 @@ package main
 
 const deployHoldNoAuth = "authentification désactivée (~/.jarvis/oauth.json absent) : aucun ticket n'est mis en service ni poussé vers GitHub sans ta validation"
 
+// deployWithoutAuthFile : sa présence lève la retenue sans authentification.
+// Un choix explicite de l'utilisateur (31/12/2026), provisoire : le défaut
+// reste la retenue. Un fichier plutôt qu'une option : l'unité systemd ne se
+// modifie qu'en administrateur. Lu au démarrage ; l'effacer rétablit la
+// retenue au redémarrage suivant.
+const deployWithoutAuthFile = "deploiement-sans-connexion"
+
+const deployWaivedLine = "ATTENTION — authentification désactivée, et retenue des déploiements levée par ~/.jarvis/" + deployWithoutAuthFile + " : les tickets sont mis en service et poussés sans validation"
+
+// deployWaived : l'utilisateur a levé la retenue (fichier présent dans dir).
+// Au moindre doute, non.
+func deployWaived(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, deployWithoutAuthFile))
+	return err == nil && st.Mode().IsRegular()
+}
+
 // deployHold : la raison de retenir les déploiements ("" : aucune).
-func deployHold(hasAuth bool) string {
-	if hasAuth {
+func deployHold(hasAuth, waived bool) string {
+	if hasAuth || waived {
 		return ""
 	}
 	return deployHoldNoAuth

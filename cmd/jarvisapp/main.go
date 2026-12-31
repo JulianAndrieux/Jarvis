@@ -1083,7 +1083,14 @@ func main() {
 	}
 	// Audit SEC-05 : posé avant le règlement d'un déploiement, la reprise
 	// des orphelins et la relève (plus bas).
-	ticketManager.DeployHold = deployHold(hasAuth)
+	waived := false
+	if home, err := os.UserHomeDir(); err == nil && !hasAuth {
+		waived = deployWaived(filepath.Join(home, ".jarvis"))
+	}
+	ticketManager.DeployHold = deployHold(hasAuth, waived)
+	if waived {
+		log.Printf("jarvisapp: %s", deployWaivedLine)
+	}
 	if line := autopilotStartupLine(*ticketAutopilot, *ticketAutoPush, ticketManager.DeployHold); line != "" {
 		log.Printf("jarvisapp: %s", line)
 	}
