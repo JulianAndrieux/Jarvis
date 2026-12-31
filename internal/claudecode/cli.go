@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
@@ -53,6 +54,9 @@ type Request struct {
 	// MCPConfig : fichier de configuration des serveurs d'outils offerts
 	// à cette session ("" : aucun).
 	MCPConfig string
+	// Sandboxed : la session est enfermée dans le bac à sable du CLI (les
+	// agents des tickets, SEC-17 — pas l'assistant, sans outil intégré).
+	Sandboxed bool
 }
 
 // Result : la fin d'une session.
@@ -79,6 +83,59 @@ type CLI struct {
 	// Limits, si non-nil, note la pause quand Claude atteint sa limite
 	// d'usage (barre latérale, page Assistant, relève des tickets).
 	Limits *usagelimit.Tracker
+	// Sandbox, si non nil, enferme les sessions marquées Sandboxed
+	// (SEC-17) : ~/.jarvis et les autres secrets masqués, sauf
+	// l'authentification de Claude ; seuls le dossier de travail (en
+	// développement), les dossiers de Claude et GoCache en écriture ;
+	// réseau partagé (l'API d'Anthropic).
+	Sandbox *sandbox.Sandbox
+	// GoCache : cache de compilation dédié aux sessions de développement
+	// enfermées ("" : celui de l'utilisateur).
+	GoCache string
+}
+
+// claudeDirs : ce que Claude Code écrit dans HOME (authentification,
+// réglages, versions) — gardé en écriture dans le bac à sable.
+var claudeDirs = []string{".claude", ".claude.json", ".local/state/claude", ".local/share/claude", ".cache/claude"}
+
+// sandboxPolicy : la politique d'une session enfermée.
+func (c CLI) sandboxPolicy(req Request) (sandbox.Policy, error) {
+	home, _ := os.UserHomeDir()
+	var keep, writable []string
+	for _, d := range claudeDirs {
+		p := filepath.Join(home, d)
+		keep = append(keep, p)
+		if _, err := os.Stat(p); err == nil {
+			writable = append(writable, p)
+		}
+	}
+	if cfg := os.Getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(cfg) {
+		if _, err := os.Stat(cfg); err == nil {
+			writable = append(writable, cfg)
+		}
+	}
+	p := sandbox.Policy{
+		Hide:    sandbox.Without(sandbox.DefaultHidden(home), keep...),
+		Network: sandbox.Shared,
+	}
+	dir, err := filepath.Abs(req.Dir)
+	if err != nil {
+		return p, err
+	}
+	p.Chdir = dir
+	if req.Edit {
+		writable = append(writable, dir)
+		if c.GoCache != "" {
+			if err := os.MkdirAll(c.GoCache, 0o700); err != nil {
+				return p, err
+			}
+			writable = append(writable, c.GoCache)
+		}
+	} else {
+		p.ReadOnly = []string{dir}
+	}
+	p.Writable = writable
+	return p, nil
 }
 
 func (c CLI) now() time.Time {
@@ -158,6 +215,18 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	// lance (dont `go test` sur du code qu'il vient d'écrire) en héritent :
 	// ni URI MongoDB ni autre secret de jarvisapp.
 	cmd.Env = sessionEnv(os.Environ(), req.Edit)
+	if req.Sandboxed && c.Sandbox.Enabled() {
+		p, err := c.sandboxPolicy(req)
+		if err != nil {
+			return Result{}, fmt.Errorf("claude code : bac à sable : %w", err)
+		}
+		if req.Edit {
+			cmd.Env = sandboxGoEnv(cmd.Env, c.GoCache)
+		}
+		if err := c.Sandbox.Wrap(cmd, p); err != nil {
+			return Result{}, fmt.Errorf("claude code : bac à sable : %w", err)
+		}
+	}
 	cmd.Stdin = strings.NewReader(req.Prompt)
 	stderr := &safecmd.TailBuffer{} // borné : la fin, là où est l'erreur
 	cmd.Stderr = stderr

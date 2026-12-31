@@ -22,6 +22,24 @@ var goKeys = map[string]bool{"GOPATH": true, "GOCACHE": true, "GOMODCACHE": true
 // workspace) : aucun téléchargement de module ni de chaîne d'outils.
 var devGoEnv = []string{"GOPROXY=off", "GOFLAGS=-mod=readonly", "GOTOOLCHAIN=local"}
 
+// sandboxGoEnv : une session de développement enfermée — cache Go dédié
+// (gocache "" : inchangé) et -buildvcs=false (le dépôt git principal y est
+// en lecture seule).
+func sandboxGoEnv(env []string, gocache string) []string {
+	var out []string
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if (k == "GOCACHE" && gocache != "") || k == "GOFLAGS" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if gocache != "" {
+		out = append(out, "GOCACHE="+gocache)
+	}
+	return append(out, "GOFLAGS=-mod=readonly -buildvcs=false")
+}
+
 // sessionEnv : l'environnement d'une session de Claude Code, tiré de
 // environ sur liste blanche ; dev ajoute les chemins Go et devGoEnv. Toute
 // autre variable (MONGO_*, secrets, GOPROXY d'origine…) est retirée.

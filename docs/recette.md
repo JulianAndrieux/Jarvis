@@ -168,3 +168,21 @@ puis le favori depuis une page web.
 **Attendu** : fenêtre de recherche ; page Assistant pré-remplie, sans
 conversation créée.
 **Dernière vérification** : jamais
+
+### REC-20 — Bac à sable bubblewrap
+**Geste** : `sudo apt install bubblewrap`, puis
+`go test -tags=sandbox ./internal/sandbox/ ./internal/workspace/` ; ensuite
+redémarrer Jarvis, lancer un ticket jusqu'au déploiement et importer un
+document Word.
+**Attendu** : tests verts (pas sautés) : `~/.jarvis` illisible, écriture
+refusée hors des dossiers prévus, hôte injoignable sans réseau,
+`/proc/<pid>/environ` du parent inaccessible. Au démarrage, « bac à sable :
+bubblewrap » (pas « ATTENTION ») ; le rapport de vérification du ticket
+commence par « bac à sable : bubblewrap » ; analyse, développement, essai à
+blanc et conversion réussissent.
+**Dernière vérification** : jamais
+**Notes** : non vérifié — bubblewrap absent de la machine de développement
+(tests sautés). Sous WSL, les espaces de noms utilisateur doivent être
+permis ; en cas d'échec, `--sandbox=off` rétablit le comportement d'avant.
+Point à surveiller : Claude Code qui écrit ailleurs que `~/.claude`,
+`~/.claude.json` ou la copie de travail.

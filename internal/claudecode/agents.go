@@ -68,7 +68,7 @@ Le plan sera exécuté tel quel, sans relecture humaine : sois précis (fichiers
 	}
 	defer release()
 	res, err := a.Runner.Run(ctx, Request{
-		Dir: dir, Prompt: b.String(), Tools: readOnlyTools,
+		Dir: dir, Prompt: b.String(), Tools: readOnlyTools, Sandboxed: true,
 		System: commonSystem + " Analyse en lecture seule : ne modifie aucun fichier.",
 	}, onStep)
 	if err != nil {
@@ -106,7 +106,7 @@ Développe ce ticket dans ce dossier, en suivant le plan et CLAUDE.md :
 - Ne modifie ni go.mod ni go.sum : aucune nouvelle dépendance (bibliothèque standard ou dépendances déjà présentes). Un diff qui les touche n'est jamais mis en service sans validation humaine.
 Ta réponse finale (summary) : 2 à 4 phrases en langage courant sur ce qui change pour l'utilisateur et où il le voit dans Jarvis, sans nom de fichier, de fonction ni de test. C'est tout ce qu'il lira de ton travail (et le message de commit). Décris le ticket entier, pas seulement ta dernière correction.`)
 	res, err := d.Runner.Run(ctx, Request{
-		Dir: req.Dir, Prompt: b.String(), Tools: devTools, Edit: true, Schema: devSchema,
+		Dir: req.Dir, Prompt: b.String(), Tools: devTools, Edit: true, Schema: devSchema, Sandboxed: true,
 		System: commonSystem + " Tu travailles dans une copie de travail git isolée, sur la branche du ticket. Ne fais ni commit ni push : Jarvis refait toute la vérification (templ generate, gofmt, go vet, go build, go test ./...) puis commite lui-même.",
 	}, onStep)
 	if err != nil {
@@ -166,7 +166,7 @@ Relis ce diff en relecteur exigeant, avant sa mise en service sans validation hu
 Pas de remarque cosmétique. severity : « bloquant » empêche la mise en service, « important » devrait être corrigé, « mineur » est un conseil.
 approved : true si le diff peut partir en service tel quel.`)
 	res, err := r.Runner.Run(ctx, Request{
-		Dir: req.Dir, Prompt: b.String(), Tools: readOnlyTools, Schema: reviewSchema,
+		Dir: req.Dir, Prompt: b.String(), Tools: readOnlyTools, Schema: reviewSchema, Sandboxed: true,
 		System: commonSystem + " Relecture en lecture seule : ne modifie aucun fichier.",
 	}, onStep)
 	if err != nil {

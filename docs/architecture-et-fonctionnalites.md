@@ -132,6 +132,8 @@ jetables.
 | `internal/privfs` | Droits privés des fichiers de `~/.jarvis` (journaux 0600, dossiers 0700) | — |
 | `internal/httplimit` | Lecture bornée des réponses HTTP des services locaux (llama.cpp, go2rtc) : 64 Mo, erreur au-delà (SEC-14) | — |
 | `internal/safecmd` | Lancement sûr des sous-processus : environnement sur liste blanche, groupe tué au délai et après la fin, sortie bornée (SEC-10) | — |
+| `internal/sandbox` | Bac à sable bubblewrap (Linux, sans root) du code des tickets et des conversions : nouvel espace de PID, racine en lecture seule, `~/.jarvis` et autres secrets masqués, réseau coupé au choix ; `--sandbox=auto\|on\|off` (SEC-17, SEC-13) | — |
+| `internal/sandbox/sandboxtest` | Faux bubblewrap pour les tests des autres paquets (note ses arguments, lance la commande) | — |
 | `internal/appicon` | Icônes de l'application web installable, dessinées en Go | — |
 | `internal/cameras` | Relais d'une liste fermée de flux go2rtc (image fixe, HLS) | — |
 

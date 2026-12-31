@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 )
 
 // TextExtractor extrait le texte brut de chaque page d'un PDF. C'est un
@@ -40,6 +41,9 @@ func (f FakeExtractor) ExtractPerPage(ctx context.Context, path string) ([]PageT
 // où il n'est pas sur le PATH) ; une valeur vide utilise "pdftotext".
 type PdftotextExtractor struct {
 	BinPath string
+	// Sandbox, si non nil, enferme pdftotext (SEC-13 : sans réseau,
+	// ~/.jarvis masqué, le dossier du PDF en lecture seule).
+	Sandbox *sandbox.Sandbox
 }
 
 func (e PdftotextExtractor) ExtractPerPage(ctx context.Context, path string) ([]PageText, error) {
@@ -52,6 +56,9 @@ func (e PdftotextExtractor) ExtractPerPage(ctx context.Context, path string) ([]
 	// SEC-10 : groupe tué au délai, environnement sur liste blanche.
 	cmd := safecmd.Command(ctx, bin, "-layout", path, "-")
 	cmd.Stderr = &stderr
+	if err := e.Sandbox.WrapTool(cmd, path); err != nil {
+		return nil, fmt.Errorf("triage: %w", err)
+	}
 
 	out, err := cmd.Output()
 	safecmd.Reap(cmd)

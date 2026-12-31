@@ -162,3 +162,23 @@ func TestLocalConverter_CorruptFileFailsWithAClearError(t *testing.T) {
 		t.Errorf("error = %v, want it to name libreoffice and carry its message", err)
 	}
 }
+
+// SEC-13 : après une vraie conversion, le profil garde le verrou des
+// macros écrit par Jarvis (LibreOffice réécrit ce fichier en quittant).
+func TestLocalConverter_ProfileKeepsMacrosLockedAfterRealConversion(t *testing.T) {
+	profile := t.TempDir()
+	c := &LocalConverter{ProfileDir: profile}
+	if _, err := c.Convert(context.Background(), Detect("facture.docx", nil), fixture(t, "facture.docx")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(profile, "user", "registrymodifications.xcu"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	xcu := string(b)
+	for _, want := range []string{`oor:name="MacroSecurityLevel"`, `<value>3</value>`, `oor:name="DisableMacrosExecution"`} {
+		if !strings.Contains(xcu, want) {
+			t.Errorf("%s absent du profil après conversion", want)
+		}
+	}
+}

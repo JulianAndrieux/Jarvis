@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 )
 
 // PdftotextBBoxExtractor extrait les mots positionnés d'un PDF via
@@ -19,6 +20,9 @@ import (
 // contient aucun mot pour cette page (ce n'est pas une erreur).
 type PdftotextBBoxExtractor struct {
 	BinPath string
+	// Sandbox, si non nil, enferme pdftotext (SEC-13 : sans réseau,
+	// ~/.jarvis masqué, le dossier du PDF en lecture seule).
+	Sandbox *sandbox.Sandbox
 }
 
 func (e PdftotextBBoxExtractor) ExtractWords(ctx context.Context, path string) ([]PageWords, error) {
@@ -31,6 +35,9 @@ func (e PdftotextBBoxExtractor) ExtractWords(ctx context.Context, path string) (
 	// SEC-10 : groupe tué au délai, environnement sur liste blanche.
 	cmd := safecmd.Command(ctx, bin, "-bbox", path, "-")
 	cmd.Stderr = &stderr
+	if err := e.Sandbox.WrapTool(cmd, path); err != nil {
+		return nil, fmt.Errorf("bbox: %w", err)
+	}
 
 	out, err := cmd.Output()
 	safecmd.Reap(cmd)

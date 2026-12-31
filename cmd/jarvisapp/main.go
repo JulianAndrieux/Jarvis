@@ -201,6 +201,11 @@ func main() {
 	backupFullKeep := flag.Int("backup-full-keep", 2, "Sauvegardes complètes gardées sur le serveur")
 	backupUpload := flag.String("backup-upload-cmd", "", "Commande d'envoi de chaque sauvegarde vers un service cloud, lancée sans shell ({file} : chemin de l'archive, {name} : son nom), ex. rclone copyto {file} remote:jarvis/{name} — exception n° 10 ; vide = rien ne part")
 	mongodumpBin := flag.String("mongodump-bin", "", "mongodump (paquet mongodb-database-tools) ; vide = cherché sur le PATH")
+	var sbFlags sandboxFlags
+	flag.StringVar(&sbFlags.Mode, "sandbox", "auto", "Bac à sable bubblewrap du code des tickets (vérification, essai à blanc, relecture visuelle, sessions de Claude Code) et des conversions de fichiers (audit SEC-17, SEC-13) : auto (si bwrap fonctionne, sinon un avertissement), on (refuse de démarrer sans), off")
+	flag.StringVar(&sbFlags.Bwrap, "bwrap", "bwrap", "Binaire bubblewrap (paquet bubblewrap)")
+	flag.StringVar(&sbFlags.Hide, "sandbox-hide", "", "Chemins absolus masqués en plus dans le bac à sable (séparés par des virgules) — ~/.jarvis, ~/.ssh, ~/.claude… le sont déjà")
+	flag.StringVar(&sbFlags.GoCache, "sandbox-gocache", "", "Cache Go dédié au code des tickets dans le bac à sable ; vide = ~/.cache/jarvis-sandbox/go-build")
 	flag.Parse()
 
 	if *vlmURL == "" || *vlmModel == "" {
@@ -226,6 +231,11 @@ func main() {
 	localConn := mongoLocalURI(*mongoLocalFlag, os.Getenv)
 	home, _ := os.UserHomeDir()
 	tightenJarvisDir(home, log.Printf) // SEC-11, avant le lien de secours
+	sb, err := setupSandbox(lc.Context(), sbFlags, home)
+	if err != nil {
+		log.Fatalf("jarvisapp: %v", err)
+	}
+	log.Printf("jarvisapp: %s", sb.Message)
 	if *dbFallbackMarker == "" {
 		*dbFallbackMarker = filepath.Join(home, ".jarvis", "db-fallback.json")
 	}
@@ -423,9 +433,9 @@ func main() {
 	}
 
 	runner := pipeline.Pipeline{
-		TextExtractor: triage.PdftotextExtractor{},
-		Renderer:      parsing.PdftoppmRenderer{},
-		BBox:          bbox.PdftotextBBoxExtractor{},
+		TextExtractor: triage.PdftotextExtractor{Sandbox: sb.SB},
+		Renderer:      parsing.PdftoppmRenderer{Sandbox: sb.SB},
+		BBox:          bbox.PdftotextBBoxExtractor{Sandbox: sb.SB},
 		VLM: vlm.HTTPClient{
 			BaseURL:      *vlmURL,
 			Model:        *vlmModel,
@@ -497,11 +507,11 @@ func main() {
 	jobs.Folders = folderStore
 	jobs.Changes = recorder
 	jobs.Staged, jobs.Stager = changeset, stager
-	jobs.Renderer = parsing.PdftoppmRenderer{}
+	jobs.Renderer = parsing.PdftoppmRenderer{Sandbox: sb.SB}
 	// Jalon 25 : conversion locale des fichiers non-PDF (LibreOffice ;
 	// images : sips sur macOS, Go ailleurs). Sans LibreOffice, ces fichiers échouent avec un message
 	// explicite — signalé dès le démarrage.
-	jobs.Converter = &formats.LocalConverter{}
+	jobs.Converter = &formats.LocalConverter{Sandbox: sb.SB}
 	if _, err := exec.LookPath("soffice"); err != nil {
 		log.Printf("jarvisapp: ATTENTION — soffice (LibreOffice) introuvable : Word, Excel, PowerPoint, CSV et texte ne pourront pas être convertis (Linux : sudo apt install libreoffice ; macOS : brew install --cask libreoffice)")
 	}
@@ -517,7 +527,7 @@ func main() {
 	// (le convertisseur sérialise ses conversions — un document importé à la
 	// main n'attend pas derrière des milliers de fichiers).
 	jobs.Indexer = runner
-	jobs.IndexConverter = &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-bulk")}
+	jobs.IndexConverter = &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-bulk"), Sandbox: sb.SB}
 	jobs.IndexConcurrency = *indexConcurrency
 
 	// Notifications : un flux d'événements par user, sondé par la page.
@@ -657,7 +667,7 @@ func main() {
 		// joints par pdftotext (couche texte seulement, jamais le VLM).
 		Payments: &mail.PaymentAnalyzer{
 			LLM: llmClient, Model: *llmModel, Prompt: agentRegistry.PromptFunc(agents.MailPayment),
-			PDFText: triage.PdftotextExtractor{}, WorkDir: *workDir,
+			PDFText: triage.PdftotextExtractor{Sandbox: sb.SB}, WorkDir: *workDir,
 		},
 		Acquire: func(ctx context.Context) (func(), error) {
 			// Le tri des emails appartient à un environnement, comme les
@@ -728,7 +738,7 @@ func main() {
 			home, _ := os.UserHomeDir()
 			wtRoot = filepath.Join(home, ".jarvis", "worktrees")
 		}
-		checker := workspace.Checker{Timeout: 10 * time.Minute}
+		checker := workspace.Checker{Timeout: 10 * time.Minute, Sandbox: sb.SB, GoCache: sb.GoCache}
 		git = workspace.Manager{Repo: dir, Root: wtRoot}
 		ticketManager.Workspace = git
 		ticketManager.Verifier = checker
@@ -759,7 +769,7 @@ func main() {
 				self, _ := os.Executable()
 				reviewers = append(reviewers, &visual.Reviewer{
 					Build:        deploy.GoBuild,
-					Launch:       launchIsolated(*mongoCollection, *ticketsCollection),
+					Launch:       launchIsolated(*mongoCollection, *ticketsCollection, sb),
 					BeforeBinary: self,
 					Capturer:     visual.Chrome{Path: *chromePath},
 					Judge:        visual.VisionJudge{BaseURL: *agentURL, Model: *agentModel, HTTP: &http.Client{Timeout: *agentTimeout}},
@@ -791,7 +801,7 @@ func main() {
 			Verifier:   ticketManager.Verifier,
 			Binary:     binary,
 			MarkerPath: *deployMarker,
-			Smoke:      smokeTest(*mongoCollection, *ticketsCollection),
+			Smoke:      smokeTest(*mongoCollection, *ticketsCollection, sb),
 			// Arrêt propre avant syscall.Exec (audit QUA-03).
 			Restart: lc.Restarter(deploy.Exec),
 		}
@@ -804,7 +814,7 @@ func main() {
 	// mais le travail d'agent part à Claude plutôt qu'au modèle local.
 	var secAudit *secaudit.Service
 	if bin, err := findClaude(*claudeBin); err == nil {
-		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout, Limits: claudeLimits}
+		cli := claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *claudeTimeout, Limits: claudeLimits, Sandbox: sb.SB, GoCache: sb.GoCache}
 		snapRoot := *worktreesDir
 		if snapRoot == "" {
 			home, _ := os.UserHomeDir()
@@ -916,7 +926,7 @@ func main() {
 			if err != nil {
 				log.Fatalf("jarvisapp: assistant : %v", err)
 			}
-			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits}, Hub: hub, URL: toolsURL}
+			claudeRunner = claudecode.Assistant{Runner: claudecode.CLI{Binary: bin, Model: *claudeModel, Timeout: *assistantTimeout, Limits: claudeLimits, Sandbox: sb.SB}, Hub: hub, URL: toolsURL}
 			claudeAsst = fmt.Sprintf("Claude Code %s, outils sur %s", bin, toolsURL)
 		}
 		asstModels = assistantModelOptions(assistantModelConfig{
@@ -959,7 +969,7 @@ func main() {
 			// Fichiers créés par l'assistant : leur propre instance
 			// LibreOffice (un grand tableur ne fait pas attendre les imports).
 			Tools: assistantToolbox(srv.Notes, mailService, jobs, calendarService, &filegen.Maker{
-				Exporter: &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-files")},
+				Exporter: &formats.LocalConverter{ProfileDir: filepath.Join(os.TempDir(), "jarvis-libreoffice-files"), Sandbox: sb.SB},
 			}),
 			Instructions: agentRegistry.PromptFunc(agents.Assistant),
 			Timeout:      *assistantTimeout,

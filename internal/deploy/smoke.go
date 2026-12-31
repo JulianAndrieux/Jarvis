@@ -7,12 +7,16 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 )
 
 // OverrideFlags remplace dans args les options nommées dans overrides
@@ -69,6 +73,31 @@ type Smoke struct {
 	// Timeout borne tout l'essai (0 : 2 minutes — le démarrage analyse le
 	// code du module).
 	Timeout time.Duration
+	// Sandbox, si non nil, enferme la nouvelle version (SEC-17) :
+	// IsolatedPolicy ; Writable : dossiers en écriture (le cache Go dédié,
+	// pour l'analyse du code au démarrage).
+	Sandbox  *sandbox.Sandbox
+	Writable []string
+}
+
+// IsolatedPolicy : le bac à sable d'une instance de contrôle (essai à
+// blanc, relecture visuelle). ~/.jarvis et les autres secrets masqués,
+// writable en écriture, le dossier du binaire en lecture (il peut être sous /tmp,
+// que le bac à sable remplace). Réseau partagé : l'instance joint MongoDB
+// et doit répondre sur son port local — limite assumée, elle reçoit aussi
+// l'URI de la base (collections *_check).
+func IsolatedPolicy(binary string, writable []string) sandbox.Policy {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Dir(binary)
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return sandbox.Policy{
+		Hide:     sandbox.DefaultHidden(home),
+		ReadOnly: []string{dir},
+		Writable: writable,
+		Network:  sandbox.Shared,
+	}
 }
 
 type lockedBuffer struct {
@@ -103,6 +132,9 @@ func (s Smoke) Run(ctx context.Context, binary string) (string, error) {
 	cmd.Env = s.Env
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := s.Sandbox.Wrap(cmd, IsolatedPolicy(binary, s.Writable)); err != nil {
+		return "", fmt.Errorf("deploy: essai à blanc : bac à sable : %w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("deploy: essai à blanc : démarrage : %w", err)
 	}

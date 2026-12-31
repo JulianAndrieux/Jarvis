@@ -87,11 +87,11 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-10 | Sous-processus : environnement hérité, groupe de processus non tué (corrigé) | faible | M | 2 |
 | SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
 | SEC-12 | Actions directes de l'assistant hors mode validation (corrigé) | moyenne | S | 2 |
-| SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
+| SEC-13 | Fichiers non fiables convertis sans bac à sable (corrigé) | moyenne | L | 3 |
 | SEC-14 | Réponses HTTP lues sans borne de taille (corrigé) | faible | S | 2 |
 | SEC-15 | Vulnérabilités des dépendances jamais vérifiées (corrigé) | faible | S | 2 |
 | SEC-16 | Routes GET à effet de bord (corrigé) | info | S | 3 |
-| SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
+| SEC-17 | Code écrit par un modèle exécuté sans bac à sable (corrigé) | haute | L | 3 |
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) (corrigé) | moyenne | M | 2 |
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
@@ -388,7 +388,7 @@ rien). Tests : `TestValidation_ArchiveEtPayeRetenus`,
 `TestArchive_HeldByAssistant_StagesInsteadOfWriting`,
 `internal/mail/hold_test.go`.
 
-### SEC-13 — Fichiers non fiables convertis sans bac à sable
+### SEC-13 — Fichiers non fiables convertis sans bac à sable (corrigé)
 **Gravité** : moyenne
 **Emplacement** : `internal/formats/local.go:128`, `internal/triage/extractor.go:50`, `internal/parsing/pdftoppm_renderer.go:41`
 **Constat** : documents importés, fichiers du dossier surveillé et pièces
@@ -401,6 +401,21 @@ l'un de ces analyseurs donnerait l'accès au compte.
 **Recommandation** : vérifier et forcer le niveau de sécurité des macros
 du profil LibreOffice ; à terme, faire tourner les conversions sous un
 utilisateur dédié ou dans un conteneur, sans réseau. Effort L.
+**Correction** : avant chaque lancement de LibreOffice, Jarvis force dans
+son profil (`registrymodifications.xcu`) `MacroSecurityLevel` à 3 (très
+élevé, aucun dossier de confiance) et `DisableMacrosExecution` à vrai,
+autres réglages gardés (`internal/formats/macro.go`, vérifié après une vraie
+conversion). LibreOffice, `sips`, `heif-convert`, `pdftotext` (triage, bbox,
+PDF joints aux emails) et `pdftoppm` tournent dans le bac à sable
+bubblewrap d'`internal/sandbox` : **sans réseau**, nouvel espace de PID,
+racine en lecture seule, `~/.jarvis`, `~/.ssh`, `~/.claude`, `/mnt`… masqués,
+seuls le dossier de travail de la conversion et le profil en écriture, le
+dossier du fichier en lecture. `--sandbox=auto` (défaut) l'active si bwrap
+fonctionne, sinon garde l'ancien comportement et le dit au démarrage
+(« ATTENTION ») ; `--sandbox=on` refuse de démarrer sans. Limites : macOS
+(pas de bubblewrap) et un serveur sans le paquet `bubblewrap` restent
+protégés par le seul verrou des macros ; même utilisateur (le noyau reste la
+frontière) ; la CLI `jarvis` n'est pas enfermée.
 
 ### SEC-14 — Réponses HTTP lues sans borne de taille (corrigé)
 **Gravité** : faible
@@ -463,7 +478,7 @@ contient un verbe d'action échoue ; les GET qui écrivent (`/auth/local`,
 `/auth/callback`, miniature) et la page `/import` sont listés et justifiés, et
 ces listes sont vérifiées contre le routeur.
 
-### SEC-17 — Code écrit par un modèle exécuté sans bac à sable
+### SEC-17 — Code écrit par un modèle exécuté sans bac à sable (corrigé)
 **Gravité** : haute
 **Emplacement** : `internal/workspace/checker.go:84`, `internal/claudecode/agents.go`, `internal/deploy/smoke.go:102`
 **Constat** : limite assumée (jalons 28 et 41) : la vérification
@@ -477,6 +492,31 @@ cas.
 utilisateur dédié ou dans un conteneur sans accès à `~/.jarvis` et sans
 réseau sortant (la machine dédiée prévue s'y prête). En attendant : SEC-03,
 SEC-04 et SEC-05. Effort L.
+**Correction** : bac à sable bubblewrap (`internal/sandbox`, sans root,
+Linux). Toujours : nouvel espace de PID avec un `/proc` neuf
+(`/proc/<jarvisapp>/environ`, qui contient `MONGO_URI`, n'est plus
+lisible), racine en lecture seule, `/tmp` neuf, `~/.jarvis`, `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`, historiques,
+`/mnt` (disques Windows sous WSL) et `/run/user` masqués (`--sandbox-hide`
+pour en ajouter). La **vérification** de Jarvis (`templ`, `gofmt`, `go vet`,
+`go build`, `go test`, aussi celle du déploiement et de l'agent local)
+tourne **sans réseau**, seuls la copie de travail, un dossier temporaire par
+commande et un **cache Go dédié** (`~/.cache/jarvis-sandbox/go-build`) en
+écriture, et son rapport commence par l'état du bac à sable. L'**essai à
+blanc**, la **relecture visuelle** et les **sessions de Claude Code** des
+tickets (analyse, développement, relecture, agent sécurité) y tournent avec
+le réseau partagé (MongoDB, le port local de capture, l'API d'Anthropic) ;
+pour Claude, `~/.claude` et `~/.claude.json` restent accessibles
+(authentification) et seule la copie de travail est inscriptible, en
+développement. `--sandbox=auto` (défaut) l'active si bwrap fonctionne, sinon
+avertit au démarrage et dans chaque rapport ; `--sandbox=on` l'exige ; les
+instances de contrôle tournent avec `--sandbox=off` (elles sont déjà
+dedans). Limites assumées : l'essai à blanc reçoit toujours `MONGO_URI` et
+le réseau (il écrit dans les collections `*_deploycheck`) ; les sessions de
+Claude ont le réseau ; l'assistant (sans outil intégré) n'est pas enfermé ;
+même utilisateur, le noyau reste la frontière — un utilisateur ou une
+machine dédiés restent la vraie réponse. Sans bubblewrap (macOS, paquet
+absent), rien ne change. Recette : REC-20.
 
 ## Qualité
 

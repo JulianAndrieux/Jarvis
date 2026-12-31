@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 )
 
 // PdftoppmRenderer rend une page de PDF en PNG en s'appuyant sur le binaire
@@ -20,6 +21,10 @@ import (
 // binaire ; une valeur vide utilise "pdftoppm".
 type PdftoppmRenderer struct {
 	BinPath string
+	// Sandbox, si non nil, enferme pdftoppm (SEC-13 : sans réseau,
+	// ~/.jarvis masqué, le PDF en lecture, seul le dossier de sortie en
+	// écriture).
+	Sandbox *sandbox.Sandbox
 }
 
 func (r PdftoppmRenderer) RenderPage(ctx context.Context, path string, page int, dpi int) ([]byte, error) {
@@ -50,6 +55,9 @@ func (r PdftoppmRenderer) RenderPage(ctx context.Context, path string, page int,
 		path, prefix,
 	)
 	cmd.Stderr = &stderr
+	if err := r.Sandbox.WrapTool(cmd, path, tmpDir); err != nil {
+		return nil, fmt.Errorf("parsing: %w", err)
+	}
 
 	err = cmd.Run()
 	safecmd.Reap(cmd)

@@ -12,21 +12,32 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 )
 
 // Checker lance les vérifications et les tests dans une copie de travail.
 // Le code testé a été écrit par l'agent et s'exécute avant la revue
 // humaine : environnement vidé (aucun secret, MONGO_URI compris),
 // téléchargement de modules interdit (GOPROXY=off), délai borné, et tout
-// le groupe de processus tué au dépassement. Ce n'est pas un bac à sable
-// complet (même utilisateur, réseau local possible) — une vraie isolation
-// (conteneur, VM) est prévue sur la machine dédiée.
+// le groupe de processus tué au dépassement. Avec Sandbox (SEC-17), chaque
+// commande est en plus enfermée par bubblewrap : sans réseau, ~/.jarvis
+// masqué, racine en lecture seule. Sans bwrap, ces garanties manquent (même
+// utilisateur, réseau local possible) et le rapport le dit.
 type Checker struct {
 	// Timeout borne une commande (0 : 10 minutes).
 	Timeout time.Duration
 	// MaxReport borne le rapport rendu (0 : 6000 caractères, la fin de la
 	// sortie : c'est là que sont les échecs).
 	MaxReport int
+	// Sandbox, si non nil, enferme chaque commande (SEC-17) : sans réseau,
+	// ~/.jarvis et les autres secrets masqués, seuls la copie de travail,
+	// un dossier temporaire et GoCache en écriture.
+	Sandbox *sandbox.Sandbox
+	// GoCache : cache de compilation dédié ("" : celui de l'utilisateur) —
+	// le code d'un ticket n'écrit pas dans le cache qui compile le binaire
+	// de production.
+	GoCache string
 }
 
 var (
@@ -54,19 +65,56 @@ func goPaths() map[string]string {
 }
 
 // env est l'environnement minimal des commandes : de quoi trouver les
-// outils et les caches, rien d'autre.
-func (c Checker) env() []string {
+// outils et les caches, rien d'autre. tmp ("" : os.TempDir()) est le
+// dossier temporaire de la commande ; GoCache remplace le cache Go de
+// l'utilisateur. Dans le bac à sable, -buildvcs=false : le dépôt git
+// principal y est en lecture seule.
+func (c Checker) env(tmp string) []string {
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	flags := "-mod=readonly"
+	if c.Sandbox.Enabled() {
+		flags += " -buildvcs=false"
+	}
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"),
-		"TMPDIR=" + os.TempDir(),
+		"TMPDIR=" + tmp,
 		"GOPROXY=off",
-		"GOFLAGS=-mod=readonly",
+		"GOFLAGS=" + flags,
 	}
 	for k, v := range goPaths() {
+		if k == "GOCACHE" && c.GoCache != "" {
+			continue
+		}
 		env = append(env, k+"="+v)
 	}
+	if c.GoCache != "" {
+		env = append(env, "GOCACHE="+c.GoCache)
+	}
 	return env
+}
+
+// policy : la politique du bac à sable d'une commande (SEC-17).
+func (c Checker) policy(dir, tmp string) sandbox.Policy {
+	home, _ := os.UserHomeDir()
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	w := []string{dir, tmp}
+	if c.GoCache != "" {
+		w = append(w, c.GoCache)
+	}
+	return sandbox.Policy{Hide: sandbox.DefaultHidden(home), Writable: w, Network: sandbox.None, Chdir: dir}
+}
+
+// sandboxLine : la première ligne du rapport de vérification.
+func (c Checker) sandboxLine() string {
+	if c.Sandbox.Enabled() {
+		return "bac à sable : bubblewrap (sans réseau, ~/.jarvis masqué)\n"
+	}
+	return "bac à sable : aucun — le code du ticket tourne avec les droits de l'utilisateur\n"
 }
 
 func (c Checker) timeout() time.Duration {
@@ -83,7 +131,26 @@ func (c Checker) run(ctx context.Context, dir, name string, args ...string) (str
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = c.env()
+	tmp := ""
+	if c.Sandbox.Enabled() {
+		// Un dossier temporaire par commande, sur l'hôte : le /tmp du bac à
+		// sable est neuf et disparaît avec lui.
+		t, err := os.MkdirTemp("", "jarvis-check-*")
+		if err != nil {
+			return fmt.Sprintf("bac à sable : dossier temporaire : %v", err), false
+		}
+		defer os.RemoveAll(t)
+		tmp = t
+		if c.GoCache != "" {
+			if err := os.MkdirAll(c.GoCache, 0o700); err != nil {
+				return fmt.Sprintf("bac à sable : cache Go : %v", err), false
+			}
+		}
+	}
+	cmd.Env = c.env(tmp)
+	if err := c.Sandbox.Wrap(cmd, c.policy(dir, tmp)); err != nil {
+		return fmt.Sprintf("bac à sable : %v", err), false
+	}
 	// Groupe de processus : au délai, tuer aussi le binaire de test lancé
 	// par `go test` (sinon il continue, orphelin).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -126,16 +193,17 @@ func (c Checker) Tests(ctx context.Context, dir, pkg string) (string, bool) {
 // go build. S'arrête au premier échec.
 func (c Checker) Checks(ctx context.Context, dir string) (string, bool) {
 	var report strings.Builder
+	report.WriteString(c.sandboxLine())
 	if hasTempl(dir) {
 		if _, err := exec.LookPath("templ"); err == nil {
 			if out, ok := c.run(ctx, dir, "templ", "generate", "./..."); !ok {
-				return c.clip("templ generate : échec\n" + out), false
+				return c.clip(report.String() + "templ generate : échec\n" + out), false
 			}
 		}
 	}
 	out, ok := c.run(ctx, dir, "gofmt", "-l", ".")
 	if !ok || strings.TrimSpace(out) != "" {
-		return c.clip("gofmt : fichiers à formater\n" + out), false
+		return c.clip(report.String() + "gofmt : fichiers à formater\n" + out), false
 	}
 	report.WriteString("gofmt : ok\n")
 	if out, ok := c.run(ctx, dir, "go", "vet", "./..."); !ok {

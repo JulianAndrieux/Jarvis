@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
+	"github.com/JulianAndrieux/Jarvis/internal/sandbox"
 	"github.com/JulianAndrieux/Jarvis/internal/textview"
 )
 
@@ -34,6 +35,10 @@ type LocalConverter struct {
 	// Timeout borne une conversion (0 : 3 minutes) — LibreOffice peut se
 	// bloquer sur un fichier corrompu.
 	Timeout time.Duration
+	// Sandbox, si non nil, enferme chaque outil de conversion (SEC-13) :
+	// sans réseau, ~/.jarvis masqué, seuls le dossier de travail et le
+	// profil en écriture.
+	Sandbox *sandbox.Sandbox
 
 	// mu : une seule instance de LibreOffice à la fois par profil.
 	mu sync.Mutex
@@ -138,8 +143,15 @@ func (c *LocalConverter) soffice(ctx context.Context, work, src, to, infilter st
 		args = append(args, "--infilter="+infilter)
 	}
 	args = append(args, "--convert-to", to, "--outdir", outDir, src)
+	// SEC-13 : macros verrouillées dans le profil avant chaque lancement.
+	if err := ensureMacroSecurity(profile); err != nil {
+		return nil, err
+	}
 	output := &safecmd.TailBuffer{}
-	cmd := convCommand(ctx, bin, args...)
+	cmd, err := c.convCommand(ctx, work, src, []string{profile}, bin, args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdout, cmd.Stderr = output, output
 	runErr := cmd.Run()
 	safecmd.Reap(cmd) // soffice.bin et ses enfants ne survivent pas
@@ -207,12 +219,12 @@ func (c *LocalConverter) convertImage(ctx context.Context, work string, f Format
 		}
 	}
 	jpg := filepath.Join(work, "image.jpg")
-	if err := run(ctx, bin, "-s", "format", "jpeg", "-s", "formatOptions", "90", "-Z", imageLongSide,
+	if err := c.run(ctx, work, src, bin, "-s", "format", "jpeg", "-s", "formatOptions", "90", "-Z", imageLongSide,
 		"-s", "dpiWidth", imageDPI, "-s", "dpiHeight", imageDPI, src, "--out", jpg); err != nil {
 		return Rendition{}, fmt.Errorf("formats: sips jpeg: %w", err)
 	}
 	pdfPath := filepath.Join(work, "image.pdf")
-	if err := run(ctx, bin, "-s", "format", "pdf", jpg, "--out", pdfPath); err != nil {
+	if err := c.run(ctx, work, jpg, bin, "-s", "format", "pdf", jpg, "--out", pdfPath); err != nil {
 		return Rendition{}, fmt.Errorf("formats: sips pdf: %w", err)
 	}
 	pdf, err := os.ReadFile(pdfPath)
@@ -247,18 +259,51 @@ var convEnv = &safecmd.Allow{
 }
 
 // convCommand : un outil de conversion dans son propre groupe (tué au
-// délai), environnement sur liste blanche (ni URI MongoDB ni secret).
-func convCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+// délai), environnement sur liste blanche (ni URI MongoDB ni secret) et,
+// avec Sandbox, enfermé (SEC-13) : sans réseau, ~/.jarvis et les autres
+// secrets masqués, seuls work et writable en écriture, le dossier de src
+// en lecture.
+func (c *LocalConverter) convCommand(ctx context.Context, work, src string, writable []string, bin string, args ...string) (*exec.Cmd, error) {
 	cmd := safecmd.Command(ctx, bin, args...)
 	cmd.Env = safecmd.Env(os.Environ(), convEnv)
-	return cmd
+	if !c.Sandbox.Enabled() {
+		return cmd, nil
+	}
+	home, _ := os.UserHomeDir()
+	p := sandbox.Policy{
+		Hide:     sandbox.DefaultHidden(home),
+		Writable: append([]string{work}, writable...),
+		Network:  sandbox.None,
+		Chdir:    work,
+	}
+	if dir := filepath.Dir(src); src != "" && !within(dir, work) {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, fmt.Errorf("formats: %w", err)
+		}
+		p.ReadOnly = []string{abs}
+	}
+	if err := c.Sandbox.Wrap(cmd, p); err != nil {
+		return nil, fmt.Errorf("formats: bac à sable : %w", err)
+	}
+	return cmd, nil
 }
 
-func run(ctx context.Context, bin string, args ...string) error {
+// within : path est dir ou en dessous.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// run lance un outil d'image (sips, heif-convert) sur src, sorties dans work.
+func (c *LocalConverter) run(ctx context.Context, work, src, bin string, args ...string) error {
 	output := &safecmd.TailBuffer{}
-	cmd := convCommand(ctx, bin, args...)
+	cmd, err := c.convCommand(ctx, work, src, nil, bin, args...)
+	if err != nil {
+		return err
+	}
 	cmd.Stdout, cmd.Stderr = output, output
-	err := cmd.Run()
+	err = cmd.Run()
 	safecmd.Reap(cmd)
 	if err != nil {
 		return fmt.Errorf("%s: %w: %s", bin, err, lastLines(output.String(), 3))

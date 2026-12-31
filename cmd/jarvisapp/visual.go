@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -50,6 +49,9 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 func withCheckIsolation(overrides map[string]string) map[string]string {
 	// Jamais de push vers GitHub depuis une instance de contrôle.
 	overrides["ticket-auto-push"] = "false"
+	// Bac à sable (SEC-17) : l'instance de contrôle y tourne déjà ; elle
+	// n'en ouvre pas un second (sonde imbriquée).
+	overrides["sandbox"] = "off"
 	// Ni création ni lancement des tickets de l'audit (ticket « Sécurité et
 	// qualité »).
 	overrides["audit-tickets"] = "false"
@@ -121,14 +123,17 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 }
 
 // launchIsolated démarre binary pour des captures et attend qu'il réponde.
-func launchIsolated(jobsCollection, ticketsCollection string) func(ctx context.Context, binary string) (string, func(), error) {
+// Avec un bac à sable (SEC-17), la version est enfermée (isolatedCommand).
+func launchIsolated(jobsCollection, ticketsCollection string, sb sandboxSetup) func(ctx context.Context, binary string) (string, func(), error) {
 	return func(ctx context.Context, binary string) (string, func(), error) {
 		addr, err := deploy.FreeAddr()
 		if err != nil {
 			return "", nil, err
 		}
-		cmd := exec.Command(binary, visualArgs(os.Args[1:], addr, jobsCollection, ticketsCollection)...)
-		cmd.Env = os.Environ()
+		cmd, err := isolatedCommand(sb, binary, visualArgs(os.Args[1:], addr, jobsCollection, ticketsCollection))
+		if err != nil {
+			return "", nil, err
+		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
 			return "", nil, err

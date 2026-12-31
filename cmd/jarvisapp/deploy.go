@@ -62,14 +62,16 @@ func settleDeployment(ctx context.Context, markerPath string, tm *tickets.Manage
 // le processus courant, mais port libre, collections jetables, ni dossier
 // surveillé, ni copie locale, ni marqueur de déploiement, ni gestion des
 // modèles.
-func smokeTest(jobsCollection, ticketsCollection string) func(ctx context.Context, binary string) (string, error) {
+// Avec un bac à sable (SEC-17), la nouvelle version y est enfermée.
+func smokeTest(jobsCollection, ticketsCollection string, sb sandboxSetup) func(ctx context.Context, binary string) (string, error) {
 	return func(ctx context.Context, binary string) (string, error) {
 		addr, err := deploy.FreeAddr()
 		if err != nil {
 			return "", err
 		}
 		args := smokeArgs(os.Args[1:], addr, jobsCollection, ticketsCollection)
-		s := deploy.Smoke{Args: args, Env: os.Environ(), Addr: addr, Paths: []string{"/", "/documents", "/tickets", "/admin/architecture"}}
+		s := deploy.Smoke{Args: args, Env: sb.checkEnv(), Addr: addr, Paths: []string{"/", "/documents", "/tickets", "/admin/architecture"},
+			Sandbox: sb.SB, Writable: sb.writable()}
 		return s.Run(ctx, binary)
 	}
 }

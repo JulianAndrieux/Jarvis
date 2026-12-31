@@ -5130,6 +5130,56 @@ décisions : `docs/plan-multi-environnement.md`.
   - Renvois depuis `docs/iphone.md` (REC-11), `docs/base-locale.md`
     (REC-02, REC-03) et le document d'architecture.
 
+- **Ticket « Audit 15 — Bac à sable pour le code des tickets et les
+  conversions [SEC-17, SEC-13] » : fait, testé avec un faux bwrap
+  (bubblewrap absent de la machine de développement).**
+  - **`internal/sandbox`** (nouveau, bibliothèque standard, Linux) :
+    bubblewrap sans root. `Policy` (masques, lecture, écriture, réseau
+    `Shared`/`None`, dossier courant) ; `Args` (pur : `--die-with-parent
+    --new-session --unshare-pid/ipc/uts/cgroup-try`, `--unshare-net` si
+    `None`, `--ro-bind / /`, `--dev`, `--proc` neuf, `--tmpfs /tmp`, masques —
+    tmpfs pour un dossier, `/dev/null` pour un fichier —, puis lectures et
+    écritures, qui réapparaissent sous un masque) ; `Wrap` (réécrit
+    `cmd.Path`/`Args`, garde `Env`, `Dir`, groupe de safecmd ; chemin à
+    écrire ou lire absent = erreur, masque absent ignoré) ; `WrapTool` (un
+    outil qui lit un fichier) ; `DefaultHidden` (`~/.jarvis`, `~/.ssh`,
+    `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.git-credentials`, `~/.claude`,
+    historiques, `/mnt`, `/run/user`…) ; `Detect` (`off`, `auto` : bwrap s'il
+    passe une sonde, sinon nil et « ATTENTION — … », `on` : erreur ; macOS :
+    indisponible). `sandboxtest` : faux bwrap qui note ses arguments.
+  - **Enfermés** : la vérification (`workspace.Checker`, donc aussi celle du
+    déploiement et de l'agent local) **sans réseau**, un dossier temporaire
+    par commande, **cache Go dédié** (`--sandbox-gocache`, défaut
+    `~/.cache/jarvis-sandbox/go-build`), `-buildvcs=false`, rapport qui
+    commence par l'état du bac à sable ; l'essai à blanc et la relecture
+    visuelle (`deploy.IsolatedPolicy` : réseau partagé, dossier du binaire en
+    lecture, cache Go dédié) ; les sessions de Claude Code des tickets
+    (`Request.Sandboxed` : analyse, développement, relecture, agent sécurité
+    — pas l'assistant) avec `~/.claude`, `~/.claude.json` et
+    `~/.local/{state,share}/claude`, `~/.cache/claude` en écriture, la copie
+    de travail en écriture en développement seulement ; LibreOffice, `sips`,
+    `heif-convert`, `pdftotext` (triage, bbox, PDF joints) et `pdftoppm`
+    **sans réseau**.
+  - **Macros LibreOffice** : `MacroSecurityLevel=3` et
+    `DisableMacrosExecution=true` forcés dans `registrymodifications.xcu` du
+    profil avant chaque lancement, autres réglages gardés (vérifié après une
+    vraie conversion, `-tags=integration`).
+  - Flags `--sandbox` (`auto`|`on`|`off`, défaut `auto`), `--bwrap`,
+    `--sandbox-hide`, `--sandbox-gocache`. Les instances de contrôle
+    tournent avec `--sandbox=off` (test de garde). Norme
+    `TestMain_EveryUntrustedRunnerGetsTheSandbox` : chaque `Checker`,
+    `LocalConverter`, `PdftotextExtractor`, `PdftoppmRenderer`,
+    `PdftotextBBoxExtractor` et `claudecode.CLI` de `main.go` reçoit
+    `Sandbox:`.
+  - **Limites assumées** : sans bubblewrap (macOS, paquet absent, espaces de
+    noms refusés), rien ne change hormis le verrou des macros — dit au
+    démarrage et dans chaque rapport ; l'essai à blanc garde `MONGO_URI` et le
+    réseau ; les sessions de Claude ont le réseau ; l'assistant et la CLI
+    `jarvis` ne sont pas enfermés ; même utilisateur (le noyau reste la
+    frontière). **Non validé** : un vrai bwrap (REC-20, `go test
+    -tags=sandbox ./internal/sandbox/ ./internal/workspace/`), dont la suite
+    complète et le vrai CLI de Claude sous bac à sable.
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

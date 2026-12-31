@@ -132,7 +132,7 @@ func TestRun_EnvIsAllowlistedAndGroupKilled(t *testing.T) {
 	dir := t.TempDir()
 	envFile, pidFile := filepath.Join(dir, "env"), filepath.Join(dir, "pid")
 	bin := writeScript(t, "sips", "env > "+envFile+"\nsleep 60 >/dev/null 2>&1 &\necho $! > "+pidFile+"\n")
-	if err := run(context.Background(), bin); err != nil {
+	if err := (&LocalConverter{}).run(context.Background(), dir, "", bin); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(envFile)

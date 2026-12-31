@@ -38,7 +38,7 @@ func (c *LocalConverter) nativeImage(ctx context.Context, work, src string) (jpg
 			bin = "heif-convert"
 		}
 		out := filepath.Join(work, "heif.jpg")
-		if err := run(ctx, bin, "-q", "95", src, out); err != nil {
+		if err := c.run(ctx, work, src, bin, "-q", "95", src, out); err != nil {
 			return nil, nil, fmt.Errorf("formats: heic: %w", err)
 		}
 		if data, err = os.ReadFile(out); err != nil {
