@@ -89,7 +89,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-12 | Actions directes de l'assistant hors mode validation (corrigé) | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
 | SEC-14 | Réponses HTTP lues sans borne de taille (corrigé) | faible | S | 2 |
-| SEC-15 | Vulnérabilités des dépendances jamais vérifiées | faible | S | 2 |
+| SEC-15 | Vulnérabilités des dépendances jamais vérifiées (corrigé) | faible | S | 2 |
 | SEC-16 | Routes GET à effet de bord | info | S | 3 |
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) | moyenne | M | 2 |
@@ -98,7 +98,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
 | QUA-05 | Validations réelles manquantes | moyenne | M | 2 |
 | QUA-06 | CLAUDE.md surdimensionné | faible | M | 3 |
-| QUA-07 | Pas d'analyse statique au-delà de `go vet` | faible | S | 2 |
+| QUA-07 | Pas d'analyse statique au-delà de `go vet` (corrigé) | faible | S | 2 |
 | QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
 | QUA-09 | Journalisation non structurée | faible | L | 3 |
 | QUA-10 | Stores sans contrat Fake/Mongo partagé | faible | M | 3 |
@@ -420,7 +420,7 @@ chaque appel ; le relais vidéo des caméras (flux) n'est pas concerné.
 Tests : `internal/httplimit/httplimit_test.go`, et un test
 `…_ResponseTooLarge` par client.
 
-### SEC-15 — Vulnérabilités des dépendances jamais vérifiées
+### SEC-15 — Vulnérabilités des dépendances jamais vérifiées (corrigé)
 **Gravité** : faible
 **Emplacement** : `go.mod`, `Makefile`, `internal/workspace/checker.go`
 **Constat** : `govulncheck` n'est ni installé ni lancé ; les dépendances
@@ -430,6 +430,15 @@ aucun contrôle ne signale une version vulnérable.
 golang.org/x/vuln/cmd/govulncheck@latest ./...`, hors `go.mod`) lancée
 périodiquement ; l'ajouter à la vérification d'un ticket qui touche
 `go.mod` (cf. SEC-04). Effort S.
+**Correction** : cible `make vuln` (`go run
+golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...`, `latest`
+par défaut, hors `go.mod`, réseau requis) ; un diff qui modifie `go.mod`
+(retenu pour validation, SEC-04) le rappelle dans le fil du ticket, avec sa
+branche, avec ou sans pilote automatique. Elle n'est pas lancée
+automatiquement dans la copie d'un ticket : la vérification y tourne sans
+réseau (`GOPROXY=off`, SEC-03/SEC-10). Norme :
+`internal/projectinfo/makefile_norm_test.go` (cible présente, outil hors
+`go.mod`).
 
 ### SEC-16 — Routes GET à effet de bord
 **Gravité** : info
@@ -541,7 +550,7 @@ dans CLAUDE.md le contexte, les contraintes, les exceptions, les décisions
 en vigueur et un renvoi vers `docs/architecture-et-fonctionnalites.md`.
 Effort M.
 
-### QUA-07 — Pas d'analyse statique au-delà de `go vet`
+### QUA-07 — Pas d'analyse statique au-delà de `go vet` (corrigé)
 **Gravité** : faible
 **Emplacement** : `Makefile`, `internal/workspace/checker.go`
 **Constat** : `gofmt` et `go vet` sont propres et vérifiés à chaque ticket.
@@ -550,6 +559,12 @@ simplifications ne sont pas détectés.
 **Recommandation** : cible `make lint` (`staticcheck` lancé par `go run`,
 hors `go.mod`), d'abord en information, puis dans la vérification des
 tickets une fois la base nettoyée. Effort S.
+**Correction** : cible `make lint` (`go run
+honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...`, hors
+`go.mod`, réseau requis), informative : elle n'entre pas dans
+`workspace.Checker` tant que la base n'est pas nettoyée (sans réseau,
+`go run …@latest` y échouerait de toute façon). Même norme
+(`internal/projectinfo/makefile_norm_test.go`).
 
 ### QUA-08 — Couverture faible de quelques paquets
 **Gravité** : faible

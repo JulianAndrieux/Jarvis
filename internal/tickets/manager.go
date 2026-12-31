@@ -1230,7 +1230,10 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		case len(mods) > 0 && m.Autopilot:
 			// Audit SEC-04 : une dépendance n'entre jamais dans main sans
 			// regard humain, même en pilote automatique.
-			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Diff prêt, vérifié et relu, mais il modifie " + strings.Join(mods, ", ") + " (dépendances) — il attend ta validation pour être mis en service (audit SEC-04)."})
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Diff prêt, vérifié et relu, mais il modifie " + strings.Join(mods, ", ") + " (dépendances) — il attend ta validation pour être mis en service (audit SEC-04). " + vulnReminder(t.Branch)})
+			m.notify(t)
+		case len(mods) > 0:
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Ce diff modifie " + strings.Join(mods, ", ") + " (dépendances). " + vulnReminder(t.Branch)})
 			m.notify(t)
 		case m.unattended():
 			m.autoDeploy(ctx, t)
@@ -1243,6 +1246,17 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		return
 	}
 	stop(failure, report)
+}
+
+// vulnReminder : la vérification des dépendances à faire avant de valider
+// un diff qui modifie go.mod (audit SEC-15). Elle n'est pas lancée par
+// Jarvis : la copie d'un ticket se vérifie sans réseau (GOPROXY=off).
+func vulnReminder(branch string) string {
+	where := ""
+	if branch != "" {
+		where = " sur la branche " + branch
+	}
+	return "Avant de valider, lance `make vuln`" + where + " (vulnérabilités connues, audit SEC-15)."
 }
 
 // saveWork commite le travail en cours d'un ticket sur sa branche, sans le

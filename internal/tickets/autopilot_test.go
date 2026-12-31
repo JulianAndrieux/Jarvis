@@ -286,10 +286,10 @@ func TestManager_AutopilotHoldsModuleChangesForValidation(t *testing.T) {
 	got, _, _ := s.Get(ctx, tk.ID)
 	found := false
 	for _, e := range got.Events {
-		found = found || (strings.Contains(e.Text, "go.mod") && strings.Contains(e.Text, "attend ta validation"))
+		found = found || (strings.Contains(e.Text, "go.mod") && strings.Contains(e.Text, "attend ta validation") && strings.Contains(e.Text, "make vuln"))
 	}
 	if !found {
-		t.Errorf("thread does not say go.mod waits for validation: %+v", got.Events)
+		t.Errorf("thread does not say go.mod waits for validation (with make vuln, audit SEC-15): %+v", got.Events)
 	}
 	mu.Lock()
 	sawReview := false
@@ -483,5 +483,38 @@ func TestManager_DeployHoldKeepsReviewTicketsOnRestart(t *testing.T) {
 	}
 	if got, _, _ := s.Get(ctx, "r"); got.Status != Review {
 		t.Errorf("r: %s, want review", got.Status)
+	}
+}
+
+// Audit SEC-15 : un diff qui modifie go.mod rappelle de lancer `make vuln`
+// avant de le valider, avec ou sans pilote automatique.
+func TestManager_ModuleDiffWithoutAutopilotMentionsVuln(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude = set
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: moduleTicketDiff}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "manuel", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, PlanReady)
+	if err := m.ApprovePlan(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("deployed without the user's validation")
+	}
+	got, _, _ := s.Get(ctx, tk.ID)
+	found := false
+	for _, e := range got.Events {
+		found = found || (strings.Contains(e.Text, "go.mod") && strings.Contains(e.Text, "make vuln"))
+	}
+	if !found {
+		t.Errorf("thread does not ask to run make vuln: %+v", got.Events)
 	}
 }

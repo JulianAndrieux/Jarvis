@@ -1,4 +1,4 @@
-.PHONY: test test-integration build build-app build-launcher package-app signing-identity templ fmt vet run-app
+.PHONY: test test-integration build build-app build-launcher package-app signing-identity templ fmt vet vuln lint run-app
 
 test:
 	go test ./...
@@ -63,3 +63,19 @@ fmt:
 
 vet:
 	go vet ./...
+
+# Versions des outils d'analyse, lancés par `go run` : ils n'entrent pas
+# dans go.mod (audit SEC-15, QUA-07). Réseau requis (téléchargement de
+# l'outil ; base de vulnérabilités vuln.go.dev pour govulncheck).
+GOVULNCHECK_VERSION ?= latest
+STATICCHECK_VERSION ?= latest
+
+# Vulnérabilités connues des dépendances (audit SEC-15). À lancer
+# périodiquement, et avant de valider un ticket qui modifie go.mod.
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+# Analyse statique (audit QUA-07) : informative pour l'instant, pas dans
+# la vérification des tickets tant que la base n'est pas nettoyée.
+lint:
+	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
