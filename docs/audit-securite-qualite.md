@@ -88,7 +88,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-11 | Journaux lisibles par tous, lien de secours écrit dedans (corrigé) | moyenne | S | 1 |
 | SEC-12 | Actions directes de l'assistant hors mode validation (corrigé) | moyenne | S | 2 |
 | SEC-13 | Fichiers non fiables convertis sans bac à sable | moyenne | L | 3 |
-| SEC-14 | Réponses HTTP lues sans borne de taille | faible | S | 2 |
+| SEC-14 | Réponses HTTP lues sans borne de taille (corrigé) | faible | S | 2 |
 | SEC-15 | Vulnérabilités des dépendances jamais vérifiées | faible | S | 2 |
 | SEC-16 | Routes GET à effet de bord | info | S | 3 |
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable | haute | L | 3 |
@@ -397,7 +397,7 @@ l'un de ces analyseurs donnerait l'accès au compte.
 du profil LibreOffice ; à terme, faire tourner les conversions sous un
 utilisateur dédié ou dans un conteneur, sans réseau. Effort L.
 
-### SEC-14 — Réponses HTTP lues sans borne de taille
+### SEC-14 — Réponses HTTP lues sans borne de taille (corrigé)
 **Gravité** : faible
 **Emplacement** : `internal/vlm/http_client.go:83`, `internal/llm/http_client.go:79`, `internal/agent/model.go:102`, `internal/visual/judge.go:112`, `internal/cameras/cameras.go:74`
 **Constat** : les clients des sources externes sont bornés (Polymarket,
@@ -408,6 +408,17 @@ services de la machine : risque faible, mais une réponse folle remplirait
 la mémoire.
 **Recommandation** : `io.LimitReader` (64 Mo) partout, et un test par
 client avec une réponse trop grande. Effort S.
+**Correction** : `internal/httplimit.ReadAll` lit au plus 64 Mo
+(`MaxResponse`) et rend une erreur `ErrTooLarge` au-delà, jamais une
+réponse tronquée ; utilisé par `vlm.HTTPClient`, `llm.HTTPClient`,
+`agent.HTTPModel`, `visual.VisionJudge` (dont l'erreur de lecture n'est
+plus ignorée) et `cameras.Client.List` (lecture bornée puis
+`json.Unmarshal`) ; borne réglable (`MaxResponseBytes`, 0 = 64 Mo).
+`http.DefaultClient` est gardé volontairement : les générations de
+llama.cpp durent jusqu'à 10 min, le délai reste porté par le contexte de
+chaque appel ; le relais vidéo des caméras (flux) n'est pas concerné.
+Tests : `internal/httplimit/httplimit_test.go`, et un test
+`…_ResponseTooLarge` par client.
 
 ### SEC-15 — Vulnérabilités des dépendances jamais vérifiées
 **Gravité** : faible
@@ -694,8 +705,8 @@ validés.
 | `internal/news` | flux RSS, GDELT | 30 s | oui |
 | `internal/googleauth` | Google OAuth | 15 s | oui |
 | `internal/claudecode` | API Anthropic (par le CLI) | session | — |
-| `internal/vlm`, `internal/llm`, `internal/agent`, `internal/visual` | llama.cpp local | contexte | non (SEC-14) |
-| `internal/cameras` | go2rtc local | 5 s | non (SEC-14) |
+| `internal/vlm`, `internal/llm`, `internal/agent`, `internal/visual` | llama.cpp local | contexte | oui (64 Mo, SEC-14 corrigé) |
+| `internal/cameras` | go2rtc local | 5 s | oui (64 Mo, SEC-14 corrigé) |
 | `internal/imap` | serveur IMAP (TLS) | contexte | littéraux bornés à 64 Mo |
 | `internal/backup` | commande d'envoi configurée | oui | — |
 

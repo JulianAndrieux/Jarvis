@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/httplimit"
 )
 
 // HTTPModel implémente Model contre une API chat completions compatible
@@ -24,6 +25,9 @@ type HTTPModel struct {
 	// réel : sans limite, une réécriture complète qui s'emballe a généré
 	// 6 minutes jusqu'à saturer le contexte.
 	MaxTokens int
+	// MaxResponseBytes borne la réponse lue (0 : httplimit.MaxResponse,
+	// 64 Mo) ; au-delà, une erreur (audit SEC-14).
+	MaxResponseBytes int64
 }
 
 // WithTemperature retourne une copie du client à la température donnée
@@ -99,7 +103,7 @@ func (m HTTPModel) Chat(ctx context.Context, msgs []Message, tools []ToolSpec) (
 		return Message{}, fmt.Errorf("agent: request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := httplimit.ReadAll(resp.Body, m.MaxResponseBytes)
 	if err != nil {
 		return Message{}, fmt.Errorf("agent: read response: %w", err)
 	}

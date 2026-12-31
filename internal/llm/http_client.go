@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/httplimit"
 )
 
 // HTTPClient implémente Client contre un serveur exposant une API
@@ -35,6 +36,9 @@ type HTTPClient struct {
 	// tokens/~10s avec /no_think, même réponse correcte — voir CLAUDE.md).
 	// Sans effet connu sur d'autres familles de modèles.
 	DisableThinking bool
+	// MaxResponseBytes borne la réponse lue (0 : httplimit.MaxResponse,
+	// 64 Mo) ; au-delà, une erreur (audit SEC-14).
+	MaxResponseBytes int64
 }
 
 func (c HTTPClient) Extract(ctx context.Context, req ExtractRequest) (ExtractResult, error) {
@@ -76,7 +80,7 @@ func (c HTTPClient) Extract(ctx context.Context, req ExtractRequest) (ExtractRes
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := httplimit.ReadAll(resp.Body, c.MaxResponseBytes)
 	if err != nil {
 		return ExtractResult{}, fmt.Errorf("llm: read response for page %d: %w", req.Page, err)
 	}

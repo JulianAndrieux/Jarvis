@@ -5016,6 +5016,23 @@ décisions : `docs/plan-multi-environnement.md`.
     validation (pas d'overlay pour les emails) ; l'archivage n'est pas
     journalisé, comme dans l'interface. **Non validé** : le vrai CLI.
 
+- **Ticket « Audit 10 — Bornes de taille sur les clients des services
+  locaux [SEC-14] » : fait.** Les clients de llama.cpp et de go2rtc lisaient
+  la réponse entière : une réponse folle remplissait la mémoire.
+  - **`internal/httplimit`** (nouveau, bibliothèque standard) : `ReadAll`
+    lit au plus `max+1` octets (`MaxResponse`, 64 Mo, par défaut) et rend
+    une erreur `ErrTooLarge` au-delà — jamais une réponse tronquée.
+  - Utilisé par `vlm.HTTPClient`, `llm.HTTPClient`, `agent.HTTPModel` (la
+    borne survit à `WithTemperature`) et `visual.VisionJudge` (champ
+    `MaxResponseBytes`, 0 = 64 Mo ; le juge n'ignore plus l'erreur de
+    lecture), et par `cameras.Client.List` (lecture bornée puis
+    `json.Unmarshal` : un décodeur aurait accepté un JSON valide en tête
+    d'une réponse démesurée). Appelants inchangés.
+  - `http.DefaultClient` gardé : un `Timeout` global couperait les
+    longues générations, le délai reste porté par le contexte.
+  - **Limite** : un corps d'erreur (statut ≠ 200) reste recopié dans le
+    message d'erreur, jusqu'à 64 Mo.
+
 **Reste à valider en conditions réelles** (impossible depuis
 l'environnement de développement de ce chantier) : les contrats Mongo
 contre Atlas (`-tags=integration`, `MONGO_URI`) — ceux des dossiers

@@ -15,13 +15,19 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/JulianAndrieux/Jarvis/internal/httplimit"
 )
 
 // Camera : une caméra déclarée dans go2rtc.
 type Camera struct{ Name, Label string }
 
 // Client parle à go2rtc.
-type Client struct{ base *url.URL }
+type Client struct {
+	base *url.URL
+	// maxBody borne la liste lue (0 : httplimit.MaxResponse) — audit SEC-14.
+	maxBody int64
+}
 
 const listTimeout = 5 * time.Second
 
@@ -71,7 +77,11 @@ func (c *Client) List(ctx context.Context) ([]Camera, error) {
 		return nil, fmt.Errorf("cameras: go2rtc répond %d", res.StatusCode)
 	}
 	var streams map[string]struct{}
-	if err := json.NewDecoder(res.Body).Decode(&streams); err != nil {
+	raw, err := httplimit.ReadAll(res.Body, c.maxBody)
+	if err != nil {
+		return nil, fmt.Errorf("cameras: réponse de go2rtc : %w", err)
+	}
+	if err := json.Unmarshal(raw, &streams); err != nil {
 		return nil, fmt.Errorf("cameras: réponse de go2rtc illisible : %w", err)
 	}
 	var out []Camera

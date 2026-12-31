@@ -6,9 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/httplimit"
 )
 
 // DefaultPrompt est l'instruction envoyée au VLM quand HTTPClient.Prompt
@@ -34,6 +35,9 @@ type HTTPClient struct {
 	Prompt string
 	// HTTP est le client HTTP utilisé ; nil retombe sur http.DefaultClient.
 	HTTP *http.Client
+	// MaxResponseBytes borne la réponse lue (0 : httplimit.MaxResponse,
+	// 64 Mo) ; au-delà, une erreur (audit SEC-14).
+	MaxResponseBytes int64
 }
 
 func (c HTTPClient) ParsePage(ctx context.Context, img PageImage) (ParseResult, error) {
@@ -80,7 +84,7 @@ func (c HTTPClient) ParsePage(ctx context.Context, img PageImage) (ParseResult, 
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(resp.Body)
+	respBytes, err := httplimit.ReadAll(resp.Body, c.MaxResponseBytes)
 	if err != nil {
 		return ParseResult{}, fmt.Errorf("vlm: read response for page %d: %w", img.Page, err)
 	}

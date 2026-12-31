@@ -6,10 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
+	"github.com/JulianAndrieux/Jarvis/internal/httplimit"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 )
 
@@ -35,6 +35,9 @@ type VisionJudge struct {
 	Model     string
 	HTTP      *http.Client // nil : http.DefaultClient
 	MaxTokens int          // 0 : 2048
+	// MaxResponseBytes borne la réponse lue (0 : httplimit.MaxResponse,
+	// 64 Mo) ; au-delà, une erreur (audit SEC-14).
+	MaxResponseBytes int64
 }
 
 const judgePrompt = `Tu relis visuellement un changement d'interface de l'application Jarvis. Pour chaque page, tu reçois deux captures : AVANT (version en service) puis APRÈS (version du ticket).
@@ -109,7 +112,10 @@ func (j VisionJudge) Judge(ctx context.Context, req JudgeRequest) (tickets.Revie
 		return tickets.ReviewResult{}, fmt.Errorf("visual: modèle de vision : %w", err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := httplimit.ReadAll(resp.Body, j.MaxResponseBytes)
+	if err != nil {
+		return tickets.ReviewResult{}, fmt.Errorf("visual: modèle de vision : lecture de la réponse : %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return tickets.ReviewResult{}, fmt.Errorf("visual: modèle de vision : %s : %s", resp.Status, strings.TrimSpace(string(raw)))
 	}
