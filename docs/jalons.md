@@ -5370,9 +5370,11 @@ décisions : `docs/plan-multi-environnement.md`.
     celles de la session ignorées ; sans identifiants sur l'hôte, rien.
   - **Limites assumées** : la session ne lit plus les réglages de
     l'utilisateur (`settings.json` : le modèle passe par `ANTHROPIC_MODEL`,
-    les permissions par Jarvis) ; un jeton piégé mais bien formé peut être
-    recopié (au pire une déconnexion, réparée par `/login` : des données,
-    ni code ni consigne) ; un arrêt brutal peut laisser un
+    les permissions par Jarvis) ; un jeton piégé mais bien formé pouvait
+    être recopié — pas « au pire une déconnexion » comme écrit ici d'abord :
+    un jeton d'un autre compte faisait passer tout Claude de l'hôte sur ce
+    compte, corrigé par le ticket « Sécu
+    sandbox-claude-jeton-oauth-substitue-hot » ; un arrêt brutal peut laisser un
     `jarvis-claude-config-*` (0700) dans `/tmp` ; un piège posé avant ce
     correctif n'est pas détecté (REC-25).
   - Tests : norme `TestSandboxPolicy_NothingClaudeExecutesIsWritable`
@@ -5526,6 +5528,53 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestManager_SymlinkIsSentBackThenFails` (tickets) ;
     `TestDeploy_RefusesSymlink` (deploy) ;
     `TestTicketSensitiveFiles_Symlink` (templates).
+- **Ticket « Sécu sandbox-claude-jeton-oauth-substitue-hot — le jeton OAuth renvoyé par une session ne revient que s'il est du même compte [haute] » : fait.**
+  - **Faille** : le dossier jetable (`sessionConfig.Dir`) est en écriture
+    dans le bac à sable ; le code d'un ticket (`go test`, Bash de Claude)
+    pouvait y écrire `.credentials.json` avec un jeton valide **d'un autre
+    compte Anthropic** et une échéance lointaine. `renewToken` ne
+    vérifiait que la forme, l'échéance et l'hôte inchangé : le jeton était
+    recopié, et toutes les sessions Claude de l'hôte (interactive, tickets,
+    assistant — documents, emails, notes) passaient par ce compte ; avec
+    une organisation Team/Enterprise, ses réglages gérés (hooks,
+    permissions, `ANTHROPIC_BASE_URL`) s'appliquaient hors du bac à sable.
+    Même faille si l'hôte avait un `.credentials.json` sans
+    `claudeAiOauth` : la session pouvait en ajouter un.
+  - **Correctif** (vérifier le compte, plutôt que refaire le flux de
+    rafraîchissement OAuth de Claude Code, non documenté) :
+    1. identité attendue lue hors du bac à sable : `oauthAccount`
+       (`accountUuid`, `organizationUuid`) du fichier d'état **de l'hôte**
+       (`sessionConfig.hostState`, masqué dans le bac à sable, jamais la
+       copie), sinon profil OAuth interrogé avec le jeton d'origine (en
+       mémoire de Jarvis) ;
+    2. identité du nouveau jeton : `GET
+       https://api.anthropic.com/api/oauth/profile` (`Authorization:
+       Bearer`, `anthropic-beta: oauth-2025-04-20`), `account.uuid` et
+       `organization.uuid` (`httpProfileFetcher` : délai 10 s, redirections
+       jamais suivies, corps borné à 1 Mio, aucune erreur ne contient le
+       jeton) ;
+    3. refus par défaut (`errForeignToken` ou erreur) : identité
+       introuvable, appel en échec, réponse non 200 ou mal formée, compte
+       vide, écart de compte ou d'organisation, hôte sans `claudeAiOauth`.
+       L'hôte garde son fichier, avertissement au journal. Le contrôle
+       « hôte inchangé » reste le dernier, après les appels réseau ;
+    4. `Finish` : délai propre de 15 s (`context.WithoutCancel`), le
+       contexte de la session pouvant avoir expiré.
+    L'appel de profil entre dans l'exception 5 (jeton seul, vers l'API
+    d'Anthropic, comme Claude Code lui-même).
+  - **Limites** : le format du profil n'est pas documenté par Anthropic ;
+    s'il change, plus aucun jeton renouvelé n'est recopié (déconnexion
+    possible de l'hôte, réparée par `/login`, journalisée) — REC-26.
+    `credMu` est tenu pendant les appels (20 s au plus), ce qui sérialise
+    les fins de session.
+  - Tests : `TestRenewToken_RejectsTokenOfAnotherAccount` (faille
+    reproduite, vue rouge sans la comparaison), `…_RejectsOtherOrganization`,
+    `…_FailsClosed`, `…_ExpectedIdentityFromHostState`,
+    `…_HostWithoutOAuthGetsNone`, `…_UnchangedSessionLeavesHostUntouched`
+    (aucun appel réseau) ; `TestHTTPProfileFetcher` (`httptest` :
+    en-têtes, erreurs, corps trop gros, redirection non suivie) ;
+    `TestSessionConfig_CopiesCredentialsAndState` (`hostState` côté hôte) ;
+    `TestCLI_SandboxedRequest_ForeignTokenNotCopied` de bout en bout.
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

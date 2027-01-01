@@ -78,6 +78,8 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      même instantané de main, toutes les heures si main a changé ; outils de fichiers bornés au dossier de travail
      (`Read(./**)`… — sans ce motif, Claude lit toute la machine, vérifié).
      Documents, emails, notes et identifiants ne lui sont jamais donnés.
+     Après une session enfermée, Jarvis interroge le profil OAuth
+     d'Anthropic (jeton seul) pour vérifier le compte du jeton renouvelé.
      Limite assumée : `go test` exécute du code écrit par Claude, sans bac à
      sable (comme pour l'agent local, cf. jalon 28).
   6. **Identité (`internal/googleauth`, jalon 45) : se connecter passe par
@@ -346,6 +348,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   l'écriture sur ses réglages ni ses binaires (dossier de configuration
   jetable par session, norme
   `TestSandboxPolicy_NothingClaudeExecutesIsWritable`).
+- Un jeton OAuth ne revient d'une session sur l'hôte que s'il désigne le
+  même compte et la même organisation ; tout doute est un refus (« Sécu
+  sandbox-claude-jeton-oauth-substitue-hot », 01/01/2027).
 - Les écritures de la machine sont ciblées (`$set` d'un champ), jamais un
   `Update` qui réécrirait ce qu'un humain a posé entre-temps (jalons 23,
   39).
@@ -479,6 +484,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     puis `Lstat` de l'arbre exporté, `workspace.ErrSymlink`).
   - Fin du développement : diff renvoyé à l'agent ; `Deploy` refuse
     (`tickets.ErrSymlinkRefused`), même validé ; liens sensibles en revue.
+- **Ticket « Sécu sandbox-claude-jeton-oauth-substitue-hot [haute] » : fait.**
+  - Le jeton renouvelé d'une session n'est recopié que si son profil OAuth
+    (`api.anthropic.com/api/oauth/profile`) donne le compte et
+    l'organisation de l'hôte (`oauthAccount` de l'état de l'hôte, sinon
+    profil du jeton d'origine) ; refus par défaut, hôte sans
+    `claudeAiOauth` compris ; REC-26.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

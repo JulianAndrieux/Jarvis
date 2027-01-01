@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Ticket « Sécu sandbox-claude-config-liste-noire-incomp » : une session
@@ -22,6 +24,12 @@ import (
 // renouvelé revient sur l'hôte, validé, et le dossier est supprimé. Une
 // liste blanche, donc : rien de ce que le code d'un ticket écrit sous ce
 // dossier (consignes, mémoire, transcriptions, scripts) ne survit.
+//
+// Ticket « Sécu sandbox-claude-jeton-oauth-substitue-hot » : le jeton ne
+// revient que s'il désigne le même compte et la même organisation que celui
+// de l'hôte — identité attendue lue hors du bac à sable (état de l'hôte, ou
+// profil OAuth du jeton d'origine), comparée au profil OAuth du nouveau
+// jeton ; tout doute est un refus.
 
 // maxCredentialsSize : taille maximale lue d'un fichier d'identifiants.
 const maxCredentialsSize = 1 << 20
@@ -39,6 +47,95 @@ type sessionConfig struct {
 	Dir      string // dossier jetable (0700)
 	hostRoot string // $CLAUDE_CONFIG_DIR absolu, sinon ~/.claude
 	original []byte // .credentials.json de l'hôte au départ (nil : absent)
+	// hostState : le fichier d'état de l'hôte copié (jamais sous Dir) —
+	// source de l'identité attendue du jeton.
+	hostState string
+}
+
+// oauthIdentity : le compte et l'organisation Anthropic d'un jeton OAuth.
+type oauthIdentity struct{ Account, Organization string }
+
+// profileFetcher : l'identité du compte d'un accessToken.
+type profileFetcher func(ctx context.Context, accessToken string) (oauthIdentity, error)
+
+// profileURL : le profil OAuth d'Anthropic (exception 5 de CLAUDE.md : le
+// jeton seul y part, comme pour Claude Code lui-même).
+const profileURL = "https://api.anthropic.com/api/oauth/profile"
+
+// fetchOAuthProfile : le profil réel ; remplacé dans les tests.
+var fetchOAuthProfile profileFetcher = httpProfileFetcher(profileURL)
+
+// errForeignToken : le jeton de la session n'est pas du compte de l'hôte.
+var errForeignToken = errors.New("identifiants de la session : jeton d'un autre compte ou d'une autre organisation")
+
+// httpProfileFetcher interroge url avec le jeton : GET, redirections jamais
+// suivies (le jeton ne part nulle part ailleurs), statut 200 exigé, corps
+// borné, account.uuid exigé. Les erreurs ne contiennent jamais le jeton.
+func httpProfileFetcher(url string) profileFetcher {
+	client := &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return func(ctx context.Context, accessToken string) (oauthIdentity, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return oauthIdentity{}, fmt.Errorf("profil OAuth : %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+		resp, err := client.Do(req)
+		if err != nil {
+			return oauthIdentity{}, errors.New("profil OAuth : requête en échec")
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return oauthIdentity{}, fmt.Errorf("profil OAuth : statut %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxCredentialsSize+1))
+		if err != nil {
+			return oauthIdentity{}, errors.New("profil OAuth : lecture en échec")
+		}
+		if len(body) > maxCredentialsSize {
+			return oauthIdentity{}, fmt.Errorf("profil OAuth : plus de %d octets", maxCredentialsSize)
+		}
+		var p struct {
+			Account struct {
+				UUID string `json:"uuid"`
+			} `json:"account"`
+			Organization struct {
+				UUID string `json:"uuid"`
+			} `json:"organization"`
+		}
+		if err := json.Unmarshal(body, &p); err != nil {
+			return oauthIdentity{}, errors.New("profil OAuth : réponse illisible")
+		}
+		if p.Account.UUID == "" {
+			return oauthIdentity{}, errors.New("profil OAuth : compte absent")
+		}
+		return oauthIdentity{Account: p.Account.UUID, Organization: p.Organization.UUID}, nil
+	}
+}
+
+// hostIdentity : le compte noté dans le fichier d'état de l'hôte
+// (oauthAccount) ; ok seulement si accountUuid est non vide.
+func hostIdentity(state string) (oauthIdentity, bool) {
+	if state == "" {
+		return oauthIdentity{}, false
+	}
+	data, err := readBounded(state)
+	if err != nil {
+		return oauthIdentity{}, false
+	}
+	var st struct {
+		OAuthAccount struct {
+			AccountUUID      string `json:"accountUuid"`
+			OrganizationUUID string `json:"organizationUuid"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(data, &st) != nil || st.OAuthAccount.AccountUUID == "" {
+		return oauthIdentity{}, false
+	}
+	return oauthIdentity{Account: st.OAuthAccount.AccountUUID, Organization: st.OAuthAccount.OrganizationUUID}, true
 }
 
 // hostConfigRoot : le dossier de configuration de Claude de l'hôte.
@@ -108,6 +205,7 @@ func newSessionConfig(home string) (s sessionConfig, err error) {
 		if err = os.WriteFile(filepath.Join(s.Dir, ".claude.json"), data, 0o600); err != nil {
 			return s, fmt.Errorf("copie de l'état de Claude : %w", err)
 		}
+		s.hostState = src
 		break
 	}
 	return s, nil
@@ -120,7 +218,12 @@ func (s sessionConfig) Finish(ctx context.Context) {
 		return
 	}
 	if s.original != nil {
-		if err := renewToken(filepath.Join(s.hostRoot, ".credentials.json"), s.original, filepath.Join(s.Dir, ".credentials.json")); err != nil {
+		// Le contexte de la session peut avoir expiré : un délai à part,
+		// pour ne pas refuser une recopie légitime.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		err := renewToken(rctx, filepath.Join(s.hostRoot, ".credentials.json"), s.original, filepath.Join(s.Dir, ".credentials.json"), s.hostState, fetchOAuthProfile)
+		cancel()
+		if err != nil {
 			slog.WarnContext(ctx, "claude code : jeton renouvelé non recopié", "err", err)
 		}
 	}
@@ -164,10 +267,14 @@ func parseOAuth(data []byte, required bool) (map[string]json.RawMessage, json.Ra
 
 // renewToken recopie dans host le claudeAiOauth du fichier session, et lui
 // seul : JSON lu dans une taille bornée et validé, échéance qui n'a pas
-// reculé, host inchangé depuis original (sinon errHostCredentialsChanged),
-// écriture atomique en 0600. Les autres clés de host sont gardées, celles de
-// la session ignorées. original nil (pas d'identifiants sur l'hôte) : rien.
-func renewToken(host string, original []byte, session string) error {
+// reculé, même compte et même organisation que l'hôte (sinon
+// errForeignToken ; identité attendue tirée de hostState, sinon du profil du
+// jeton d'origine ; tout échec est un refus), host inchangé depuis original
+// (sinon errHostCredentialsChanged, contrôlé en dernier, après les appels
+// réseau), écriture atomique en 0600. Les autres clés de host sont gardées,
+// celles de la session ignorées. original nil (pas d'identifiants sur
+// l'hôte) : rien ; original sans claudeAiOauth : refus.
+func renewToken(ctx context.Context, host string, original []byte, session, hostState string, fetch profileFetcher) error {
 	if original == nil {
 		return nil
 	}
@@ -188,8 +295,24 @@ func renewToken(host string, original []byte, session string) error {
 	if err != nil {
 		return fmt.Errorf("identifiants de la session : %w", err)
 	}
-	if oldTok != nil && *newTok.ExpiresAt < *oldTok.ExpiresAt {
+	if oldTok == nil {
+		return errors.New("pas de jeton OAuth sur l'hôte : rien à renouveler")
+	}
+	if *newTok.ExpiresAt < *oldTok.ExpiresAt {
 		return errors.New("identifiants de la session : échéance antérieure à celle de l'hôte")
+	}
+	want, ok := hostIdentity(hostState)
+	if !ok {
+		if want, err = fetch(ctx, oldTok.AccessToken); err != nil {
+			return fmt.Errorf("compte attendu inconnu : %w", err)
+		}
+	}
+	got, err := fetch(ctx, newTok.AccessToken)
+	if err != nil {
+		return fmt.Errorf("compte du jeton de la session inconnu : %w", err)
+	}
+	if want.Account == "" || got != want {
+		return errForeignToken
 	}
 	if cur, err := readBounded(host); err != nil || !bytes.Equal(cur, original) {
 		return errHostCredentialsChanged

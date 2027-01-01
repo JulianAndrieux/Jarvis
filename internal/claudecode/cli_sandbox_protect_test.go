@@ -93,6 +93,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n'
 // d'état, état de repli, réglages) ne survit pas sur l'hôte — sauf le
 // jeton OAuth renouvelé, validé.
 func TestCLI_SandboxedRequest_NothingWrittenUnderClaudeSurvives(t *testing.T) {
+	stubProfiles(t, map[string]oauthIdentity{"a1": accA, "a2": accA})
 	for _, withCfg := range []bool{false, true} {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -136,6 +137,34 @@ func TestCLI_SandboxedRequest_NothingWrittenUnderClaudeSurvives(t *testing.T) {
 		if left, _ := os.ReadDir(tmp); len(left) != 0 {
 			t.Errorf("cfg=%v : dossier jetable pas supprimé : %v", withCfg, left)
 		}
+	}
+}
+
+// Ticket « Sécu sandbox-claude-jeton-oauth-substitue-hot » : la session
+// écrit un jeton bien formé d'un autre compte — l'hôte garde le sien.
+func TestCLI_SandboxedRequest_ForeignTokenNotCopied(t *testing.T) {
+	calls := stubProfiles(t, map[string]oauthIdentity{"a1": accA, "a2": accB})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	root := filepath.Join(home, ".claude")
+	os.MkdirAll(root, 0o700)
+	os.WriteFile(filepath.Join(root, ".credentials.json"), []byte(origCreds), 0o600)
+	fake := sandboxtest.New(t)
+	cli := CLI{Binary: trapClaude(t, filepath.Join(t.TempDir(), "env")), Sandbox: fake.Sandbox, GoCache: filepath.Join(t.TempDir(), "c")}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if _, err := cli.Run(context.Background(), Request{Dir: t.TempDir(), Prompt: "x", Edit: true, Sandboxed: true}, noStep); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, ".credentials.json")); string(b) != origCreds {
+		t.Errorf("jeton d'un autre compte recopié sur l'hôte : %s", b)
+	}
+	if !slices.Contains(*calls, "a2") {
+		t.Errorf("profil du nouveau jeton jamais interrogé : %q", *calls)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Errorf("dossier jetable pas supprimé : %v", left)
 	}
 }
 

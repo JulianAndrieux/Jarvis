@@ -598,10 +598,34 @@ validé, échéance qui ne recule pas, hôte inchangé depuis le départ (sinon
 gardé tel quel), écriture atomique 0600. Le « non fait » sur le
 `CLAUDE_CONFIG_DIR` jetable et la limite du repli `.config.json` sont donc
 traités. Norme étendue : `TestSandboxPolicy_NothingClaudeExecutesIsWritable`.
-Limites : un jeton bien formé mais faux écrit par le code d'un ticket peut
-être recopié (au pire une déconnexion) ; la session ne lit plus les
-réglages de l'utilisateur ; un piège posé avant ce correctif n'est pas
-détecté. Recette : REC-25.
+Limites : ~~un jeton bien formé mais faux écrit par le code d'un ticket
+peut être recopié (au pire une déconnexion)~~ — sous-estimé, voir le
+complément ci-dessous ; la session ne lit plus les réglages de
+l'utilisateur ; un piège posé avant ce correctif n'est pas détecté.
+Recette : REC-25.
+
+**Complément (01/01/2027, ticket « Sécu
+sandbox-claude-jeton-oauth-substitue-hot »)** : la limite ci-dessus n'était
+pas « au pire une déconnexion ». Le dossier jetable est en écriture dans le
+bac à sable ; le code d'un ticket pouvait y écrire un `accessToken` /
+`refreshToken` valide **d'un autre compte Anthropic** (celui d'un
+attaquant qui contrôle le texte d'un ticket ou du dépôt), avec une échéance
+lointaine. La validation ne regardait que la forme : le jeton était
+recopié sur l'hôte, et toutes les sessions Claude Code de la machine
+passaient ensuite par ce compte — la session interactive de l'utilisateur,
+les agents des tickets, l'assistant (exception 9 : documents, emails,
+notes) ; avec une organisation Team/Enterprise, ses réglages gérés côté
+serveur (hooks, permissions, `ANTHROPIC_BASE_URL`) se seraient appliqués
+hors du bac à sable. Correctif : avant la recopie, Jarvis compare, hors du
+bac à sable, le compte et l'organisation du nouveau jeton (profil OAuth
+d'Anthropic, `GET https://api.anthropic.com/api/oauth/profile`, jeton seul,
+redirections non suivies) à ceux de l'hôte (`oauthAccount` du fichier
+d'état de l'hôte, masqué dans le bac à sable, sinon profil du jeton
+d'origine). Refus par défaut : identité introuvable, appel en échec,
+réponse mal formée, écart, ou hôte sans `claudeAiOauth` — l'hôte garde son
+fichier, avertissement au journal. Limite restante : si Anthropic change le
+format du profil, plus aucun jeton renouvelé n'est recopié (déconnexion
+possible de l'hôte, réparée par `/login`, journalisée) ; REC-26.
 
 ## Qualité
 

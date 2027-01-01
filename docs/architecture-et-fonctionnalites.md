@@ -66,7 +66,7 @@ des **exceptions décidées explicitement** par l'utilisateur (CLAUDE.md,
 | 2 | documents importés, PDF compris | MongoDB Atlas (réplique) | `--db-sync=false` + base locale |
 | 3 | notes et tâches | Atlas | idem |
 | 4 | emails et pièces jointes ≤ 15 Mo ; brouillons déposés par IMAP | Atlas ; boîte de l'utilisateur | `--mail-config` absent |
-| 5 | code versionné et texte des tickets ; instantané de main pour l'agent sécurité | API Anthropic (Claude Code) | `--ticket-default-agent local`, `--security-audit=false` |
+| 5 | code versionné et texte des tickets ; instantané de main pour l'agent sécurité ; jeton OAuth seul (profil, contrôle du compte après une session enfermée) | API Anthropic (Claude Code) | `--ticket-default-agent local`, `--security-audit=false` |
 | 6 | échange d'authentification | Google | `oauth.json` absent |
 | 7 | slugs, jetons, recherches de marchés | API publiques Polymarket | `--polymarket=false` |
 | 8 | mots-clés des marchés ; téléchargement de flux | GDELT, flux RSS | `--collect=false`, `--gdelt-url ""` |
@@ -145,7 +145,7 @@ jetables.
 |--------|------|-------------------------|
 | `internal/agent` | Boucle d'agent local (outils de lecture/écriture confinés, analyse, développement, relecture) | `Model` : HTTP llama.cpp |
 | `internal/agents` | Définitions des agents et prompts modifiables (onglet Agents), historique | `Store` : fake, Mongo (contrat partagé) |
-| `internal/claudecode` | Claude Code en CLI : analyste, développeur, relecteur, assistant ; lecture du flux | `CLI` |
+| `internal/claudecode` | Claude Code en CLI : analyste, développeur, relecteur, assistant ; lecture du flux ; dossier de configuration jetable des sessions enfermées, jeton OAuth renouvelé recopié seulement s'il est du même compte (profil OAuth d'Anthropic) | `CLI` ; profil : HTTP, fake |
 | `internal/assistant` | Conversations, outils de Jarvis, mode validation, consignes planifiées, pièces jointes | stores : fake, Mongo ; `Runner` |
 | `internal/assistantlocal` | Assistant avec un modèle local (outils en mémoire, rien ne sort) | `Runner` |
 | `internal/mcp` | Serveur MCP minimal (outils de l'assistant pour Claude), jeton par session | — |

@@ -269,3 +269,18 @@ vérifié par `TestReal_WriteUnderHiddenDirDoesNotReachHost` (`go test
 -tags=sandbox ./internal/sandbox/`). Si une version de Claude refuse de
 démarrer sans `settings.json`, en copier un dans le dossier jetable (une
 copie : aucune écriture sur l'hôte).
+
+### REC-26 — Jeton renouvelé : profil OAuth réel
+**Geste** : sur le serveur (`--sandbox=auto`), laisser passer un
+renouvellement réel du jeton OAuth pendant une session de ticket enfermée
+(ticket « Sécu sandbox-claude-jeton-oauth-substitue-hot »).
+**Attendu** : `~/.claude/.credentials.json` porte le nouveau jeton et le
+Claude Code interactif reste connecté ; le journal ne contient aucun
+avertissement « jeton renouvelé non recopié » (ni « autre compte », ni
+« profil OAuth »).
+**Dernière vérification** : jamais
+**Notes** : les tests remplacent le profil d'Anthropic par un faux ; le
+chemin (`/api/oauth/profile`), l'en-tête `anthropic-beta` et les champs
+`account.uuid` / `organization.uuid` ne sont confirmés qu'ici. En cas
+d'avertissement, ne pas assouplir vers une acceptation : corriger le
+format lu.

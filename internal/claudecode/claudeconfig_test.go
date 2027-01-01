@@ -46,7 +46,7 @@ func oauthOf(t *testing.T, data []byte) (map[string]any, map[string]json.RawMess
 
 func TestRenewToken_CopiesOnlyRenewedOAuth(t *testing.T) {
 	host, sess := writeCreds(t, origCreds, sessCreds)
-	if err := renewToken(host, []byte(origCreds), sess); err != nil {
+	if err := renewToken(context.Background(), host, []byte(origCreds), sess, "", profiles(map[string]oauthIdentity{"a1": accA, "a2": accA}, nil)); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(host)
@@ -70,7 +70,11 @@ func TestRenewToken_CopiesOnlyRenewedOAuth(t *testing.T) {
 
 func TestRenewToken_UnchangedSessionLeavesHostUntouched(t *testing.T) {
 	host, sess := writeCreds(t, origCreds, origCreds)
-	if err := renewToken(host, []byte(origCreds), sess); err != nil {
+	noFetch := func(context.Context, string) (oauthIdentity, error) {
+		t.Error("profil OAuth interrogé pour une session inchangée")
+		return oauthIdentity{}, errors.New("interdit")
+	}
+	if err := renewToken(context.Background(), host, []byte(origCreds), sess, "", noFetch); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(host); string(b) != origCreds {
@@ -92,7 +96,7 @@ func TestRenewToken_RejectsInvalid(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			host, s := writeCreds(t, origCreds, sess)
-			if err := renewToken(host, []byte(origCreds), s); err == nil {
+			if err := renewToken(context.Background(), host, []byte(origCreds), s, "", acceptAll); err == nil {
 				t.Error("accepté")
 			}
 			if b, _ := os.ReadFile(host); string(b) != origCreds {
@@ -105,7 +109,7 @@ func TestRenewToken_RejectsInvalid(t *testing.T) {
 func TestRenewToken_HostChangedMeanwhileIsKept(t *testing.T) {
 	concurrent := `{"claudeAiOauth":{"accessToken":"a9","refreshToken":"r9","expiresAt":3000}}`
 	host, sess := writeCreds(t, concurrent, sessCreds)
-	err := renewToken(host, []byte(origCreds), sess)
+	err := renewToken(context.Background(), host, []byte(origCreds), sess, "", profiles(map[string]oauthIdentity{"a1": accA, "a2": accA}, nil))
 	if !errors.Is(err, errHostCredentialsChanged) {
 		t.Fatalf("err = %v, want errHostCredentialsChanged", err)
 	}
@@ -116,7 +120,7 @@ func TestRenewToken_HostChangedMeanwhileIsKept(t *testing.T) {
 
 func TestRenewToken_NoHostFileCreatesNothing(t *testing.T) {
 	host, sess := writeCreds(t, "", sessCreds)
-	renewToken(host, nil, sess)
+	renewToken(context.Background(), host, nil, sess, "", profiles(map[string]oauthIdentity{"a1": accA, "a2": accA}, nil))
 	if _, err := os.Stat(host); !os.IsNotExist(err) {
 		t.Errorf("identifiants créés sur l'hôte : %v", err)
 	}
@@ -176,6 +180,9 @@ func TestSessionConfig_CopiesCredentialsAndState(t *testing.T) {
 				if string(b) != origCreds || fi.Mode().Perm() != 0o600 {
 					t.Errorf("copie des identifiants : %q %v", b, fi.Mode())
 				}
+			}
+			if s.hostState != state || under(s.Dir, s.hostState) {
+				t.Errorf("hostState = %q, attendu le fichier d'état de l'hôte %q", s.hostState, state)
 			}
 			if b, _ := os.ReadFile(filepath.Join(s.Dir, ".claude.json")); string(b) != `{"userID":"u"}` {
 				t.Errorf("copie de l'état = %q", b)
