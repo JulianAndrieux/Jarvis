@@ -5102,6 +5102,30 @@ décisions : `docs/plan-multi-environnement.md`.
   - **Reste à valider** : REC-22 (contrats et mutations Mongo, couverture
     complète sur la machine qui a les secrets).
 
+- **Ticket « Sécu mail-config-non-proprietaire-vol-mot-de — Réglages de la boîte mail réservés au propriétaire, mot de passe jamais réemployé vers un autre serveur [haute] » : fait.**
+  - **Faille** (agent sécurité) : `GET/POST /emails/settings` et
+    `POST /emails/sync` ne contrôlaient que `mailEnabled`. Un simple
+    membre lisait l'adresse de la boîte, puis envoyait
+    `host=imap.attaquant.example`, la même adresse et un mot de passe vide :
+    le handler recopiait le mot de passe enregistré (seule l'adresse était
+    comparée) et la vérification de `Configure` faisait `LOGIN` chez
+    l'attaquant. Il pouvait aussi remplacer la boîte par la sienne.
+  - **Correctif** : `mailOwner` (503 si la boîte est coupée, 403 si la
+    portée n'est pas propriétaire, comme l'agenda) dans les trois handlers ;
+    les deux chemins ajoutés à `requiresOwner` (défense en profondeur,
+    couverts par `TestAdminRoutes_RequireOwnerRole`). `keepSavedPassword`
+    ne réemploie le mot de passe que si l'adresse **et** l'hôte normalisés
+    (`Normalize`, casse ignorée) sont inchangés ; sinon « mot de passe
+    manquant », sans aucune connexion. Sans authentification, la portée
+    locale est propriétaire : rien ne change en mono-utilisateur.
+  - **Tests**, vus rouges avant le correctif :
+    `TestEmails_SettingsAndSyncReservedToOwner`,
+    `TestEmails_SavedPasswordNeverSentToAnotherHost`,
+    `TestKeepSavedPassword`, `TestRequiresOwner_MailSettings`.
+  - **Limite** : le bouton « ⚙ Boîte mail » reste affiché pour un membre
+    (403 au clic), comme le lien « Tickets ». Le propriétaire qui change de
+    serveur IMAP doit ressaisir son mot de passe.
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

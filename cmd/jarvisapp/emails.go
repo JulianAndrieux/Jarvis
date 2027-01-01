@@ -159,7 +159,7 @@ func (s *Server) handleEmails(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailSync(w http.ResponseWriter, r *http.Request) {
-	if !s.mailEnabled(w) {
+	if !s.mailOwner(w, r) {
 		return
 	}
 	s.Mail.Kick()
@@ -167,7 +167,7 @@ func (s *Server) handleEmailSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailSettings(w http.ResponseWriter, r *http.Request) {
-	if !s.mailEnabled(w) {
+	if !s.mailOwner(w, r) {
 		return
 	}
 	c, ok, err := s.Mail.Config()
@@ -183,13 +183,14 @@ func (s *Server) handleEmailSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request) {
-	if !s.mailEnabled(w) {
+	if !s.mailOwner(w, r) {
 		return
 	}
 	saved, ok, _ := s.Mail.Config()
 	c := mail.Config{Host: r.FormValue("host"), User: r.FormValue("user"), Password: r.FormValue("password")}
-	// Champ laissé vide sur la même adresse : le mot de passe enregistré.
-	if c.Password == "" && ok && strings.TrimSpace(c.User) == saved.User {
+	// Champ laissé vide, même adresse et même serveur : le mot de passe
+	// enregistré. Serveur changé : il faut le ressaisir.
+	if keepSavedPassword(saved, ok, c) {
 		c.Password = saved.Password
 	}
 	if err := s.Mail.Configure(r.Context(), c); err != nil {
@@ -198,6 +199,31 @@ func (s *Server) handleEmailSettingsSave(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	http.Redirect(w, r, "/emails", http.StatusSeeOther)
+}
+
+// keepSavedPassword : le mot de passe enregistré n'est réutilisé que pour le
+// même compte sur le même serveur — sinon il partirait, dans le LOGIN de la
+// vérification, vers un serveur choisi par le formulaire.
+func keepSavedPassword(saved mail.Config, ok bool, in mail.Config) bool {
+	if !ok || in.Password != "" {
+		return false
+	}
+	a, b := saved.Normalize(), in.Normalize()
+	return a.User == b.User && strings.EqualFold(a.Host, b.Host)
+}
+
+// mailOwner : la boîte est celle de l'instance, donc du propriétaire (comme
+// l'agenda) ; un membre pourrait sinon la remplacer ou faire partir le mot
+// de passe enregistré. false (réponse déjà écrite, 503 ou 403) sinon.
+func (s *Server) mailOwner(w http.ResponseWriter, r *http.Request) bool {
+	if !s.mailEnabled(w) {
+		return false
+	}
+	if !scopeOf(r).IsOwner() {
+		http.Error(w, "la boîte mail est réservée au propriétaire de Jarvis", http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 // email : l'email de l'URL ; false (réponse déjà écrite) sinon.

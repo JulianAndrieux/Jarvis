@@ -13,6 +13,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
+	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 
 	"github.com/JulianAndrieux/Jarvis/internal/secretbox"
@@ -394,4 +395,105 @@ func mailTestKey(t *testing.T) secretbox.Key {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// Faille « mail-config-non-proprietaire » : la boîte est celle de
+// l'instance, donc du propriétaire. Un membre ne lit ni ne remplace ses
+// réglages, et ne lance pas de relève.
+func TestEmails_SettingsAndSyncReservedToOwner(t *testing.T) {
+	s, _, _ := newMailServer(t)
+	calls := 0
+	s.Mail.Syncer.Connect = func(ctx context.Context, c mail.Config) (mail.Session, error) {
+		calls++
+		return okSession{}, nil
+	}
+	rec := asScope(s.handleEmailSettings, member, http.MethodGet, "/emails/settings", nil)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "moi@gmail.com") {
+		t.Errorf("GET settings as member: %d, want 403 without the address", rec.Code)
+	}
+	for _, form := range []url.Values{
+		{"host": {"imap.attaquant.example:993"}, "user": {"moi@gmail.com"}, "password": {""}},
+		{"user": {"bob@gmail.com"}, "password": {"abcd efgh ijkl mnop"}},
+	} {
+		rec := asScope(s.handleEmailSettingsSave, member, http.MethodPost, "/emails/settings", form)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("POST settings as member %v: %d, want 403", form, rec.Code)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("a member's form opened %d IMAP connection(s)", calls)
+	}
+	if c, _, _ := s.Mail.Config(); c.Host != mail.DefaultHost || c.User != "moi@gmail.com" || c.Password != "secret" {
+		t.Errorf("a member changed the mailbox: %+v", c)
+	}
+	if rec := asScope(s.handleEmailSync, member, http.MethodPost, "/emails/sync", nil); rec.Code != http.StatusForbidden {
+		t.Errorf("sync as member: %d, want 403", rec.Code)
+	}
+	if rec := asScope(s.handleEmailSettings, tenancy.LocalScope(), http.MethodGet, "/emails/settings", nil); rec.Code != http.StatusOK {
+		t.Errorf("GET settings as owner: %d, want 200", rec.Code)
+	}
+}
+
+// Le mot de passe enregistré ne part jamais, dans le LOGIN de la
+// vérification, vers un autre serveur que celui où il est enregistré.
+func TestEmails_SavedPasswordNeverSentToAnotherHost(t *testing.T) {
+	s, _, _ := newMailServer(t)
+	var got []mail.Config
+	s.Mail.Syncer.Connect = func(ctx context.Context, c mail.Config) (mail.Session, error) {
+		got = append(got, c)
+		return okSession{}, nil
+	}
+	for _, host := range []string{"imap.attaquant.example:993", "imap.attaquant.example"} {
+		got = nil
+		rec := do(s, http.MethodPost, "/emails/settings", url.Values{"host": {host}, "user": {"moi@gmail.com"}, "password": {""}})
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "mot de passe manquant") {
+			t.Errorf("host %q: %d, want 422 « mot de passe manquant »", host, rec.Code)
+		}
+		if len(got) != 0 {
+			t.Errorf("host %q: connection attempted with %+v", host, got)
+		}
+		if c, _, _ := s.Mail.Config(); c.Host != mail.DefaultHost || c.Password != "secret" {
+			t.Errorf("host %q: config changed: %+v", host, c)
+		}
+	}
+	got = nil
+	rec := do(s, http.MethodPost, "/emails/settings", url.Values{"host": {"imap.gmail.com"}, "user": {" moi@gmail.com "}, "password": {""}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/emails" {
+		t.Fatalf("same host and address: %d, want 303 /emails", rec.Code)
+	}
+	if len(got) != 1 || got[0].Password != "secret" || got[0].Host != mail.DefaultHost {
+		t.Errorf("same host and address: connections = %+v, want the saved password on %s", got, mail.DefaultHost)
+	}
+}
+
+func TestKeepSavedPassword(t *testing.T) {
+	saved := mail.Config{Host: mail.DefaultHost, User: "moi@gmail.com", Password: "secret"}
+	for _, tc := range []struct {
+		name string
+		ok   bool
+		in   mail.Config
+		want bool
+	}{
+		{"same host and address", true, mail.Config{Host: mail.DefaultHost, User: "moi@gmail.com"}, true},
+		{"other host", true, mail.Config{Host: "imap.attaquant.example:993", User: "moi@gmail.com"}, false},
+		{"other address", true, mail.Config{Host: mail.DefaultHost, User: "bob@gmail.com"}, false},
+		{"password typed", true, mail.Config{Host: mail.DefaultHost, User: "moi@gmail.com", Password: "x"}, false},
+		{"nothing saved", false, mail.Config{Host: mail.DefaultHost, User: "moi@gmail.com"}, false},
+		{"case and implicit port", true, mail.Config{Host: " IMAP.Gmail.com ", User: "moi@gmail.com"}, true},
+		{"empty host is the default", true, mail.Config{User: "moi@gmail.com"}, true},
+	} {
+		if got := keepSavedPassword(saved, tc.ok, tc.in); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRequiresOwner_MailSettings(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/emails/settings": true, "/emails/sync": true, "/emails": false, "/emails/x": false,
+	} {
+		if got := requiresOwner(p); got != want {
+			t.Errorf("requiresOwner(%q) = %v, want %v", p, got, want)
+		}
+	}
 }

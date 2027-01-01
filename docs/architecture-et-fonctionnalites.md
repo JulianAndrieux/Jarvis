@@ -248,7 +248,8 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
   `/folders…`, `/documents/move`, `/documents/ai`.
 - Emails : `/emails`, `/emails/{id}` et ses actions (archiver, payé,
   retrier, tâche, note, brouillon, pièces jointes), `/emails/settings`,
-  `/emails/sync`.
+  `/emails/sync` (ces deux-là réservés au propriétaire : la boîte est
+  celle de l'instance).
 - Notes : `/notes`, `/notes/{id}` ; Tâches : `/tasks`, `/tasks/{id}`.
 - Assistant : `/assistant` (onglet Discussion ; `?new=<modèle>` pour une
   nouvelle discussion), `/assistant/settings` (onglet Paramètres et

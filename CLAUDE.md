@@ -399,6 +399,10 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     rouges, sauf les `MongoStore` d'`agents`/`notes` (sans `MONGO_URI`,
     REC-22) ; tableau dans `docs/jalons.md`.
   - `make cover-integration` (REC-22) ; tests `accounts`, `trading`.
+- **Ticket « Sécu mail-config-non-proprietaire — réglages de la boîte mail [haute] » : fait.**
+  - `/emails/settings` et `/emails/sync` réservés au propriétaire
+    (handlers + `requiresOwner`) ; le mot de passe enregistré n'est
+    réemployé que si l'adresse et l'hôte normalisés sont inchangés.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée
