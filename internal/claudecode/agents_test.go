@@ -175,3 +175,25 @@ func TestReviewer_StructuredVerdict(t *testing.T) {
 		t.Error("missing verdict accepted")
 	}
 }
+
+// Ticket « Sécu sandbox-claude-project-settings-copie » : avec
+// --setting-sources user, Claude Code ne charge plus de lui-même le
+// CLAUDE.md du dossier — chaque session (analyse, développement,
+// relecture) reçoit la consigne de le lire.
+func TestAgents_SystemAsksToReadClaudeMD(t *testing.T) {
+	const want = "Lis d'abord CLAUDE.md"
+	r := &fakeRunner{res: Result{Text: "## Étapes\n1. x", Structured: []byte(`{"summary":"ok","approved":true}`)}}
+	snap := func(ctx context.Context) (string, func(), error) { return "/snap", func() {}, nil }
+	Analyst{Runner: r, Snapshot: snap}.Analyze(context.Background(), tickets.AnalysisRequest{Title: "t"}, func(tickets.AgentStep) {})
+	if !strings.Contains(r.got.System, want) {
+		t.Errorf("analyse : consigne système sans %q : %q", want, r.got.System)
+	}
+	Developer{Runner: r}.Develop(context.Background(), tickets.DevRequest{Title: "t", Dir: "/ws"}, func(tickets.AgentStep) {})
+	if !strings.Contains(r.got.System, want) {
+		t.Errorf("développement : consigne système sans %q : %q", want, r.got.System)
+	}
+	Reviewer{Runner: r}.Review(context.Background(), tickets.ReviewRequest{Title: "t", Diff: "+x", Dir: "/ws"}, func(tickets.AgentStep) {})
+	if !strings.Contains(r.got.System, want) {
+		t.Errorf("relecture : consigne système sans %q : %q", want, r.got.System)
+	}
+}

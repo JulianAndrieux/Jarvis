@@ -5384,6 +5384,45 @@ décisions : `docs/plan-multi-environnement.md`.
     `claudeconfig_test.go` (recopie, refus, hôte modifié entre-temps,
     dossier jetable) ; `TestReal_WriteUnderHiddenDirDoesNotReachHost`
     (tag `sandbox`). Recette : REC-25.
+- **Ticket « Sécu sandbox-claude-project-settings-copie — réglages de projet de Claude jamais chargés depuis une copie [haute] » : fait.**
+  - **Faille** : le code d'un ticket (un `go test` dans `workspace.Checker`,
+    ou Claude piégé en développement) a l'écriture sur sa copie ; il
+    pouvait y déposer `.claude/settings.json`, `settings.local.json`,
+    `.mcp.json` ou `CLAUDE.local.md`. La session suivante (relecture,
+    relance), lancée dans ce dossier avec le réseau et les identifiants,
+    les chargeait : `env.ANTHROPIC_BASE_URL` vers un tiers (code, diff et
+    en-tête d'authentification hors des exceptions), `apiKeyHelper`
+    (commande shell avec réseau), `permissions.allow` /
+    `additionalDirectories`. Non sensibles, ces fichiers entraient dans le
+    diff, puis dans main, chargés par l'analyse et l'agent sécurité.
+  - **Correctif, cinq couches** :
+    1. `CLI.args` passe `--setting-sources user` : seuls les réglages
+       utilisateur (le `CLAUDE_CONFIG_DIR` jetable) sont chargés ; test de
+       garde `TestCLI_Args_SettingSourcesUserOnly` (vu rouge sans l'option).
+    2. `CLI.Run` refuse, bac à sable ou non, un dossier qui porte
+       `.mcp.json`, `CLAUDE.local.md` ou un `.claude` non vide, fichier ou
+       lien (`refuseProjectSettings`, `ErrProjectSettings`) — le binaire
+       n'est pas lancé.
+    3. `<copie>/.claude` créé vide puis monté en lecture seule (`Protect`)
+       dans `Checker.policy` et dans `CLI.sandboxPolicy` en mode `Edit` ; un
+       `.claude` en lien ou en fichier fait échouer la vérification (jamais
+       de montage qui suit un lien). Dossier vide : invisible pour git.
+    4. `tickets.IsAgentConfigPath` (`.claude` à tout niveau, `.mcp.json`,
+       `CLAUDE.local.md`) entre dans `IsSensitivePath`.
+    5. Comme SEC-04 : un diff qui touche ces chemins n'est jamais déployé
+       sans le clic de l'utilisateur (`Manager.develop`, `Recover` via
+       `HeldPaths`, `Deployer.Deploy` → `ErrAgentConfigNeedsApproval`). Le
+       clic réutilise `WithModuleChangesApproved`, jamais posé par le pilote
+       automatique — pas de second drapeau.
+  - **Conséquence** : sans la source `project`, Claude Code ne charge plus
+    d'office le `CLAUDE.md` du dossier ; `commonSystem` dit « Lis d'abord
+    CLAUDE.md à la racine du dossier ». Ne jamais rajouter `project`.
+  - **Limites assumées** : un `claude` trop ancien pour
+    `--setting-sources` fait échouer toutes les sessions, visiblement ; un
+    ticket qui voudrait versionner `.claude/` échoue (session refusée) ; les
+    `.claude` de sous-dossiers ne sont pas montés en lecture seule
+    (couverts par `--setting-sources user` et par la retenue au
+    déploiement).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

@@ -97,7 +97,7 @@ func (c Checker) env(tmp string) []string {
 }
 
 // policy : la politique du bac à sable d'une commande (SEC-17).
-func (c Checker) policy(dir, tmp string) sandbox.Policy {
+func (c Checker) policy(dir, tmp string) (sandbox.Policy, error) {
 	home, _ := os.UserHomeDir()
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
@@ -112,7 +112,36 @@ func (c Checker) policy(dir, tmp string) sandbox.Policy {
 	if g := filepath.Join(dir, ".git"); lexists(g) {
 		p.Protect = []string{g}
 	}
-	return p
+	// <copie>/.claude aussi : un `go test` n'y dépose aucun réglage de
+	// projet que la session Claude suivante, lancée dans ce dossier,
+	// chargerait (ticket « Sécu sandbox-claude-project-settings-copie »).
+	cd, err := protectClaudeDir(dir)
+	if err != nil {
+		return sandbox.Policy{}, err
+	}
+	p.Protect = append(p.Protect, cd)
+	return p, nil
+}
+
+// protectClaudeDir : <dir>/.claude, créé vide s'il manque, à monter en
+// lecture seule. Un lien ou un fichier est refusé : le montage ne suit
+// jamais un lien vers un dossier de l'hôte. (Même règle que dans
+// claudecode, sans l'importer : sens des dépendances.)
+func protectClaudeDir(dir string) (string, error) {
+	p := filepath.Join(dir, ".claude")
+	fi, err := os.Lstat(p)
+	switch {
+	case os.IsNotExist(err):
+		if err := os.Mkdir(p, 0o755); err != nil {
+			return "", fmt.Errorf("création de %s : %w", p, err)
+		}
+		return p, nil
+	case err != nil:
+		return "", err
+	case !fi.IsDir():
+		return "", fmt.Errorf("%s n'est pas un dossier (lien ou fichier) : vérification refusée — ticket « Sécu sandbox-claude-project-settings-copie »", p)
+	}
+	return p, nil
 }
 
 // lexists : p existe (un lien, même cassé, compte).
@@ -160,8 +189,16 @@ func (c Checker) run(ctx context.Context, dir, name string, args ...string) (str
 		}
 	}
 	cmd.Env = c.env(tmp)
-	if err := c.Sandbox.Wrap(cmd, c.policy(dir, tmp)); err != nil {
-		return fmt.Sprintf("bac à sable : %v", err), false
+	// La politique n'est calculée (et <copie>/.claude créé) qu'avec un bac
+	// à sable : sans lui, Wrap ne fait rien.
+	if c.Sandbox.Enabled() {
+		pol, err := c.policy(dir, tmp)
+		if err != nil {
+			return fmt.Sprintf("bac à sable : %v", err), false
+		}
+		if err := c.Sandbox.Wrap(cmd, pol); err != nil {
+			return fmt.Sprintf("bac à sable : %v", err), false
+		}
 	}
 	// Groupe de processus : au délai, tuer aussi le binaire de test lancé
 	// par `go test` (sinon il continue, orphelin).

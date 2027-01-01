@@ -121,6 +121,43 @@ func TestChecker_SandboxProtectsGitFile(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu sandbox-claude-project-settings-copie » : le code d'un
+// ticket ne dépose aucun réglage de projet de Claude Code dans sa copie —
+// <copie>/.claude est créé vide puis remonté en lecture seule après le
+// --bind de la copie ; un .claude en lien symbolique n'est jamais monté.
+func TestChecker_SandboxProtectsClaudeDir(t *testing.T) {
+	dir := newModule(t, map[string]string{"a/a.go": "package a\n"})
+	fake := sandboxtest.New(t)
+	(Checker{Sandbox: fake.Sandbox}).Tests(context.Background(), dir, "./...")
+	claudeDir := filepath.Join(dir, ".claude")
+	fi, err := os.Lstat(claudeDir)
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("%s pas créé en dossier : %v", claudeDir, err)
+	}
+	if entries, _ := os.ReadDir(claudeDir); len(entries) != 0 {
+		t.Errorf("%s pas vide : %v", claudeDir, entries)
+	}
+	a := fake.Calls()[0]
+	rw, ro := argIndex(a, "--bind", dir, dir), argIndex(a, "--ro-bind", claudeDir, claudeDir)
+	if rw < 0 || ro < rw {
+		t.Errorf("<copie>/.claude n'est pas en lecture seule après la copie (bind=%d ro-bind=%d) : %q", rw, ro, a)
+	}
+
+	linked := newModule(t, map[string]string{"a/a.go": "package a\n"})
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(linked, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	fake = sandboxtest.New(t)
+	report, pass := (Checker{Sandbox: fake.Sandbox}).Tests(context.Background(), linked, "./...")
+	if pass {
+		t.Errorf("un .claude en lien symbolique doit faire échouer la vérification :\n%s", report)
+	}
+	if n := len(fake.Calls()); n != 0 {
+		t.Errorf("commande lancée malgré un .claude en lien (%d appels) : %q", n, fake.Calls())
+	}
+}
+
 // argIndex : position de « flag a b » dans args (-1 : absent).
 func argIndex(args []string, flag, a, b string) int {
 	for i := 0; i+2 < len(args); i++ {

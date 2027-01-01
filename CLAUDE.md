@@ -313,7 +313,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   diff tronqué exige une confirmation, vérifiée aussi par le serveur.
 - Un diff qui touche `go.mod`/`go.sum`/`go.work` n'est jamais déployé
   seul : il attend un clic (SEC-04, Audit 06). Aucune dépendance nouvelle
-  sans validation humaine.
+  sans validation humaine. De même pour `.claude/`, `.mcp.json` et
+  `CLAUDE.local.md` (réglages de Claude Code) ; les sessions Claude ne
+  chargent que `--setting-sources user`, jamais `project`.
 - Le déploiement compile un export neuf du commit contrôlé, jamais la
   copie où les tests ont tourné ; main avance jusqu'à ce commit exact
   (« Sécu deploy-toctou », 01/01/2027).
@@ -456,6 +458,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     `$CLAUDE_CONFIG_DIR` et `~/.claude.json` de l'hôte masqués.
   - Après la session, seul le jeton OAuth renouvelé (`claudeAiOauth`)
     revient, validé et si l'hôte n'a pas changé ; REC-25.
+- **Ticket « Sécu sandbox-claude-project-settings-copie [haute] » : fait.**
+  - `--setting-sources user` (test de garde) ; session refusée sur un
+    dossier avec `.claude` non vide, `.mcp.json` ou `CLAUDE.local.md` ;
+    `<copie>/.claude` vide et en lecture seule (vérification, développement).
+  - Ces chemins sont sensibles et retenus pour un clic, comme SEC-04
+    (`ErrAgentConfigNeedsApproval`) ; les agents lisent CLAUDE.md eux-mêmes.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

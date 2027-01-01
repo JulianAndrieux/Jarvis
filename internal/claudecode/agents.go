@@ -29,7 +29,7 @@ var devTools = []string{
 
 // context commun à tous les agents : ils travaillent sans personne pour
 // répondre, et en français comme le projet.
-const commonSystem = `Tu travailles sur Jarvis, l'application Go de l'utilisateur, à partir de son outil de tickets. Tu tournes sans interface : personne ne répondra à une question, décide seul avec le ticket, le plan et CLAUDE.md. Réponds en français.`
+const commonSystem = `Tu travailles sur Jarvis, l'application Go de l'utilisateur, à partir de son outil de tickets. Tu tournes sans interface : personne ne répondra à une question, décide seul avec le ticket, le plan et CLAUDE.md. Lis d'abord CLAUDE.md à la racine du dossier (il n'est pas chargé d'office). Réponds en français.`
 
 func ticketText(title, need, acceptance string) string {
 	var b strings.Builder
