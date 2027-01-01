@@ -392,6 +392,13 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     et `job`/`ticket` (`WithJob`/`WithTicket`) ; `--log-format text|json`.
   - `main.go`, `internal/webapp`, `internal/tickets` migrés ; les autres
     passent par `slog.SetDefault`, sans attributs de portée.
+- **Ticket « Audit 20 — Contrats `agents`/`changes`, mutations, couverture [QUA-10, QUA-04, QUA-08] » : fait.**
+  - Contrats fake/Mongo pour `agents` (prompts) et `changes` (journal,
+    changeset) ; `FakeJournal` sans environnement ne rend plus rien.
+  - Tests « pas vus rouges » des jalons 30, 31, 32, 34, 55 mutés : vus
+    rouges, sauf les `MongoStore` d'`agents`/`notes` (sans `MONGO_URI`,
+    REC-22) ; tableau dans `docs/jalons.md`.
+  - `make cover-integration` (REC-22) ; tests `accounts`, `trading`.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

@@ -202,3 +202,18 @@ confirmation s'affiche, et « Annuler » ne supprime rien.
 des caméras signale une violation `media-src` (blob:), l'ajouter à
 `webguard.PageCSP`. Le favori « Envoyer à Jarvis » cliqué sur une page de
 Jarvis est bloqué (attendu : il sert sur les autres sites).
+
+### REC-22 — Couverture et contrats Mongo avec les tests d'intégration
+**Geste** : sur la machine qui a `MONGO_URI` (et poppler, LibreOffice),
+`make cover-integration`, puis
+`go test -tags=integration -run Contract ./internal/agents/ ./internal/changes/ ./internal/notes/`.
+**Attendu** : contrats verts contre Mongo (pas sautés) ; couverture de
+`formats` et `dbsync` nettement au-dessus des chiffres unitaires de
+l'annexe F de l'audit (14,6 % et 56,0 %) — chiffres à reporter ici.
+**Dernière vérification** : jamais
+**Notes** : mesure partielle le 2027-01-01, sans `MONGO_URI` : `formats`
+81,8 % avec `-tags=integration` (LibreOffice présent), `dbsync` 51,2 %
+(Mongo sauté). Restent à rejouer ici, avec `MONGO_URI`, les mutations des
+`MongoStore` (audit QUA-04) : `agents` (ne plus copier ni relire
+`History`) et `notes` (état d'une tâche toujours `false`) doivent faire
+échouer `TestMongoStore_Contract` ; rétablir ensuite le code.

@@ -22,6 +22,12 @@ func (j *FakeJournal) Append(ctx context.Context, ops ...Op) error {
 }
 
 func (j *FakeJournal) List(ctx context.Context, q Query) ([]Op, error) {
+	// L'environnement est obligatoire (cf. Query.Env) : sans lui, rien —
+	// comme MongoJournal, qui filtre env_id "" (contrat commun, audit
+	// QUA-10). Query.Matches, lui, ignore un Env vide.
+	if q.Env == "" {
+		return nil, nil
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	limit := q.Limit

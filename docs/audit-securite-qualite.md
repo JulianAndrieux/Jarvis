@@ -95,13 +95,13 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) (corrigé) | moyenne | M | 2 |
 | QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) (corrigé) | faible | M | 3 |
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
-| QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
+| QUA-04 | Tests écrits en même temps que leur code (corrigé) | faible | M | 3 |
 | QUA-05 | Validations réelles manquantes (corrigé) | moyenne | M | 2 |
 | QUA-06 | CLAUDE.md surdimensionné (corrigé) | faible | M | 3 |
 | QUA-07 | Pas d'analyse statique au-delà de `go vet` (corrigé) | faible | S | 2 |
-| QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
+| QUA-08 | Couverture faible de quelques paquets (corrigé) | faible | M | 3 |
 | QUA-09 | Journalisation non structurée (corrigé) | faible | L | 3 |
-| QUA-10 | Stores sans contrat Fake/Mongo partagé | faible | M | 3 |
+| QUA-10 | Stores sans contrat Fake/Mongo partagé (corrigé) | faible | M | 3 |
 | QUA-11 | Test intermittent dans `internal/notes` (corrigé) | info | S | 1 |
 
 ## Sécurité
@@ -599,7 +599,7 @@ boucle de tri. Un `Exec` en échec après l'arrêt fait sortir le processus :
 le lanceur rétablit l'ancienne version (retour arrière du jalon 30).
 Norme : `TestMain_NoGoroutineOnContextBackground`.
 
-### QUA-04 — Tests écrits en même temps que leur code
+### QUA-04 — Tests écrits en même temps que leur code (corrigé)
 **Gravité** : faible
 **Emplacement** : `CLAUDE.md`, `internal/agents/mongo_store_test.go`, `internal/assistant/contract_test.go`
 **Constat** : CLAUDE.md signale honnêtement des tests « écrits en même
@@ -607,6 +607,18 @@ temps que leur code, pas vus rouges d'abord » (jalons 30, 31, 32, 34, 55,
 plusieurs `MongoStore`). Un test jamais vu rouge peut ne rien tester.
 **Recommandation** : sur ces tests, un essai de mutation manuel (casser
 la ligne testée, constater l'échec), noté dans CLAUDE.md. Effort M.
+**Correction** : une mutation par test signalé, jouée puis rétablie
+(détail dans `docs/jalons.md`, ticket « Audit 20 ») — vus rouges : jalon
+30 (`TestManager_StartDeploymentFromAccepted`, garde « pas de
+déployeur » retirée), jalon 34 (`TestSidebar_ToggleTask`, basculement
+non appelé ; `TestSidebar_FragmentAndLayout`, `hx-get="/sidebar"` retiré
+du gabarit), jalon 55 (`assistant.TestFakeStore_Contract`, `Finish` qui
+laisse `Running` ; `TestToolbox_TaskLifecycle`, lien à l'email ignoré ;
+`TestService_StartAnswersAndKeepsSteps`, `Finish` non appelé), jalon 31
+par le nouveau contrat `agents` sur la fake (historique perdu). Non
+jouées faute de `MONGO_URI` dans l'environnement de développement : les
+mutations des `MongoStore` d'`agents` (jalon 31) et de `notes` (jalon
+32), renvoyées à REC-22 (`docs/recette.md`). Aucune n'est restée verte.
 
 ### QUA-05 — Validations réelles manquantes (corrigé)
 **Gravité** : moyenne
@@ -665,7 +677,7 @@ honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...`, hors
 `go run …@latest` y échouerait de toute façon). Même norme
 (`internal/projectinfo/makefile_norm_test.go`).
 
-### QUA-08 — Couverture faible de quelques paquets
+### QUA-08 — Couverture faible de quelques paquets (corrigé)
 **Gravité** : faible
 **Emplacement** : `internal/formats/local.go`, `internal/trading/mongo_store.go`, `cmd/jarvis-launcher/main.go`
 **Constat** : couverture unitaire (annexe F) : `formats` 14,6 % (la
@@ -677,6 +689,20 @@ conversion réelle est sous `integration`), `trading` 44,8 %, `accounts`
 la machine qui a les secrets ; ajouter des tests unitaires là où la
 logique n'est pas liée à un outil externe (`accounts`, `trading`).
 Effort M.
+**Correction** : cible `make cover-integration` (`go test
+-tags=integration -coverprofile=… ./...` puis `go tool cover -func`),
+gardée par la norme `TestMakefile_HasCoverIntegrationTarget`, et point de
+recette REC-22 pour la mesure sur la machine qui a les secrets. Tests
+unitaires ajoutés, chacun vu rouge par une mutation : `accounts`
+(environnement préféré, environnements d'un user, purge des sessions,
+hash de jeton, `Config.String`/`Normalize`, filtre d'adresse littéral)
+55,9 % → 59,3 % (le reste est le `MongoStore`, sous `integration`) ;
+`trading` (seuil d'alerte, tri, refus sans portée du `MongoStore`, clés
+portées par l'environnement) 44,8 % → 62,9 %. Mesure partielle avec
+`-tags=integration` le 2027-01-01, sans `MONGO_URI` : `formats` 81,8 %
+(LibreOffice présent), `dbsync` 51,2 % (Mongo sauté). `cmd/jarvis-launcher`
+reste à 0 %, choix assumé : orchestration seule, logique testée dans
+`internal/launcher`.
 
 ### QUA-09 — Journalisation non structurée (corrigé)
 **Gravité** : faible
@@ -696,7 +722,7 @@ migrés, verrouillés par la norme
 `internal/projectinfo/slog_norm_test.go`, dont la liste s'allonge paquet
 par paquet.
 
-### QUA-10 — Stores sans contrat Fake/Mongo partagé
+### QUA-10 — Stores sans contrat Fake/Mongo partagé (corrigé)
 **Gravité** : faible
 **Emplacement** : `internal/agents/mongo_store.go`, `internal/changes/mongo_journal.go`
 **Constat** : la plupart des stores passent un même contrat pour leur fake
@@ -706,6 +732,18 @@ part, sans contrat partagé avec le fake : les deux peuvent diverger.
 **Recommandation** : extraire un contrat commun pour `agents` et
 `changes` (journal et changeset), exécuté sur le fake et, sous
 `integration`, sur Mongo. Effort M.
+**Correction** : contrats `storeContract` (`internal/agents`),
+`journalContract` et `changesetContract` (`internal/changes`), joués sur
+les fakes et, sous `integration`, sur Mongo (`TestMongoStore_Contract`,
+`TestMongoJournal_Contract`, `TestMongoChangesetStore_Contract`, qui
+remplacent les anciens tests Mongo à part). Divergence trouvée et
+corrigée : `FakeJournal.List` sans environnement rendait tout le journal,
+`MongoJournal` rien — la fake suit désormais le cloisonnement. Écarts
+laissés hors contrat, assumés : l'ordre à instant égal (la fake garde
+l'ordre d'arrivée, Mongo n'a pas de départage) et un identifiant
+d'opération en double (Mongo refuse, la fake accepte ; `Stager` tire des
+identifiants aléatoires). Contrats Mongo non joués ici faute de
+`MONGO_URI` : REC-22.
 
 ### QUA-11 — Test intermittent dans `internal/notes` (corrigé)
 **Gravité** : info

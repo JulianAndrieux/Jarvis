@@ -333,3 +333,112 @@ func TestSignIn_JetonsDistincts(t *testing.T) {
 		seen[token] = true
 	}
 }
+
+// L'environnement de l'installation est ouvert par défaut, même s'il
+// n'est pas le premier ; sinon, le premier.
+func TestPreferredEnv(t *testing.T) {
+	withLocal := []Membership{{Env: "cabinet"}, {Env: tenancy.Local}}
+	if got := preferredEnv(withLocal); got != tenancy.Local {
+		t.Errorf("preferredEnv(cabinet, local) = %q, veut %q", got, tenancy.Local)
+	}
+	without := []Membership{{Env: "cabinet"}, {Env: "famille"}}
+	if got := preferredEnv(without); got != "cabinet" {
+		t.Errorf("preferredEnv(cabinet, famille) = %q, veut cabinet", got)
+	}
+}
+
+// failingMemberships : un store dont la lecture des appartenances échoue.
+type failingMemberships struct{ *FakeStore }
+
+var errMemberships = errors.New("appartenances illisibles")
+
+func (failingMemberships) MembershipsOfUser(context.Context, tenancy.UserID) ([]Membership, error) {
+	return nil, errMemberships
+}
+
+func TestManager_EnvironmentsOf(t *testing.T) {
+	m, store, _ := testManager(t)
+	ctx := context.Background()
+	if err := m.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateEnv(ctx, Environment{ID: "cabinet", Name: "Cabinet"}); err != nil {
+		t.Fatal(err)
+	}
+	owner, _, _ := store.UserByEmail(ctx, "julian@example.test")
+	for _, e := range []tenancy.EnvID{"cabinet", "disparu"} {
+		if err := store.SetMembership(ctx, Membership{Env: e, User: owner.ID, Role: tenancy.RoleMember}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envs, err := m.EnvironmentsOf(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[tenancy.EnvID]bool{}
+	for _, e := range envs {
+		got[e.ID] = true
+	}
+	if len(envs) != 2 || !got[tenancy.Local] || !got["cabinet"] {
+		t.Errorf("EnvironmentsOf = %+v, veut local et cabinet (l'environnement disparu est ignoré)", envs)
+	}
+
+	m.Store = failingMemberships{store}
+	if _, err := m.EnvironmentsOf(ctx, owner.ID); !errors.Is(err, errMemberships) {
+		t.Errorf("EnvironmentsOf avec un store en panne = %v, veut l'erreur du store", err)
+	}
+}
+
+// Seules les sessions expirées à l'heure de l'horloge du Manager partent.
+func TestManager_PurgeExpired(t *testing.T) {
+	m, store, now := testManager(t)
+	ctx := context.Background()
+	for _, s := range []Session{
+		{ID: "morte", TokenHash: "h1", ExpiresAt: now.Add(-time.Minute)},
+		{ID: "vivante", TokenHash: "h2", ExpiresAt: now.Add(time.Hour)},
+	} {
+		if err := store.CreateSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := m.PurgeExpired(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeExpired = %d, %v ; veut 1, nil", n, err)
+	}
+	if _, ok, _ := store.SessionByTokenHash(ctx, "h1"); ok {
+		t.Error("la session expirée est toujours là")
+	}
+	if _, ok, _ := store.SessionByTokenHash(ctx, "h2"); !ok {
+		t.Error("la session valide a été retirée")
+	}
+}
+
+func TestHashToken(t *testing.T) {
+	h := HashToken("secret-token")
+	if h != HashToken("secret-token") {
+		t.Error("HashToken n'est pas déterministe")
+	}
+	if h == HashToken("secret-token2") {
+		t.Error("HashToken ne dépend pas de l'entrée")
+	}
+	if len(h) != 64 || strings.Trim(h, "0123456789abcdef") != "" {
+		t.Errorf("HashToken = %q, veut 64 caractères hexadécimaux", h)
+	}
+	if strings.Contains(h, "secret-token") {
+		t.Error("le hash contient le jeton en clair")
+	}
+}
+
+func TestRandomToken_Distinct(t *testing.T) {
+	a, err := RandomToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RandomToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == "" || a == b {
+		t.Errorf("RandomToken = %q puis %q : deux jetons doivent différer", a, b)
+	}
+}

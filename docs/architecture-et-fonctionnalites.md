@@ -123,7 +123,7 @@ jetables.
 | `internal/mail` | Relève, tri, réponses attendues, paiements, brouillons | `Store` : fake, Mongo |
 | `internal/imap` | Client IMAP4rev1 minimal (EXAMINE, FETCH en PEEK, LIST, APPEND) | — |
 | `internal/calendar` | Agendas ICS en lecture seule (RFC 5545, récurrences, fuseaux), adresses chiffrées, événements gardés en mémoire, visibles du seul propriétaire | `http.Client` (GET https) ; configuration `~/.jarvis/calendar.json` |
-| `internal/changes` | Journal des modifications, changeset, commit et conflits par champ | journal et changeset : fake, Mongo |
+| `internal/changes` | Journal des modifications, changeset, commit et conflits par champ | journal et changeset : fake, Mongo (contrat partagé) |
 | `internal/tenancy` | Portée (environnement, user, session, rôle) transportée par le contexte | — |
 | `internal/logging` | Journal structuré (log/slog) : attributs job, ticket, env, user tirés du contexte, sortie texte ou JSON (QUA-09) | `tenancy` |
 | `internal/accounts` | Users, environnements, appartenances, sessions | `Store` : fake, Mongo |
@@ -144,7 +144,7 @@ jetables.
 | Paquet | Rôle | Ports / implémentations |
 |--------|------|-------------------------|
 | `internal/agent` | Boucle d'agent local (outils de lecture/écriture confinés, analyse, développement, relecture) | `Model` : HTTP llama.cpp |
-| `internal/agents` | Définitions des agents et prompts modifiables (onglet Agents), historique | `Store` : fake, Mongo |
+| `internal/agents` | Définitions des agents et prompts modifiables (onglet Agents), historique | `Store` : fake, Mongo (contrat partagé) |
 | `internal/claudecode` | Claude Code en CLI : analyste, développeur, relecteur, assistant ; lecture du flux | `CLI` |
 | `internal/assistant` | Conversations, outils de Jarvis, mode validation, consignes planifiées, pièces jointes | stores : fake, Mongo ; `Runner` |
 | `internal/assistantlocal` | Assistant avec un modèle local (outils en mémoire, rien ne sort) | `Runner` |

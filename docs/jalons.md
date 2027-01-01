@@ -5054,6 +5054,54 @@ décisions : `docs/plan-multi-environnement.md`.
   - **Reste à migrer** (en les ajoutant à `slogMigrated`) : les
     `wire_*.go`, assistant, dbsync, watch, sysmon, mail, backup…
 
+- **Ticket « Audit 20 — Contrats partagés pour `agents` et `changes`, mutation des tests non vus rouges, couverture avec intégration [QUA-10, QUA-04, QUA-08] » : fait.**
+  - **Contrats partagés (QUA-10)** : `agents.storeContract` (aller-retour
+    du prompt et de l'historique, remplacement, un agent n'en touche pas
+    un autre, ordre de l'historique), `changes.journalContract` (tous les
+    champs d'une `Op`, plus récent d'abord, cloisonnement, filtres
+    entité/user/session, limite, **rien sans environnement**) et
+    `changes.changesetContract` (tri par `At`, origine `By`/`Ref`/`Hold`
+    relue, `Drop` filtré par la portée, `DropAll` limité à (env, user)).
+    Joués sur les fakes et, sous `integration`, sur Mongo ; ils remplacent
+    `TestMongoStore_SaveThenList`, `TestMongoJournal` et
+    `TestMongoChangesetStore_Origin`. Identifiants et environnements
+    préfixés par un horodatage, nettoyés en fin de test (collections de
+    test partagées) ; dates à la seconde comparées par `Equal`, aucun ordre
+    à instant égal, historique vide comparé par sa longueur.
+  - **Divergence corrigée** : `FakeJournal.List` sans `Env` rendait tout le
+    journal (via `Query.Matches`), `MongoJournal` rien. Vu rouge par le
+    contrat, la fake rend désormais une liste vide (aucun appelant n'omet
+    `Env`). Écarts laissés hors contrat : ordre à instant égal, identifiant
+    d'opération en double (Mongo refuse, la fake accepte).
+  - **Mutations (QUA-04)**, chacune jouée puis rétablie (`git diff` vide
+    sur le code de production concerné) :
+
+    | Jalon | Test | Mutation | Résultat |
+    |---|---|---|---|
+    | 30 | `tickets.TestManager_StartDeploymentFromAccepted` | garde `Deployer == nil` retirée de `StartDeployment` | vu rouge |
+    | 31 | `agents.TestFakeStore_Contract` (nouveau) | `FakeStore.Save` perd l'historique | vu rouge |
+    | 31 | `agents.TestMongoStore_Contract` | `MongoStore` ne copie/relit plus `History` | non joué (`MONGO_URI` absent) → REC-22 |
+    | 32 | `notes.TestMongoStore_Contract` | état d'une tâche toujours `false` | non joué (`MONGO_URI` absent) → REC-22 |
+    | 34 | `TestSidebar_ToggleTask` | `handleSidebarToggle` n'appelle plus `ToggleTask` | vu rouge (« task not done ») |
+    | 34 | `TestSidebar_FragmentAndLayout` | `hx-get="/sidebar"` retiré de `layout.templ` (+ `templ generate`) | vu rouge (« user pages do not load the sidebar ») |
+    | 55 | `assistant.TestFakeStore_Contract` | `Finish` laisse `Running` à vrai | vu rouge |
+    | 55 | `assistant.TestToolbox_TaskLifecycle` | `create_task` ignore l'email lié | vu rouge |
+    | 55 | `assistant.TestService_StartAnswersAndKeepsSteps` | `Finish` non appelé par le service | vu rouge |
+
+    Aucune mutation n'est restée verte. Les contrats des fakes de
+    `changes` ont aussi été vus rouges (`Drop` sans filtre sur le user).
+  - **Couverture (QUA-08)** : cible `make cover-integration` (norme
+    `TestMakefile_HasCoverIntegrationTarget`) ; tests unitaires
+    `accounts` (55,9 % → 59,3 % ; le reste est le `MongoStore`) et
+    `trading` (44,8 % → 62,9 % ; refus sans portée du `MongoStore` sans
+    base, clés par environnement), chacun vu rouge par une mutation.
+    Mesure avec `-tags=integration` sans `MONGO_URI` (2027-01-01) :
+    `formats` 81,8 % (LibreOffice présent), `dbsync` 51,2 % (Mongo sauté).
+    `cmd/jarvis-launcher` reste à 0 % (orchestration ; logique dans
+    `internal/launcher`).
+  - **Reste à valider** : REC-22 (contrats et mutations Mongo, couverture
+    complète sur la machine qui a les secrets).
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

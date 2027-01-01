@@ -116,3 +116,27 @@ func TestGoMod_AnalysisToolsStayOutOfModule(t *testing.T) {
 		}
 	}
 }
+
+// La couverture se mesure aussi avec les tests d'intégration, sur la
+// machine qui a les secrets (audit QUA-08).
+func TestMakefile_HasCoverIntegrationTarget(t *testing.T) {
+	const name = "cover-integration"
+	targets := readMakefile(t)
+	recipe, ok := targets[name]
+	if !ok {
+		t.Fatalf("ajoute la cible `%s` au Makefile : `go test -tags=integration -coverprofile=coverage-integration.out ./...` puis `go tool cover -func=coverage-integration.out` (audit QUA-08)", name)
+	}
+	phony := false
+	for _, p := range targets[".PHONY"] {
+		phony = phony || p == name
+	}
+	if !phony {
+		t.Errorf("la cible `%s` doit figurer dans .PHONY", name)
+	}
+	joined := strings.Join(recipe, "\n")
+	for _, want := range []string{"go test", "-tags=integration", "-coverprofile=", "./...", "go tool cover -func"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("la recette de `%s` doit contenir %q (mesure de la couverture avec les tests d'intégration, audit QUA-08) ; recette : %q", name, want, recipe)
+		}
+	}
+}

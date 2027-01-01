@@ -1,4 +1,4 @@
-.PHONY: test test-integration build build-app build-launcher package-app signing-identity templ fmt vet vuln lint run-app
+.PHONY: test test-integration cover-integration build build-app build-launcher package-app signing-identity templ fmt vet vuln lint run-app
 
 test:
 	go test ./...
@@ -6,6 +6,14 @@ test:
 # Nécessite pdftotext/pdftoppm (poppler-utils) sur le PATH.
 test-integration:
 	go test ./... -tags=integration
+
+# Couverture avec les tests d'intégration (audit QUA-08) : à lancer sur
+# la machine qui a les secrets (MONGO_URI, poppler, LibreOffice…) ; sans
+# eux, les tests concernés sont sautés et la mesure vaut la couverture
+# unitaire.
+cover-integration:
+	go test -tags=integration -coverprofile=coverage-integration.out ./...
+	go tool cover -func=coverage-integration.out | tail -n 1
 
 build:
 	go build -o bin/jarvis ./cmd/jarvis
