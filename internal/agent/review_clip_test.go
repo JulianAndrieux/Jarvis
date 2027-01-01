@@ -37,6 +37,21 @@ func TestReviewer_ReportsClippedDiff(t *testing.T) {
 	if !res.DiffClipped || !strings.Contains(model.calls[0][1].Content, "ATTENTION") {
 		t.Errorf("oversized diff: res = %+v", res)
 	}
+	if strings.Contains(user, "Fichiers générés") {
+		t.Error("generated files announced without any")
+	}
+	// Ticket « Sécu relecture-auto-exclusion-templ-go-par-so » : les fichiers
+	// retirés du diff sont nommés.
+	req.GeneratedFiles = []string{"cmd/t/p_templ.go"}
+	model = verdict()
+	if _, err := (&Reviewer{Model: model}).Review(context.Background(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if user := model.calls[0][1].Content; !strings.Contains(user, "Fichiers générés") || !strings.Contains(user, "cmd/t/p_templ.go") {
+		t.Errorf("generated files not listed:\n%s", user)
+	}
+	req.GeneratedFiles = nil
+
 	req.Diff, req.DiffClipped = "+x", true
 	if res, _ = (&Reviewer{Model: verdict()}).Review(context.Background(), req, nil); !res.DiffClipped {
 		t.Error("clipped by the Manager: not reported")

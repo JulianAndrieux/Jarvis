@@ -186,6 +186,11 @@ func (r Reviewer) Review(ctx context.Context, req tickets.ReviewRequest, onStep 
 	if len(req.SensitiveFiles) > 0 {
 		b.WriteString("\nFichiers sensibles (déploiement, bac à sable, accès web, Claude) — relis chacun EN ENTIER, dans le diff ou dans ce dossier :\n" + strings.Join(req.SensitiveFiles, "\n") + "\n")
 	}
+	// Ticket « Sécu relecture-auto-exclusion-templ-go-par-so » : ce qui a
+	// été retiré du diff est nommé, rien ne disparaît en silence.
+	if len(req.GeneratedFiles) > 0 {
+		b.WriteString("\nFichiers générés par templ, retirés du diff (vérifiés identiques à la sortie de templ generate ; leur .templ est dans le diff) :\n" + strings.Join(req.GeneratedFiles, "\n") + "\n")
+	}
 	if clipped {
 		b.WriteString("\nATTENTION : le diff ci-dessous est tronqué ; les fichiers listés qui n'y figurent pas sont à lire dans ce dossier. Ce diff ne partira pas en service sans validation humaine.\n")
 	}

@@ -36,6 +36,24 @@ func TestReviewer_PromptListsFilesAndFlagsClip(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu relecture-auto-exclusion-templ-go-par-so » : le relecteur
+// sait quels fichiers ont été retirés du diff.
+func TestReviewer_PromptListsGeneratedFiles(t *testing.T) {
+	b, _ := json.Marshal(map[string]any{"approved": true, "summary": "ok", "issues": []any{}})
+	r := &fakeRunner{res: Result{Structured: b}}
+	if _, err := (Reviewer{Runner: r}).Review(context.Background(), tickets.ReviewRequest{Diff: "+x", GeneratedFiles: []string{"cmd/t/p_templ.go"}}, func(tickets.AgentStep) {}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Fichiers générés", "cmd/t/p_templ.go"} {
+		if !strings.Contains(r.got.Prompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if _, err := (Reviewer{Runner: r}).Review(context.Background(), tickets.ReviewRequest{Diff: "+x"}, func(tickets.AgentStep) {}); err != nil || strings.Contains(r.got.Prompt, "Fichiers générés") {
+		t.Errorf("no generated file: %v\n%s", err, r.got.Prompt)
+	}
+}
+
 func TestFileList_Bounded(t *testing.T) {
 	var files []string
 	for i := 0; i < maxListedFiles+5; i++ {

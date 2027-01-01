@@ -95,8 +95,10 @@ const MaxReviewDiff = 150_000
 // les fichiers sensibles qu'il ne montre pas en entier (ticket « Sécu
 // relecture-auto-diff-tronque-fichiers-sen »). paths : la liste complète
 // des fichiers touchés, qui compte aussi ceux absents des en-têtes.
-func ReviewDiff(diff string, paths []string) (given string, clipped bool, unseen []string) {
-	full := OrderForReview(withoutGenerated(diff))
+// generated : les fichiers prouvés générés (Manager.generatedFiles), seuls
+// retirés.
+func ReviewDiff(diff string, paths, generated []string) (given string, clipped bool, unseen []string) {
+	full := OrderForReview(withoutGenerated(diff, generated))
 	given = clip(full, MaxReviewDiff)
 	clipped = given != full
 	shown := ChangedFiles(given)
@@ -126,7 +128,10 @@ func sensitiveOf(diff string, paths []string) []string {
 // OrderForReview remet les sections d'un diff git dans l'ordre de relecture
 // avant la coupure (ticket « Sécu fichiers-sensibles-masques-par-diff-
 // tronque ») : fichiers sensibles d'abord, puis fichiers ordinaires, puis
-// fichiers générés (_templ.go), les plus gros, qui sautent les premiers.
+// fichiers générés, les plus gros, qui sautent les premiers. Générés :
+// fichier *_templ.go non sensible, même chemin côté a/ et b/ ; un dossier
+// nommé x_templ.go/ n'en est jamais un (ticket « Sécu relecture-auto-
+// exclusion-templ-go-par-so »).
 // Chaque section est reproduite telle quelle ; le préambule éventuel reste
 // en tête ; un texte sans en-tête « diff --git » est rendu inchangé.
 func OrderForReview(diff string) string {
@@ -145,7 +150,7 @@ func OrderForReview(diff string) string {
 			switch {
 			case IsSensitivePath(p):
 				group = 0
-			case strings.Contains(line, "_templ.go"):
+			case isGeneratedHeader(strings.TrimSuffix(line, "\n"), IsTemplGeneratedPath):
 				group = 2
 			default:
 				group = 1

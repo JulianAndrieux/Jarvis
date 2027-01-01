@@ -1,0 +1,94 @@
+package tickets
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+)
+
+// Fichiers générés par templ, retirés du diff relu (ticket « Sécu
+// relecture-auto-exclusion-templ-go-par-so »). Avant, toute section dont
+// l'en-tête contenait « _templ.go » disparaissait : un dossier
+// internal/foo_templ.go/ ou un x_templ.go écrit à la main, compilés comme
+// le reste, échappaient au seul contrôle du pilote automatique. Désormais
+// un fichier n'est retiré que si le vérificateur prouve qu'il est la sortie
+// exacte de templ generate ; sans preuve, il reste sous les yeux du
+// relecteur (refus par défaut).
+
+// TemplFreshness : facultative sur un Verifier (workspace.Checker en
+// production). FreshTempl rend, parmi paths, ceux qui sont identiques
+// octet pour octet à ce que produit une nouvelle exécution de templ
+// generate dans dir, à côté d'un .templ frère, sans lien symbolique.
+type TemplFreshness interface {
+	FreshTempl(ctx context.Context, dir string, paths []string) ([]string, error)
+}
+
+// IsTemplGeneratedPath : p peut être un fichier généré par templ — nom de
+// fichier (pas de dossier) en *_templ.go, chemin relatif et propre, non
+// sensible. Ce n'est qu'un candidat : seul FreshTempl prouve.
+func IsTemplGeneratedPath(p string) bool {
+	base := path.Base(p)
+	if !strings.HasSuffix(base, "_templ.go") || base == "_templ.go" {
+		return false
+	}
+	if p != path.Clean(p) || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") {
+		return false
+	}
+	return !IsSensitivePath(p)
+}
+
+// templCandidates : les chemins de paths qui peuvent être générés, sans
+// doublon, dans l'ordre.
+func templCandidates(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if IsTemplGeneratedPath(p) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// generatedFiles : les fichiers de paths que la relecture peut ne pas
+// montrer — candidats prouvés par le vérificateur. nil sans candidat, sans
+// TemplFreshness ou en cas d'erreur : rien n'est alors retiré.
+func (m *Manager) generatedFiles(ctx context.Context, dir string, paths []string) []string {
+	cands := templCandidates(paths)
+	if len(cands) == 0 {
+		return nil
+	}
+	tf, ok := m.Verifier.(TemplFreshness)
+	if !ok {
+		return nil
+	}
+	fresh, err := tf.FreshTempl(ctx, dir, cands)
+	if err != nil {
+		m.logErr(ctx, "", "tickets: fichiers templ non vérifiés, tous relus", err)
+		return nil
+	}
+	var out []string
+	for _, p := range cands {
+		if slices.Contains(fresh, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// isGeneratedHeader : line est exactement « diff --git a/P b/P » avec
+// generated(P). Un renommage (a/ ≠ b/) ou un en-tête ambigu n'est jamais
+// considéré comme généré.
+func isGeneratedHeader(line string, generated func(string) bool) bool {
+	rest, ok := strings.CutPrefix(line, "diff --git a/")
+	if !ok || len(rest)%2 == 0 {
+		return false
+	}
+	// rest = P + " b/" + P : longueur 2·len(P) + 3.
+	n := (len(rest) - 3) / 2
+	if n <= 0 || rest[n:n+3] != " b/" {
+		return false
+	}
+	p := rest[:n]
+	return rest[n+3:] == p && generated(p)
+}

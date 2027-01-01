@@ -16,13 +16,13 @@ func TestReviewDiff_OrderClipAndUnseen(t *testing.T) {
 	huge := strings.Repeat("+x\n", MaxReviewDiff/3+10)
 
 	small := section("cmd/x.go", "+x\n") + section("internal/sandbox/p.go", "+s\n")
-	given, clipped, unseen := ReviewDiff(small, nil)
+	given, clipped, unseen := ReviewDiff(small, nil, nil)
 	if !strings.HasPrefix(given, "diff --git a/internal/sandbox/") || clipped || len(unseen) != 0 {
 		t.Errorf("small: prefix %q, clipped %v, unseen %v", given[:40], clipped, unseen)
 	}
 
 	d := section("cmd/jarvisapp/a_data.go", huge) + section("internal/sandbox/p.go", "+s\n")
-	given, clipped, unseen = ReviewDiff(d, nil)
+	given, clipped, unseen = ReviewDiff(d, nil, nil)
 	if !clipped || len(unseen) != 0 || !strings.HasPrefix(given, "diff --git a/internal/sandbox/") {
 		t.Errorf("big ordinary: clipped %v, unseen %v", clipped, unseen)
 	}
@@ -31,18 +31,23 @@ func TestReviewDiff_OrderClipAndUnseen(t *testing.T) {
 	}
 
 	d = section("internal/sandbox/a.go", huge) + section("scripts/deploy.sh", "+d\n")
-	_, clipped, unseen = ReviewDiff(d, nil)
+	_, clipped, unseen = ReviewDiff(d, nil, nil)
 	if want := []string{"internal/sandbox/a.go", "scripts/deploy.sh"}; !clipped || !reflect.DeepEqual(unseen, want) {
 		t.Errorf("big sensitive: clipped %v, unseen %v, want %v", clipped, unseen, want)
 	}
 
 	d = section("internal/sandbox/x_templ.go", "+s\n") + section("cmd/jarvisapp/templates/y_templ.go", "+g\n")
-	given, _, unseen = ReviewDiff(d, nil)
+	given, _, unseen = ReviewDiff(d, nil, []string{"internal/sandbox/x_templ.go", "cmd/jarvisapp/templates/y_templ.go"})
 	if !strings.Contains(given, "internal/sandbox/x_templ.go") || strings.Contains(given, "y_templ.go") || len(unseen) != 0 {
 		t.Errorf("generated: given %q, unseen %v", given, unseen)
 	}
+	// Sans preuve (ticket « Sécu relecture-auto-exclusion-templ-go-par-so ») :
+	// rien n'est retiré.
+	if given, _, _ = ReviewDiff(d, nil, nil); !strings.Contains(given, "y_templ.go") {
+		t.Errorf("unproven generated file removed: %q", given)
+	}
 
-	_, _, unseen = ReviewDiff(section("a.go", "+a\n"), []string{"a.go", "internal/safecmd/z.go"})
+	_, _, unseen = ReviewDiff(section("a.go", "+a\n"), []string{"a.go", "internal/safecmd/z.go"}, nil)
 	if !reflect.DeepEqual(unseen, []string{"internal/safecmd/z.go"}) {
 		t.Errorf("path outside the diff: unseen %v", unseen)
 	}

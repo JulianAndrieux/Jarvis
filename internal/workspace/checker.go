@@ -38,6 +38,9 @@ type Checker struct {
 	// le code d'un ticket n'écrit pas dans le cache qui compile le binaire
 	// de production.
 	GoCache string
+	// TemplGenerate remplace `templ generate ./...` dans FreshTempl (tests) ;
+	// nil en production : la vraie commande, dans le bac à sable.
+	TemplGenerate func(ctx context.Context, dir string) (string, bool)
 }
 
 var (

@@ -5454,6 +5454,37 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestReviewDiff_OrderClipAndUnseen`, `TestMultiReviewer_MergesCoverage` ;
     `TestReviewer_PromptListsFilesAndFlagsClip` (claudecode),
     `TestReviewer_ReportsClippedDiff` (agent).
+- **Ticket « Sécu relecture-auto-exclusion-templ-go-par-so — seuls les `_templ.go` prouvés générés quittent le diff relu [haute] » : fait.**
+  - **Faille** : `withoutGenerated` retirait toute section dont l'en-tête
+    contenait « _templ.go ». Un dossier `internal/foo_templ.go/`, ou un
+    `x_templ.go` écrit à la main, compilé et exécuté comme le reste,
+    échappait au relecteur automatique — seul contrôle avant déploiement et
+    push en pilote automatique. `OrderForReview` les mettait aussi en
+    dernier, coupés en premier.
+  - **Correctif** : décision sur `ChangedPaths`. Candidat
+    (`IsTemplGeneratedPath`) : nom de fichier en `*_templ.go`, chemin
+    propre et relatif, non sensible — jamais un dossier. Preuve
+    (`tickets.TemplFreshness`, `workspace.Checker.FreshTempl`) : fichier et
+    `.templ` frère ordinaires (ni lien, ni dossier en lien sur le trajet),
+    contenu identique octet pour octet à une nouvelle exécution de `templ
+    generate ./...` (bac à sable). Après la génération, tous les
+    `_templ.go` de la copie retrouvent leur contenu et ceux créés sont
+    supprimés : le commit reste le diff relu. Seule une section
+    `diff --git a/P b/P` prouvée est retirée (jamais un renommage).
+    `ReviewRequest.GeneratedFiles` nomme les fichiers retirés dans le
+    prompt des deux relecteurs, et un événement du fil les liste.
+  - **Refus par défaut** : sans `templ`, génération en échec, ou
+    vérificateur sans `TemplFreshness`, rien n'est retiré — le diff relu
+    grossit et peut, coupé, attendre un clic.
+  - **Limites** : la fiche humaine met encore en dernier un fichier
+    `x_templ.go` non prouvé (jamais un dossier) ; la règle TDD
+    (`untestedGoChange`) ignore toujours les `_templ.go`.
+  - Tests : `TestManager_AutopilotReviewerSeesTemplNamedCode` (faille
+    reproduite), `TestWithoutGenerated_OnlyProvenFiles`,
+    `TestIsTemplGeneratedPath`, `TestOrderForReview_TemplDirectoryIsOrdinary`,
+    `TestManager_GeneratedFiles` ; `TestChecker_FreshTempl_*` (workspace) ;
+    `TestReviewer_PromptListsGeneratedFiles` (claudecode),
+    `TestReviewer_ReportsClippedDiff` (agent).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

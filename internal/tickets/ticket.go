@@ -508,6 +508,10 @@ type ReviewRequest struct {
 	SensitiveFiles []string
 	// DiffClipped : Diff a été coupé par le Manager (MaxReviewDiff).
 	DiffClipped bool
+	// GeneratedFiles : fichiers retirés du diff, prouvés identiques à la
+	// sortie de templ generate (TemplFreshness) ; jamais un dossier ni un
+	// sensible (ticket « Sécu relecture-auto-exclusion-templ-go-par-so »).
+	GeneratedFiles []string
 }
 
 // ReviewIssue : une remarque du relecteur. Severity : "bloquant",

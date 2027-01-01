@@ -129,7 +129,7 @@ func TestFormatReview(t *testing.T) {
 // lui sont montrés.
 func TestReview_DiffWithoutGeneratedFiles(t *testing.T) {
 	diff := "diff --git a/p.templ b/p.templ\n--- a/p.templ\n+++ b/p.templ\n+<div>\ndiff --git a/p_templ.go b/p_templ.go\n--- a/p_templ.go\n+++ b/p_templ.go\n+templ_7745c5c3_Err = x\ndiff --git a/q.go b/q.go\n+++ b/q.go\n+x := 1\n"
-	got := withoutGenerated(diff)
+	got := withoutGenerated(diff, []string{"p_templ.go"})
 	if strings.Contains(got, "templ_7745") || !strings.Contains(got, "+<div>") || !strings.Contains(got, "+x := 1") {
 		t.Errorf("withoutGenerated =\n%s", got)
 	}

@@ -1431,13 +1431,21 @@ func incompleteReviewText(r ReviewResult) string {
 // entier (ticket « Sécu relecture-auto-diff-tronque-fichiers-sen »).
 func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, diff string, paths []string, done, max int) (res ReviewResult, sendBack bool, limit *usagelimit.Error) {
 	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture du diff"})
-	given, clipped, unseen := ReviewDiff(diff, paths)
+	// Ticket « Sécu relecture-auto-exclusion-templ-go-par-so » : seuls les
+	// _templ.go prouvés identiques à templ generate quittent le diff, et le
+	// relecteur en reçoit la liste.
+	generated := m.generatedFiles(ctx, dir, paths)
+	given, clipped, unseen := ReviewDiff(diff, paths, generated)
+	if len(generated) > 0 {
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture sans les fichiers générés par templ (identiques à templ generate) : " + strings.Join(generated, ", ")})
+	}
 	if clipped {
 		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: fmt.Sprintf("Relecture d'un diff tronqué (%d caractères) : il ne pourra pas partir en service sans ta validation", MaxReviewDiff)})
 	}
 	res, err := reviewer.Review(ctx, ReviewRequest{
 		Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, Plan: t.Plan, Diff: given, Dir: dir,
 		ChangedFiles: paths, SensitiveFiles: sensitiveOf(OrderForReview(diff), paths), DiffClipped: clipped,
+		GeneratedFiles: generated,
 	}, func(s AgentStep) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: "Relecture : " + s.Summary, Detail: clip(s.Detail, m.detailChars())})
 	})
@@ -1463,18 +1471,23 @@ func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, 
 	return res, false, nil
 }
 
-// withoutGenerated : le diff sans les fichiers générés (_templ.go) — vu
-// en réel, ils noyaient le vrai changement dans ce que lisait le
-// relecteur.
-func withoutGenerated(diff string) string {
+// withoutGenerated : le diff sans les fichiers générés — vu en réel, ils
+// noyaient le vrai changement dans ce que lisait le relecteur. Seules les
+// sections « diff --git a/P b/P » dont P est dans generated (prouvé par
+// TemplFreshness) et reste un candidat (IsTemplGeneratedPath : ni dossier,
+// ni sensible) sont retirées — ticket « Sécu relecture-auto-exclusion-
+// templ-go-par-so » : avant, la simple présence de « _templ.go » dans
+// l'en-tête suffisait.
+func withoutGenerated(diff string, generated []string) string {
+	if len(generated) == 0 {
+		return diff
+	}
+	proven := func(p string) bool { return slices.Contains(generated, p) && IsTemplGeneratedPath(p) }
 	var b strings.Builder
 	skip := false
 	for _, line := range strings.SplitAfter(diff, "\n") {
-		if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
-			// Une section sensible n'est jamais retirée au relecteur (ticket
-			// « Sécu relecture-auto-diff-tronque-fichiers-sen »).
-			p, _ := diffHeaderPath(strings.TrimSuffix(line, "\n"))
-			skip = strings.Contains(rest, "_templ.go") && !IsSensitivePath(p)
+		if strings.HasPrefix(line, "diff --git ") {
+			skip = isGeneratedHeader(strings.TrimSuffix(line, "\n"), proven)
 		}
 		if !skip {
 			b.WriteString(line)
