@@ -5618,6 +5618,38 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestDeploy_RefusesCgo` (deploy) ; `TestCgoFiles`,
     `TestIsNonGoSourcePath`, `TestManager_CgoIsSentBackThenFails`
     (tickets) ; `TestChecker_TestsRunWithCgoDisabled` (workspace).
+- **Ticket « Sécu relecture-templ-fraicheur-dossier-ignore — un _templ.go n'est « généré » que si templ l'a recréé [haute] » : fait.**
+  - **Faille** : `FreshTempl` tenait pour frais tout candidat dont le
+    contenu après `templ generate ./...` égalait celui d'avant. Or templ
+    saute, comme l'outil go, les dossiers `.x`, `_x`, `vendor`,
+    `node_modules` (et `testdata`) : un `internal/_x/x_templ.go` à
+    `func init()` malveillant, à côté d'un `x.templ` anodin versionné, n'était
+    jamais réécrit, donc « prouvé » généré, retiré du diff relu et présenté
+    comme « vérifié identique » ; un `import _ ".../internal/_x"` le faisait
+    compiler en production. Même effet pour tout fichier que la génération
+    ne touche pas (mode paresseux, échec partiel à code 0).
+  - **Correctif** :
+    1. preuve positive : après la photo et avant la génération, chaque
+       candidat est supprimé de la copie ; seul est frais un candidat
+       recréé par la génération, fichier ordinaire identique octet pour
+       octet à l'original ;
+    2. remise en état garantie : `restoreTempl` puis `restoreCandidates`
+       (indépendante de la photo) remettent contenu et droits (`Chmod`) de
+       chaque candidat, y compris si la suppression ou la génération échoue,
+       ou si un lien a pris sa place ;
+    3. défense en profondeur : `tickets.IsTemplGeneratedPath` et
+       `workspace.templCandidate` refusent tout chemin dont un élément
+       commence par « . » ou « _ », ou vaut `vendor`, `node_modules` ou
+       `testdata` (`templSkippedByTool` / `templSkippedPath`, même règle).
+  - **Limites** : un `_templ.go` légitime sous `_x/`, `testdata/` ou
+    `vendor/` reste relu (voulu). Si templ ne régénère qu'une partie des
+    fichiers, les autres restent relus (refus par défaut).
+  - Tests : `TestChecker_FreshTempl_UntouchedCandidateNotFresh` (la faille
+    elle-même), `TestChecker_FreshTempl_SkippedDirectoryNotFresh`,
+    `TestChecker_FreshTempl_CandidateRemovedDuringGenerate`,
+    `TestChecker_FreshTempl_RestoresCandidatesOnFailure`,
+    `TestTemplCandidate_RefusesSkippedDirectories` (workspace) ;
+    `TestIsTemplGeneratedPath`, `TestManager_GeneratedFiles` (tickets).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

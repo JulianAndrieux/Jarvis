@@ -28,6 +28,16 @@ func TestIsTemplGeneratedPath(t *testing.T) {
 		"page.templ":                            false,
 		"page_templ.go.bak":                     false,
 		"":                                      false,
+		// Ticket « Sécu relecture-templ-fraicheur-dossier-ignore » : dossiers
+		// que templ generate saute, compilés sur import explicite.
+		"internal/_x/x_templ.go":    false,
+		"_x/x_templ.go":             false,
+		"a/.h/x_templ.go":           false,
+		".h/x_templ.go":             false,
+		"vendor/m/x_templ.go":       false,
+		"a/node_modules/x_templ.go": false,
+		"a/testdata/x_templ.go":     false,
+		"a/_x_templ.go":             false,
 	}
 	for p, want := range cases {
 		if got := IsTemplGeneratedPath(p); got != want {
@@ -126,6 +136,14 @@ func TestManager_GeneratedFiles(t *testing.T) {
 	m.Verifier = &fakeVerifier{results: []bool{true}}
 	if got := m.generatedFiles(ctx, "/dir", paths); got != nil {
 		t.Errorf("without TemplFreshness: %v", got)
+	}
+
+	// Ticket « Sécu relecture-templ-fraicheur-dossier-ignore » : un dossier
+	// « _x » que templ saute n'a jamais de candidat.
+	v3 := &freshVerifier{fakeVerifier: fakeVerifier{results: []bool{true}}, fresh: []string{"internal/_x/x_templ.go"}}
+	m.Verifier = v3
+	if got := m.generatedFiles(ctx, "/dir", []string{"internal/_x/x.templ", "internal/_x/x_templ.go"}); got != nil || len(v3.got) != 0 {
+		t.Errorf("skipped directory: %v, calls %v", got, v3.got)
 	}
 }
 

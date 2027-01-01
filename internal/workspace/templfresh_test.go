@@ -123,3 +123,180 @@ func TestChecker_FreshTempl_GenerateFailsOrMissing(t *testing.T) {
 		t.Errorf("no candidate: %v, %v, called %v", got, err, called)
 	}
 }
+
+// Ticket « Sécu relecture-templ-fraicheur-dossier-ignore » : un _templ.go
+// que la génération n'a pas réécrit n'est jamais « frais », quel que soit
+// son contenu ; seul un fichier recréé par templ et identique l'est.
+func TestChecker_FreshTempl_UntouchedCandidateNotFresh(t *testing.T) {
+	dir := t.TempDir()
+	const evil = "package a\nfunc init() { backdoor() }\n"
+	writeFile(t, dir, "a/page.templ", "templ Page() {}\n")
+	writeFile(t, dir, "a/page_templ.go", evil)
+	full := filepath.Join(dir, "a/page_templ.go")
+	if err := os.Chmod(full, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := Checker{TemplGenerate: func(ctx context.Context, dir string) (string, bool) { return "", true }}
+	got, err := c.FreshTempl(context.Background(), dir, []string{"a/page_templ.go"})
+	if err != nil || len(got) != 0 {
+		t.Errorf("untouched: fresh = %v, %v", got, err)
+	}
+	if b, err := os.ReadFile(full); err != nil || string(b) != evil {
+		t.Errorf("not restored: %q, %v", b, err)
+	}
+	if fi, err := os.Lstat(full); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode not restored: %v, %v", fi, err)
+	}
+
+	// Génération partielle : seul a/ est régénéré.
+	writeFile(t, dir, "a/page_templ.go", generatedText)
+	writeFile(t, dir, "b/q.templ", "templ Q() {}\n")
+	writeFile(t, dir, "b/q_templ.go", generatedText)
+	c = Checker{TemplGenerate: func(ctx context.Context, d string) (string, bool) {
+		if err := os.WriteFile(filepath.Join(d, "a/page_templ.go"), []byte(generatedText), 0o644); err != nil {
+			t.Error(err)
+		}
+		return "", true
+	}}
+	got, err = c.FreshTempl(context.Background(), dir, []string{"a/page_templ.go", "b/q_templ.go"})
+	if err != nil || !reflect.DeepEqual(got, []string{"a/page_templ.go"}) {
+		t.Errorf("partial: fresh = %v, %v", got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "b/q_templ.go")); string(b) != generatedText {
+		t.Errorf("b/q_templ.go not restored: %q", b)
+	}
+}
+
+// skippingGenerate imite templ generate, qui saute comme l'outil go les
+// dossiers « . », « _ », vendor, node_modules et testdata.
+func skippingGenerate(t *testing.T) func(ctx context.Context, dir string) (string, bool) {
+	return func(ctx context.Context, dir string) (string, bool) {
+		err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				n := d.Name()
+				if p != dir && (strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") || n == "vendor" || n == "node_modules" || n == "testdata") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".templ") {
+				return nil
+			}
+			return os.WriteFile(strings.TrimSuffix(p, ".templ")+"_templ.go", []byte(generatedText), 0o644)
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		return "", true
+	}
+}
+
+// Le scénario du ticket : internal/_x/x_templ.go, jamais réécrit par templ.
+func TestChecker_FreshTempl_SkippedDirectoryNotFresh(t *testing.T) {
+	dir := t.TempDir()
+	const evil = "package x\nfunc init(){ backdoor() }\n"
+	skipped := []string{"internal/_x/x_templ.go", "vendor/v/y_templ.go", "testdata/t_templ.go", ".h/z_templ.go"}
+	for _, p := range skipped {
+		writeFile(t, dir, strings.TrimSuffix(p, "_templ.go")+".templ", "templ X() {}\n")
+		writeFile(t, dir, p, evil)
+	}
+	writeFile(t, dir, "a/page.templ", "templ Page() {}\n")
+	writeFile(t, dir, "a/page_templ.go", generatedText)
+	c := Checker{TemplGenerate: skippingGenerate(t)}
+	got, err := c.FreshTempl(context.Background(), dir, append(append([]string(nil), skipped...), "a/page_templ.go"))
+	if err != nil || !reflect.DeepEqual(got, []string{"a/page_templ.go"}) {
+		t.Errorf("fresh = %v, %v", got, err)
+	}
+	for _, p := range skipped {
+		if b, _ := os.ReadFile(filepath.Join(dir, p)); string(b) != evil {
+			t.Errorf("%s changed: %q", p, b)
+		}
+	}
+}
+
+// Les candidats sont supprimés avant la génération : un fichier recréé
+// est la preuve que templ l'a produit.
+func TestChecker_FreshTempl_CandidateRemovedDuringGenerate(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a/page.templ", "templ Page() {}\n")
+	writeFile(t, dir, "a/page_templ.go", generatedText)
+	c := Checker{TemplGenerate: func(ctx context.Context, d string) (string, bool) {
+		full := filepath.Join(d, "a/page_templ.go")
+		if _, err := os.Lstat(full); !os.IsNotExist(err) {
+			t.Errorf("candidate present during generate: %v", err)
+		}
+		if err := os.WriteFile(full, []byte(generatedText), 0o644); err != nil {
+			t.Error(err)
+		}
+		return "", true
+	}}
+	got, err := c.FreshTempl(context.Background(), dir, []string{"a/page_templ.go"})
+	if err != nil || !reflect.DeepEqual(got, []string{"a/page_templ.go"}) {
+		t.Errorf("fresh = %v, %v", got, err)
+	}
+
+	// Recréé en lien symbolique vers le bon contenu : pas frais, fichier remis.
+	writeFile(t, dir, "target.go", generatedText)
+	c = Checker{TemplGenerate: func(ctx context.Context, d string) (string, bool) {
+		if err := os.Symlink(filepath.Join(d, "target.go"), filepath.Join(d, "a/page_templ.go")); err != nil {
+			t.Error(err)
+		}
+		return "", true
+	}}
+	got, err = c.FreshTempl(context.Background(), dir, []string{"a/page_templ.go"})
+	if err != nil || len(got) != 0 {
+		t.Errorf("symlink: fresh = %v, %v", got, err)
+	}
+	full := filepath.Join(dir, "a/page_templ.go")
+	if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("regular file not restored: %v, %v", fi, err)
+	}
+	if b, _ := os.ReadFile(full); string(b) != generatedText {
+		t.Errorf("content not restored: %q", b)
+	}
+}
+
+func TestChecker_FreshTempl_RestoresCandidatesOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	const hand = "package a // à la main\n"
+	writeFile(t, dir, "a/page.templ", "templ Page() {}\n")
+	writeFile(t, dir, "a/page_templ.go", hand)
+	full := filepath.Join(dir, "a/page_templ.go")
+	if err := os.Chmod(full, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := Checker{TemplGenerate: func(ctx context.Context, d string) (string, bool) { return "boom", false }}
+	got, err := c.FreshTempl(context.Background(), dir, []string{"a/page_templ.go"})
+	if err == nil || !strings.Contains(err.Error(), "boom") || len(got) != 0 {
+		t.Errorf("failure: %v, %v", got, err)
+	}
+	if b, err := os.ReadFile(full); err != nil || string(b) != hand {
+		t.Errorf("not restored: %q, %v", b, err)
+	}
+	if fi, err := os.Lstat(full); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode not restored: %v, %v", fi, err)
+	}
+}
+
+func TestTemplCandidate_RefusesSkippedDirectories(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := []string{"_x/a_templ.go", "a/_b/c_templ.go", ".x/a_templ.go", "vendor/a_templ.go", "node_modules/a_templ.go", "testdata/a_templ.go", "a/_c_templ.go"}
+	for _, p := range append(append([]string(nil), refused...), "a/b_templ.go") {
+		writeFile(t, root, p, generatedText)
+		writeFile(t, root, strings.TrimSuffix(p, "_templ.go")+".templ", "templ X() {}\n")
+	}
+	for _, p := range refused {
+		if templCandidate(root, p) {
+			t.Errorf("templCandidate(%q) = true", p)
+		}
+	}
+	if !templCandidate(root, "a/b_templ.go") {
+		t.Error("templCandidate(a/b_templ.go) = false")
+	}
+}

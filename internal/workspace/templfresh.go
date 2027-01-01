@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -26,6 +27,15 @@ import (
 // diff relu montre. templ absent : rien n'est prouvé, sans erreur ; échec
 // de la génération : erreur, rien n'est prouvé.
 //
+// Ticket « Sécu relecture-templ-fraicheur-dossier-ignore » : comparer
+// avant et après ne prouvait rien pour un fichier que templ ne touche pas
+// (dossier _x, .x, vendor, testdata, mode paresseux, échec partiel) : il
+// restait égal à lui-même, quel que soit son contenu. Les candidats sont
+// donc supprimés avant la génération ; seul est frais un candidat recréé
+// par elle, fichier ordinaire identique octet pour octet à l'original.
+// Tout autre reste relu. Les candidats sont toujours remis (contenu,
+// droits), y compris si la suppression ou la génération échoue.
+//
 // FreshTempl ne prouve que la fraîcheur : que le .templ fasse partie du
 // travail relu et commité est vérifié par tickets.generatedFiles (ticket
 // « Sécu relecture-templ-source-ignoree-hors-diff »).
@@ -36,16 +46,22 @@ func (c Checker) FreshTempl(ctx context.Context, dir string, paths []string) ([]
 	}
 	var cands []string
 	before := map[string][]byte{}
+	modes := map[string]fs.FileMode{}
 	for _, p := range paths {
 		if !templCandidate(root, p) {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+		full := filepath.Join(root, filepath.FromSlash(p))
+		fi, err := os.Lstat(full)
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile(full)
 		if err != nil {
 			continue
 		}
 		cands = append(cands, p)
-		before[p] = b
+		before[p], modes[p] = b, fi.Mode().Perm()
 	}
 	if len(cands) == 0 {
 		return nil, nil
@@ -63,17 +79,30 @@ func (c Checker) FreshTempl(ctx context.Context, dir string, paths []string) ([]
 	if err != nil {
 		return nil, err
 	}
+	// Les candidats sont supprimés : seul un fichier que la génération
+	// recrée peut être prouvé frais (leur photo sert à la remise en état).
+	for _, p := range cands {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			rerr := restoreTempl(root, snap)
+			cerr := restoreCandidates(root, cands, before, modes)
+			return nil, errors.Join(err, rerr, cerr)
+		}
+	}
 	out, ok := gen(ctx, root)
 	// Remise en état avant tout verdict, même en cas d'échec.
 	rerr := restoreTempl(root, snap)
+	cerr := restoreCandidates(root, cands, before, modes)
 	if !ok {
 		return nil, fmt.Errorf("templ generate : échec\n%s", c.clip(out))
 	}
-	if rerr != nil {
-		return nil, rerr
+	if err := errors.Join(rerr, cerr); err != nil {
+		return nil, err
 	}
 	var fresh []string
 	for _, p := range cands {
+		// snap.after n'a d'entrée que pour un fichier ordinaire présent
+		// après la génération : le candidat ayant été supprimé avant, c'est
+		// la preuve que templ l'a recréé.
 		if regen, ok := snap.after[p]; ok && bytes.Equal(regen, before[p]) {
 			fresh = append(fresh, p)
 		}
@@ -89,6 +118,9 @@ func templCandidate(root, p string) bool {
 	if !strings.HasSuffix(base, "_templ.go") || base == "_templ.go" || p != path.Clean(p) || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") {
 		return false
 	}
+	if templSkippedPath(p) {
+		return false
+	}
 	src := strings.TrimSuffix(p, "_templ.go") + ".templ"
 	for _, q := range []string{p, src} {
 		full := filepath.Join(root, filepath.FromSlash(q))
@@ -102,6 +134,67 @@ func templCandidate(root, p string) bool {
 		}
 	}
 	return true
+}
+
+// templSkippedPath : un élément de p (dossier ou fichier) que templ
+// generate et les motifs ./... sautent, mais qu'un import explicite fait
+// compiler (« . » ou « _ » en tête, vendor, node_modules, testdata) —
+// ticket « Sécu relecture-templ-fraicheur-dossier-ignore ». Même règle que
+// tickets.templSkippedByTool, à garder alignée. Elle couvre aussi .git et
+// node_modules, que walkTempl saute : un candidat est toujours photographié.
+func templSkippedPath(p string) bool {
+	for _, s := range strings.Split(p, "/") {
+		if strings.HasPrefix(s, ".") || strings.HasPrefix(s, "_") ||
+			s == "vendor" || s == "node_modules" || s == "testdata" {
+			return true
+		}
+	}
+	return false
+}
+
+// restoreCandidates remet chaque candidat à son contenu et à ses droits
+// d'origine, quoi que la génération ait laissé à sa place (rien, un lien,
+// un autre contenu). Indépendante de la photo de restoreTempl.
+func restoreCandidates(root string, cands []string, before map[string][]byte, modes map[string]fs.FileMode) error {
+	var errs []error
+	for _, p := range cands {
+		full := filepath.Join(root, filepath.FromSlash(p))
+		if err := restoreCandidate(full, before[p], modes[p]); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func restoreCandidate(full string, old []byte, mode fs.FileMode) error {
+	fi, err := os.Lstat(full)
+	switch {
+	case os.IsNotExist(err):
+		if err := os.WriteFile(full, old, mode); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case !fi.Mode().IsRegular():
+		if err := os.RemoveAll(full); err != nil {
+			return err
+		}
+		if err := os.WriteFile(full, old, mode); err != nil {
+			return err
+		}
+	default:
+		b, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(b, old) {
+			if err := os.WriteFile(full, old, mode); err != nil {
+				return err
+			}
+		}
+	}
+	// os.WriteFile ne change pas les droits d'un fichier existant.
+	return os.Chmod(full, mode)
 }
 
 // templSnapshot : les _templ.go ordinaires de la copie avant la génération

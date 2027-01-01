@@ -501,6 +501,11 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     retirés ; `GoBuild` refuse `import "C"` et tout source non Go.
   - Fin du développement : diff renvoyé à l'agent ; `Deploy` refuse
     (`tickets.ErrCgoRefused`), même validé.
+- **Ticket « Sécu relecture-templ-fraicheur-dossier-ignore — un _templ.go n'est « généré » que si templ l'a recréé [haute] » : fait.**
+  - `FreshTempl` supprime les candidats avant `templ generate` ; frais =
+    recréé et identique octet pour octet ; remise en état garantie.
+  - `IsTemplGeneratedPath` et `templCandidate` refusent `.x`, `_x`,
+    `vendor`, `node_modules`, `testdata`.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

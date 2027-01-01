@@ -17,9 +17,10 @@ import (
 // relecteur (refus par défaut).
 
 // TemplFreshness : facultative sur un Verifier (workspace.Checker en
-// production). FreshTempl rend, parmi paths, ceux qui sont identiques
-// octet pour octet à ce que produit une nouvelle exécution de templ
-// generate dans dir, à côté d'un .templ frère, sans lien symbolique.
+// production). FreshTempl rend, parmi paths, ceux qu'une nouvelle
+// exécution de templ generate dans dir a recréés et qui sont identiques
+// octet pour octet au fichier d'origine, à côté d'un .templ frère, sans
+// lien symbolique (ticket « Sécu relecture-templ-fraicheur-dossier-ignore »).
 type TemplFreshness interface {
 	FreshTempl(ctx context.Context, dir string, paths []string) ([]string, error)
 }
@@ -35,7 +36,26 @@ func IsTemplGeneratedPath(p string) bool {
 	if p != path.Clean(p) || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") {
 		return false
 	}
+	if templSkippedByTool(p) {
+		return false
+	}
 	return !IsSensitivePath(p)
+}
+
+// templSkippedByTool : un élément de p (dossier ou fichier) que templ
+// generate et les motifs ./... sautent, mais qu'un import explicite fait
+// compiler (« . » ou « _ » en tête, vendor, node_modules, testdata). Un
+// _templ.go qui s'y trouve n'est jamais réécrit par templ : il reste relu
+// (ticket « Sécu relecture-templ-fraicheur-dossier-ignore »). Même règle
+// que workspace.templSkippedPath, à garder alignée.
+func templSkippedByTool(p string) bool {
+	for _, s := range strings.Split(p, "/") {
+		if strings.HasPrefix(s, ".") || strings.HasPrefix(s, "_") ||
+			s == "vendor" || s == "node_modules" || s == "testdata" {
+			return true
+		}
+	}
+	return false
 }
 
 // templSource : le .templ dont templ generate tire p (x_templ.go → x.templ).
