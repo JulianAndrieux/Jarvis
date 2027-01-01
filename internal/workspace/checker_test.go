@@ -64,6 +64,28 @@ func TestEnv(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu deploy-cgo-include-hors-commit » : la vérification compile
+// comme la production, sans cgo, quoi que dise l'hôte.
+func TestChecker_TestsRunWithCgoDisabled(t *testing.T) {
+	t.Setenv("CGO_ENABLED", "1")
+	dir := newModule(t, map[string]string{"a/a_test.go": `package a
+
+import (
+	"os"
+	"testing"
+)
+
+func TestCgo(t *testing.T) {
+	if v := os.Getenv("CGO_ENABLED"); v != "0" {
+		t.Fatalf("CGO_ENABLED = %q, want 0", v)
+	}
+}
+`})
+	if report, pass := (Checker{}).Tests(context.Background(), dir, "./..."); !pass {
+		t.Errorf("cgo not disabled:\n%s", report)
+	}
+}
+
 func TestChecker_ChecksCatchFormattingVetAndBuild(t *testing.T) {
 	c := Checker{}
 	clean := newModule(t, map[string]string{"a/a.go": "package a\n\nfunc A() int { return 1 }\n"})

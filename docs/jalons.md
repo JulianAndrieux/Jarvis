@@ -5575,6 +5575,49 @@ décisions : `docs/plan-multi-environnement.md`.
     en-têtes, erreurs, corps trop gros, redirection non suivie) ;
     `TestSessionConfig_CopiesCredentialsAndState` (`hostState` côté hôte) ;
     `TestCLI_SandboxedRequest_ForeignTokenNotCopied` de bout en bout.
+- **Ticket « Sécu deploy-cgo-include-hors-commit — jamais de cgo, ni en vérification ni en production [haute] » : fait.**
+  - **Faille** : `buildEnv` ne coupait pas cgo et laissait passer `CGO_*`,
+    `CC` et `CXX` ; sous Linux avec gcc, `GoBuild` (hors bac à sable,
+    droits de Jarvis) compilait les préambules cgo. Un ticket pouvait
+    écrire un en-tête ignoré dans sa copie (`.cache/x.h`, constructeur C
+    qui lit `MONGO_URI`), puis versionner un `.go` ordinaire avec
+    `#if __has_include("/home/…/.jarvis/worktrees/<t>/.cache/x.h")` /
+    `#include` et `import "C"` (ou `#cgo CFLAGS: -I/abs`, `#cgo LDFLAGS:
+    -L/abs -lx`). Dans le bac à sable, `~/.jarvis` masqué : l'en-tête
+    introuvable, vérification verte ; en production, inclus et exécuté au
+    redémarrage. Aucune règle ne marquait ce fichier sensible. Même classe
+    que le lien symbolique.
+  - **Correctif** (le projet n'utilise pas cgo ; dépendances en Go pur) :
+    1. environnement : `CGO_ENABLED=0` dans `buildEnvPinned` et dans
+       l'environnement du `Checker` (vérification et production compilent
+       la même chose) ; `buildEnv` ne transmet plus `CGO_*`, `CC`, `CXX` ;
+    2. `GoBuild` appelle `checkNoCgo` avant `go build` : parcours de
+       l'arbre exporté (seuls les dossiers `.x`, non importables, sont
+       sautés : `testdata`, `vendor` et `_x` ne sont ignorés que par
+       `./...`, un import explicite les compile, et la Go assembly `.s`
+       accepte `#include "/abs"` même avec `CGO_ENABLED=0`), refus d'un
+       `.go` qui importe `"C"` (`go/parser`,
+       `ImportsOnly`) et de tout source non Go compilé ou lié (`.c`, `.h`,
+       `.s`, `.S`, `.syso`, `.cpp`, `.m`, `.f`, `.swig`…) ; insensible à un
+       `.gitattributes` qui masquerait le diff ;
+    3. fin du développement et `Deploy` : `tickets.CgoFiles(diff)` (lignes
+       ajoutées `import "C"`, directive `#cgo`, source non Go) — diff
+       renvoyé à l'agent puis échec, refus dans `Deploy` même validé
+       (`tickets.ErrCgoRefused`).
+  - **Limites** : une dépendance qui exigerait cgo ne compilerait plus
+    (voulu ; toute dépendance passe déjà par SEC-04). `CgoFiles` peut
+    renvoyer à tort un `"C"` seul sur sa ligne hors import (renvoi à
+    l'agent seulement). `internal/testrunner` (onglet Tests, sur main)
+    garde le `CGO_ENABLED` de l'hôte.
+  - Tests : `TestGoBuild_RefusesCgoPackage`,
+    `TestBuildEnv_CgoPreambleOutsideTreeNeverCompiled` (en-tête `#error`
+    hors de l'arbre : la faille elle-même),
+    `TestGoBuild_RefusesAssemblyInUnderscoreDirImportedExplicitly`,
+    `TestBuildEnv_DisablesCgoAndDropsCompilerSettings`,
+    `TestBuildEnv_GoSeesCgoDisabled`, `TestCheckNoCgo`,
+    `TestDeploy_RefusesCgo` (deploy) ; `TestCgoFiles`,
+    `TestIsNonGoSourcePath`, `TestManager_CgoIsSentBackThenFails`
+    (tickets) ; `TestChecker_TestsRunWithCgoDisabled` (workspace).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

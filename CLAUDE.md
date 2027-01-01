@@ -325,6 +325,12 @@ En cas de contradiction avec l'historique, cette section fait foi.
   clic : refus à la fin du développement et dans `Deploy` ; `Export`
   refuse le commit (`ls-tree`, puis l'arbre exporté) (« Sécu
   deploy-export-lien-symbolique-hors-commi », 01/01/2027).
+- Jamais de cgo : vérification et compilation de production avec
+  `CGO_ENABLED=0`, sans `CGO_*`/`CC`/`CXX` de l'hôte ; `GoBuild` refuse un
+  arbre avec `import "C"` ou un source non Go (`.c`, `.h`, `.s`,
+  `.syso`…), la fin du développement et `Deploy` refusent un tel diff
+  (`tickets.ErrCgoRefused`), même validé (« Sécu
+  deploy-cgo-include-hors-commit », 01/01/2027).
 - Tickets et agents globaux à l'instance, réservés au propriétaire
   (jalon 50).
 
@@ -490,6 +496,11 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     l'organisation de l'hôte (`oauthAccount` de l'état de l'hôte, sinon
     profil du jeton d'origine) ; refus par défaut, hôte sans
     `claudeAiOauth` compris ; REC-26.
+- **Ticket « Sécu deploy-cgo-include-hors-commit [haute] » : fait.**
+  - `CGO_ENABLED=0` en vérification et en production, réglages C de l'hôte
+    retirés ; `GoBuild` refuse `import "C"` et tout source non Go.
+  - Fin du développement : diff renvoyé à l'agent ; `Deploy` refuse
+    (`tickets.ErrCgoRefused`), même validé.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

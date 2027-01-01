@@ -1285,6 +1285,15 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			feedback = "Ton diff ajoute ou modifie au moins un lien symbolique (" + names + "). Jarvis n'en déploie jamais : un lien peut faire compiler du code hors du commit relu. Remplace chaque lien par un vrai fichier, ou supprime-le, relance les tests, puis appelle finish."
 			continue
 		}
+		// Ticket « Sécu deploy-cgo-include-hors-commit » : un préambule cgo
+		// peut faire compiler du C hors du commit relu.
+		if files := CgoFiles(diff); len(files) > 0 {
+			names := strings.Join(files, ", ")
+			failure = fmt.Sprintf("Du code cgo ou un source non Go reste dans le diff après %d tentatives (%s) : Jarvis n'en déploie jamais.", attempts, names)
+			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "cgo ou source non Go : " + names})
+			feedback = "Ton diff ajoute du cgo (import \"C\", directive #cgo) ou un source non Go (" + names + "). Le projet n'utilise pas cgo et Jarvis compile avec CGO_ENABLED=0 : écris ce code en Go pur, relance les tests, puis appelle finish."
+			continue
+		}
 		if hasConflictMarkers(diff) {
 			failure = fmt.Sprintf("Des marqueurs de conflit restent dans les fichiers après %d tentatives.", attempts)
 			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Marqueurs de conflit non résolus"})

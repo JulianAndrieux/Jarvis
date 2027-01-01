@@ -115,6 +115,12 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	if links := tickets.SymlinkFiles(changes); len(links) > 0 {
 		return fmt.Errorf("%w : %s", tickets.ErrSymlinkRefused, strings.Join(links, ", "))
 	}
+	// Ticket « Sécu deploy-cgo-include-hors-commit » : un préambule cgo
+	// ferait compiler du C hors du commit contrôlé. Refus, même validé ;
+	// le contrôle qui fait foi reste CGO_ENABLED=0 et checkNoCgo (GoBuild).
+	if files := tickets.CgoFiles(changes); len(files) > 0 {
+		return fmt.Errorf("%w : %s", tickets.ErrCgoRefused, strings.Join(files, ", "))
+	}
 	// Audit SEC-04 : une dépendance n'entre jamais dans main sans regard
 	// humain. Défense en profondeur : le gestionnaire des tickets retient
 	// déjà ces diffs en revue ; seul le clic de l'utilisateur pose la
@@ -268,19 +274,23 @@ func (d Deployer) restoreBinary() {
 // buildEnvPinned : ce que la compilation de production impose, quoi que
 // dise l'hôte ou le go.mod — pas d'autre chaîne Go (toolchain), pas de
 // téléchargement ni de réécriture de go.mod/go.sum, pas de git lancé pour
-// estampiller la version.
-var buildEnvPinned = []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly -buildvcs=false", "GOPROXY=off"}
+// estampiller la version, pas de cgo : un préambule cgo peut inclure du C
+// hors du commit (#include absolu, #cgo CFLAGS/LDFLAGS), et cette
+// compilation tourne hors du bac à sable (ticket « Sécu
+// deploy-cgo-include-hors-commit » ; le projet n'utilise pas cgo).
+var buildEnvPinned = []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly -buildvcs=false", "GOPROXY=off", "CGO_ENABLED=0"}
 
 // buildEnv : l'environnement de go build — la base de safecmd, les
-// réglages Go et C de l'hôte (caches, compilateur), aucun secret
+// réglages Go de l'hôte (caches), ni réglage C (CGO_*, CC, CXX) ni secret
 // (MONGO_URI…), puis buildEnvPinned à la place des valeurs de l'hôte
 // (ticket « Sécu deploy-toctou »). Les tests tournent déjà sans proxy :
 // les modules nécessaires sont dans le cache.
 func buildEnv(environ []string) []string {
 	var env []string
-	for _, kv := range safecmd.Env(environ, &safecmd.Allow{Prefixes: []string{"GO", "CGO_"}, Keys: []string{"CC", "CXX"}}) {
+	for _, kv := range safecmd.Env(environ, &safecmd.Allow{Prefixes: []string{"GO"}}) {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "GOTOOLCHAIN" || k == "GOFLAGS" || k == "GOPROXY" {
+		if k == "GOTOOLCHAIN" || k == "GOFLAGS" || k == "GOPROXY" ||
+			strings.HasPrefix(k, "CGO_") || k == "CC" || k == "CXX" {
 			continue
 		}
 		env = append(env, kv)
@@ -290,8 +300,13 @@ func buildEnv(environ []string) []string {
 
 // GoBuild compile cmd/jarvisapp de src dans out, sans secret, sans
 // réseau de modules ni changement de chaîne Go (buildEnv), groupe de
-// processus tué au délai.
+// processus tué au délai. Un arbre avec du cgo ou un source non Go est
+// refusé avant (checkNoCgo, tickets.ErrCgoRefused) : go build n'est pas
+// lancé.
 func GoBuild(ctx context.Context, src, out string) (string, error) {
+	if err := checkNoCgo(src); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./cmd/jarvisapp")

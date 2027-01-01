@@ -86,6 +86,10 @@ func (c Checker) env(tmp string) []string {
 		"TMPDIR=" + tmp,
 		"GOPROXY=off",
 		"GOFLAGS=" + flags,
+		// Même compilation que la production, sans cgo (ticket « Sécu
+		// deploy-cgo-include-hors-commit ») : sinon un préambule cgo se
+		// résoudrait ici autrement qu'en production.
+		"CGO_ENABLED=0",
 	}
 	for k, v := range goPaths() {
 		if k == "GOCACHE" && c.GoCache != "" {
