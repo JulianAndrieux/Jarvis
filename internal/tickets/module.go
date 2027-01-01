@@ -25,16 +25,9 @@ func ModuleFiles(diff string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, line := range strings.Split(diff, "\n") {
-		rest, ok := strings.CutPrefix(line, "diff --git a/")
+		p, ok := diffHeaderPath(line)
 		if !ok {
 			continue
-		}
-		p := rest
-		if i := strings.LastIndex(rest, " b/"); i >= 0 {
-			p = rest[i+len(" b/"):]
-			if p == "" {
-				p = rest[:i]
-			}
 		}
 		if moduleFileNames[path.Base(p)] && !seen[p] {
 			seen[p] = true

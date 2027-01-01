@@ -306,6 +306,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   `~/.jarvis/deploiement-sans-connexion` (31/12/2026) : ne pas inverser le
   défaut du code, ne pas recréer ce fichier s'il a été effacé ; l'effacer
   une fois `oauth.json` en place.
+- Un ticket en Review montre fichiers (sensibles signalés), relecture,
+  vérification et diff au-dessus de « Mettre en service » ; pas de diff
+  visible, pas de bouton (Sécu validation-deploiement-sans-diff-visible).
 - Un diff qui touche `go.mod`/`go.sum`/`go.work` n'est jamais déployé
   seul : il attend un clic (SEC-04, Audit 06). Aucune dépendance nouvelle
   sans validation humaine.
@@ -403,6 +406,10 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
   - `/emails/settings` et `/emails/sync` réservés au propriétaire
     (handlers + `requiresOwner`) ; le mot de passe enregistré n'est
     réemployé que si l'adresse et l'hôte normalisés sont inchangés.
+- **Ticket « Sécu validation-deploiement-sans-diff-visible [moyenne] » : fait.**
+  - La fiche d'un ticket « Diff à valider » montre fichiers touchés
+    (sensibles en tête), relecture, rapport et diff avant « Mettre en
+    service » ; sans diff visible, pas de bouton (`tickets.SensitiveFiles`).
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

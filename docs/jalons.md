@@ -5126,6 +5126,38 @@ décisions : `docs/plan-multi-environnement.md`.
     (403 au clic), comme le lien « Tickets ». Le propriétaire qui change de
     serveur IMAP doit ressaisir son mot de passe.
 
+- **Ticket « Sécu validation-deploiement-sans-diff-visible — « Mettre en service » ne valide plus un diff que la page n'affiche pas [moyenne] » : fait.**
+  - **Faille** (agent sécurité) : depuis la simplification du 29/12, la
+    fiche d'un ticket « Diff à valider » (`Review`, sous `DeployHold`
+    SEC-05 ou pour un diff de `go.mod` SEC-04) n'affichait que le titre,
+    une phrase et « Mettre en service ». La validation humaine exigée par
+    l'audit était un clic à l'aveugle : un ticket piégé, relu par un
+    relecteur lui aussi influençable, partait dans main puis sur GitHub.
+  - **Correctif** : pour un ticket en `Review` seulement (les autres
+    statuts restent sobres, décision du 29/12), la fiche montre, au-dessus
+    du bouton : les fichiers touchés, les **fichiers sensibles** signalés
+    en tête (`tickets.SensitiveFiles` : fichiers de module, `Makefile`,
+    `cmd/jarvisapp/main.go`, `scripts/`, `internal/deploy/`,
+    `internal/webguard/`, `internal/claudecode/`, `internal/safecmd/`,
+    `internal/sandbox/` — préfixe de dossier avec le `/`), le verdict et
+    les remarques de la relecture, le rapport de vérification et le diff
+    coloré (`renderDiff`, échappé). Un diff tronqué le dit, avec la
+    branche. **Sans diff visible, pas de bouton** : un avertissement
+    « Diff introuvable » et « Annuler ». Aucun `templ.Raw` nouveau.
+  - **Tests**, vus rouges avant le correctif :
+    `TestTicketPage_ReviewUnderHoldShowsDiffBeforeAccept` (diff avant le
+    bouton, `<script>` et `<b>` échappés),
+    `TestTicketPage_ReviewWithoutDiffOffersNoAccept`,
+    `TestTicketPage_ReviewFlagsSensitiveFiles`,
+    `TestTicketPage_ReviewClippedDiffSaysSo`,
+    `TestTicketPage_ReviewWithoutReviewer`, `TestChangedFiles`,
+    `TestIsSensitivePath`, `TestSensitiveFiles` ; `ModuleFiles` partage
+    désormais l'analyse des en-têtes (`diffHeaderPath`).
+  - **Limite** : la garde est dans l'interface ; un `POST /accept` forgé
+    sans ouvrir la page reste possible, comme avant (le ticket visait la
+    validation à l'aveugle par l'humain). La liste des fichiers sensibles
+    est en dur et doit suivre les renommages de paquets.
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

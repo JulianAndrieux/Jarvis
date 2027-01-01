@@ -73,10 +73,87 @@ func TestTicketsPage_SaysDeploymentWaitsWithoutAuth(t *testing.T) {
 func TestTicketPage_ReviewSaysItWaitsForValidation(t *testing.T) {
 	s, store := newTicketServer(t, "p")
 	s.Tickets.DeployHold = deployHold(false, false)
-	store.Create(context.Background(), tickets.Ticket{ID: "r1", Title: "T", Status: tickets.Review, CreatedAt: time.Now()})
+	store.Create(context.Background(), tickets.Ticket{ID: "r1", Title: "T", Status: tickets.Review, Diff: sampleDiff, CreatedAt: time.Now()})
 	body := get(t, s, "/tickets/r1").Body.String()
 	if !strings.Contains(body, "attend ta validation") || !strings.Contains(body, `hx-post="/tickets/r1/accept"`) {
 		t.Error("review page does not say it waits for validation")
+	}
+}
+
+// Sécu validation-deploiement-sans-diff-visible : « Mettre en service »
+// ne se clique pas sans voir le diff, la relecture et la vérification.
+func TestTicketPage_ReviewUnderHoldShowsDiffBeforeAccept(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	s.Tickets.DeployHold = deployHold(false, false)
+	store.Create(context.Background(), tickets.Ticket{ID: "r1", Title: "T", Status: tickets.Review, CreatedAt: time.Now(),
+		Diff: sampleDiff, Report: "ok  github.com/x RAPPORT-VERIF", Branch: "ticket/r1",
+		Review: &tickets.ReviewResult{Approved: true, Summary: "RELECTURE <b>ok</b>",
+			Issues: []tickets.ReviewIssue{{File: "internal/webapp/store.go", Line: 12, Severity: "mineur", Message: "nom <i>x</i>"}}}})
+	body := get(t, s, "/tickets/r1").Body.String()
+	for _, want := range []string{`class="diff-file"`, "internal/webapp/store.go", "&lt;script&gt;alert(1)&lt;/script&gt;",
+		"RAPPORT-VERIF", "RELECTURE &lt;b&gt;ok&lt;/b&gt;", "nom &lt;i&gt;x&lt;/i&gt;", "store.go:12", "Relecture : approuvé",
+		`hx-post="/tickets/r1/accept"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("review page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<b>ok</b>") {
+		t.Error("model text not escaped")
+	}
+	if d, a := strings.Index(body, `class="diff-file"`), strings.Index(body, `hx-post="/tickets/r1/accept"`); d < 0 || a < 0 || d > a {
+		t.Errorf("diff (%d) must come before the accept button (%d)", d, a)
+	}
+}
+
+func TestTicketPage_ReviewWithoutDiffOffersNoAccept(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	s.Tickets.DeployHold = deployHold(false, false)
+	store.Create(context.Background(), tickets.Ticket{ID: "r2", Title: "T", Status: tickets.Review, CreatedAt: time.Now()})
+	body := get(t, s, "/tickets/r2").Body.String()
+	if strings.Contains(body, "/tickets/r2/accept") {
+		t.Error("accept offered without a visible diff")
+	}
+	if !strings.Contains(body, "Diff introuvable") || !strings.Contains(body, "warn-box") {
+		t.Error("missing diff not reported")
+	}
+	if !strings.Contains(body, `hx-post="/tickets/r2/cancel"`) {
+		t.Error("cancel not offered")
+	}
+}
+
+func TestTicketPage_ReviewFlagsSensitiveFiles(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	diff := "diff --git a/go.mod b/go.mod\n--- a/go.mod\n+++ b/go.mod\n@@ -1 +1 @@\n-x\n+y\n" +
+		"diff --git a/internal/deploy/deploy.go b/internal/deploy/deploy.go\n--- a/internal/deploy/deploy.go\n+++ b/internal/deploy/deploy.go\n@@ -1 +1 @@\n-x\n+y\n"
+	store.Create(context.Background(), tickets.Ticket{ID: "r3", Title: "T", Status: tickets.Review, Diff: diff, CreatedAt: time.Now()})
+	body := get(t, s, "/tickets/r3").Body.String()
+	if strings.Count(body, `class="file-sensitive"`) != 2 {
+		t.Errorf("want 2 sensitive files flagged, got %d", strings.Count(body, `class="file-sensitive"`))
+	}
+	if !strings.Contains(body, "fichiers sensibles : go.mod, internal/deploy/deploy.go") {
+		t.Error("sensitive files not announced")
+	}
+	store.Create(context.Background(), tickets.Ticket{ID: "r4", Title: "T", Status: tickets.Review, Diff: sampleDiff, CreatedAt: time.Now()})
+	if strings.Contains(get(t, s, "/tickets/r4").Body.String(), `class="file-sensitive"`) {
+		t.Error("ordinary files flagged as sensitive")
+	}
+}
+
+func TestTicketPage_ReviewClippedDiffSaysSo(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	store.Create(context.Background(), tickets.Ticket{ID: "r5", Title: "T", Status: tickets.Review, Diff: sampleDiff + "\n…", Branch: "ticket/r5", CreatedAt: time.Now()})
+	body := get(t, s, "/tickets/r5").Body.String()
+	if !strings.Contains(body, "Diff tronqué") || !strings.Contains(body, "ticket/r5") {
+		t.Error("clipped diff not reported")
+	}
+}
+
+func TestTicketPage_ReviewWithoutReviewer(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	store.Create(context.Background(), tickets.Ticket{ID: "r6", Title: "T", Status: tickets.Review, Diff: sampleDiff, CreatedAt: time.Now()})
+	body := get(t, s, "/tickets/r6").Body.String()
+	if !strings.Contains(body, "Pas de relecture") {
+		t.Error("missing review not reported")
 	}
 }
 

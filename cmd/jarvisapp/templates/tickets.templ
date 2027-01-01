@@ -58,7 +58,10 @@ templ TicketsPage(v TicketsView) {
 }
 
 // TicketPage : ce qui a été demandé et ce qui a été fait, rien d'autre (le
-// plan, le diff, la relecture et le fil restent en base).
+// plan, le diff, la relecture et le fil restent en base) — sauf pour un
+// ticket à valider (Review) : fichiers, relecture, vérification et diff
+// au-dessus de « Mettre en service » (Sécu
+// validation-deploiement-sans-diff-visible).
 templ TicketPage(t tickets.Ticket, a TicketActions) {
 	@Layout("Jarvis — " + t.Title, "tickets") {
 		<div class="page-wide ticket-page">
@@ -116,6 +119,12 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 	if a.PushManual {
 		<p class="warn-box">Ce changement n'est pas encore sur GitHub : sans authentification, l'envoi vers GitHub se fait à la main.</p>
 	}
+	if t.Status == tickets.Review {
+		@ticketReviewDetails(t)
+		if !ticketHasDiff(t) {
+			<p class="warn-box">Diff introuvable : rien à valider. Annule le ticket ou relance-le.</p>
+		}
+	}
 	<div class="ticket-actions">
 		switch t.Status {
 			case tickets.Draft:
@@ -131,7 +140,9 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 			case tickets.PlanReady:
 				@ticketButton(t, "approve", "Continuer")
 			case tickets.Review:
-				@ticketButton(t, "accept", "Mettre en service")
+				if ticketHasDiff(t) {
+					@ticketButton(t, "accept", "Mettre en service")
+				}
 			case tickets.Cancelled:
 				@ticketButton(t, "resurrect", "Remettre en brouillon")
 		}
@@ -148,6 +159,49 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 			<button class="button-ghost" hx-delete={ "/tickets/" + t.ID } hx-confirm="Supprimer définitivement ce ticket ?">Supprimer</button>
 		}
 	</div>
+}
+
+// ticketReviewDetails : ce qu'un humain doit voir avant « Mettre en
+// service » (Sécu validation-deploiement-sans-diff-visible) : fichiers
+// touchés (sensibles signalés), relecture, vérification, diff. Texte d'un
+// modèle : échappé par templ, le diff par renderDiff.
+templ ticketReviewDetails(t tickets.Ticket) {
+	<div class="section-title">À vérifier avant la mise en service</div>
+	if s := ticketSensitiveFiles(t.Diff); s != "" {
+		<p class="warn-box">Ce diff touche des fichiers sensibles : { s } — relis-les en priorité.</p>
+	}
+	if ticketDiffClipped(t) {
+		<p class="warn-box">Diff tronqué à l'affichage : le diff complet est sur la branche { t.Branch }.</p>
+	}
+	if files := ticketDiffFiles(t.Diff); len(files) > 0 {
+		<ul class="ticket-files">
+			for _, f := range files {
+				<li class={ templ.KV("file-sensitive", f.Sensitive) }>{ f.Path }</li>
+			}
+		</ul>
+	}
+	<div class="card ticket-review">
+		<strong>{ reviewVerdictLabel(t.Review) }</strong>
+		if t.Review != nil {
+			if t.Review.Summary != "" {
+				<div class="ticket-text">{ t.Review.Summary }</div>
+			}
+			if len(t.Review.Issues) > 0 {
+				<ul>
+					for _, i := range t.Review.Issues {
+						<li>[{ i.Severity }] { reviewIssueLocation(i) } : { i.Message }</li>
+					}
+				</ul>
+			}
+		}
+	</div>
+	if t.Report != "" {
+		<div class="section-title">Vérification</div>
+		<pre class="ticket-report">{ t.Report }</pre>
+	}
+	if ticketHasDiff(t) {
+		@renderDiff(t.Diff)
+	}
 }
 
 templ ticketButton(t tickets.Ticket, action, label string) {

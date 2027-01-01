@@ -2,6 +2,8 @@ package templates
 
 import (
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
@@ -138,6 +140,62 @@ func ticketStateLine(t tickets.Ticket, a TicketActions) string {
 		return "Prêt : il attend ta validation."
 	}
 	return ""
+}
+
+// TicketDiffFile : un fichier touché par le diff d'un ticket à valider.
+type TicketDiffFile struct {
+	Path string
+	// Sensitive : à relire en priorité (tickets.IsSensitivePath).
+	Sensitive bool
+}
+
+// ticketDiffFiles : les fichiers touchés, sensibles signalés.
+func ticketDiffFiles(diff string) []TicketDiffFile {
+	var out []TicketDiffFile
+	for _, p := range tickets.ChangedFiles(diff) {
+		out = append(out, TicketDiffFile{Path: p, Sensitive: tickets.IsSensitivePath(p)})
+	}
+	return out
+}
+
+// ticketSensitiveFiles : les fichiers sensibles, séparés par des virgules
+// ("" : aucun).
+func ticketSensitiveFiles(diff string) string {
+	return strings.Join(tickets.SensitiveFiles(diff), ", ")
+}
+
+// ticketHasDiff : le diff du ticket touche au moins un fichier, donc la
+// page a quelque chose à montrer avant « Mettre en service ».
+func ticketHasDiff(t tickets.Ticket) bool {
+	return len(tickets.ChangedFiles(t.Diff)) > 0
+}
+
+// ticketDiffClipped : le diff gardé en base a été tronqué (clip).
+func ticketDiffClipped(t tickets.Ticket) bool {
+	return strings.HasSuffix(t.Diff, "\n…")
+}
+
+// reviewVerdictLabel : le verdict de la relecture, en clair.
+func reviewVerdictLabel(r *tickets.ReviewResult) string {
+	if r == nil {
+		return "Pas de relecture"
+	}
+	label := "Relecture : refusé"
+	if r.Approved {
+		label = "Relecture : approuvé"
+	}
+	if r.Rounds > 1 {
+		label += " (" + strconv.Itoa(r.Rounds) + " tours)"
+	}
+	return label
+}
+
+// reviewIssueLocation : « fichier » ou « fichier:ligne ».
+func reviewIssueLocation(i tickets.ReviewIssue) string {
+	if i.Line > 0 {
+		return i.File + ":" + strconv.Itoa(i.Line)
+	}
+	return i.File
 }
 
 func ticketChipClass(s tickets.Status) string {

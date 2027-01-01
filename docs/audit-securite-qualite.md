@@ -260,6 +260,12 @@ l'utilisateur : le fichier `~/.jarvis/deploiement-sans-connexion` rétablit
 la mise en service et l'envoi automatiques sans authentification. **Le
 risque décrit ici est donc rouvert sur cette installation** jusqu'à la mise
 en place d'`oauth.json`. L'effacer et redémarrer rétablit la retenue.
+**Complément (01/01/2027, ticket « Sécu
+validation-deploiement-sans-diff-visible »)** : la fiche d'un ticket
+« Diff à valider » montre désormais, au-dessus de « Mettre en service »,
+les fichiers touchés (sensibles signalés), la relecture, le rapport de
+vérification et le diff ; sans diff visible, le bouton n'est pas proposé.
+La validation demandée ici n'est donc plus un clic à l'aveugle.
 
 ### SEC-06 — Authentification désactivée par défaut, sans avertissement visible
 **Gravité** : moyenne
