@@ -5273,6 +5273,30 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestChecker_SandboxProtectsGitFile` ; norme
     `TestSandboxPolicy_NothingClaudeExecutesIsWritable` étendue au `.git`.
     Recette : REC-24 (premier push automatique).
+- **Ticket « Sécu fichiers-sensibles-masques-par-diff-tronque — un diff tronqué ne cache plus les fichiers sensibles [moyenne] » : fait.**
+  - **Faille** : `t.Diff` est gardé coupé à 200 000 caractères ; la liste
+    des fichiers touchés, l'encadré « fichiers sensibles » et la reprise
+    (`RecoverOrphaned`) lisaient ce texte coupé. Un gros fichier en tête
+    (ordre alphabétique de git, gabarit régénéré) poussait
+    `internal/sandbox/`, `scripts/`… après la coupure : aucune alerte, et
+    « Mettre en service » déployait la branche entière.
+  - **Correctif** (`internal/tickets`) : `Ticket.ChangedFiles` garde la
+    liste complète (`Workspace.ChangedPaths`, `git diff --name-only -z`)
+    prise avant la coupure ; `Files()` la rend (repli sur le diff pour les
+    anciens tickets), `HiddenFiles()` les fichiers absents du diff gardé.
+    Avant la coupure, `OrderForReview` remet les sections dans l'ordre
+    sensibles, ordinaires, générés (`_templ.go`) : ce sont les générés qui
+    sautent. La page liste tous les fichiers (« absent du diff affiché »).
+  - **Garde côté serveur** : `AcceptReviewed` refuse un ticket en revue
+    sans diff (`ErrNoDiff`) et un diff tronqué sans confirmation
+    (`ErrClippedDiffNotConfirmed`) ; le bouton « Mettre en service (diff
+    tronqué) » poste `?clipped=1` après un `hx-confirm`. `AcceptChanges`
+    reste l'appel sans confirmation.
+  - **Limite** : un fichier sensible seul plus gros que la limite reste
+    coupé ; il est signalé et la confirmation est exigée.
+  - Tests : `clipped_diff_test.go` (faille reproduite en développement,
+    ordre, refus, reprise, contrat Fake/Mongo), `deploy_hold_test.go`
+    (page et route), `tickets_review_test.go`.
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

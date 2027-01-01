@@ -133,3 +133,11 @@ func TestMongoStore_KindContract(t *testing.T) {
 	defer s.Delete(context.Background(), id)
 	testStoreKind(t, s, id)
 }
+
+// La liste des fichiers touchés : même contrat que la FakeStore.
+func TestMongoStore_ChangedFilesContract(t *testing.T) {
+	s := newTestMongoStore(t)
+	id := "test-files-" + time.Now().Format("150405.000000")
+	defer s.Delete(context.Background(), id)
+	testStoreChangedFiles(t, s, id)
+}

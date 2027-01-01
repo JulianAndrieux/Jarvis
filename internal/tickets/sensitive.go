@@ -80,3 +80,63 @@ func SensitiveFiles(diff string) []string {
 	}
 	return out
 }
+
+// MaxStoredDiff : au-delà, le diff gardé dans le ticket est coupé (clip) ;
+// la liste complète des fichiers reste dans Ticket.ChangedFiles.
+const MaxStoredDiff = 200_000
+
+// OrderForReview remet les sections d'un diff git dans l'ordre de relecture
+// avant la coupure (ticket « Sécu fichiers-sensibles-masques-par-diff-
+// tronque ») : fichiers sensibles d'abord, puis fichiers ordinaires, puis
+// fichiers générés (_templ.go), les plus gros, qui sautent les premiers.
+// Chaque section est reproduite telle quelle ; le préambule éventuel reste
+// en tête ; un texte sans en-tête « diff --git » est rendu inchangé.
+func OrderForReview(diff string) string {
+	var preamble strings.Builder
+	var groups [3][]string
+	cur, group := (*strings.Builder)(nil), 0
+	flush := func() {
+		if cur != nil {
+			groups[group] = append(groups[group], cur.String())
+		}
+	}
+	for _, line := range strings.SplitAfter(diff, "\n") {
+		if p, ok := diffHeaderPath(strings.TrimSuffix(line, "\n")); ok {
+			flush()
+			cur = &strings.Builder{}
+			switch {
+			case IsSensitivePath(p):
+				group = 0
+			case strings.Contains(line, "_templ.go"):
+				group = 2
+			default:
+				group = 1
+			}
+		}
+		if cur == nil {
+			preamble.WriteString(line)
+		} else {
+			cur.WriteString(line)
+		}
+	}
+	flush()
+	if cur == nil {
+		return diff
+	}
+	var out strings.Builder
+	out.Grow(len(diff) + 1)
+	out.WriteString(preamble.String())
+	var sections []string
+	for _, g := range groups {
+		sections = append(sections, g...)
+	}
+	for i, s := range sections {
+		out.WriteString(s)
+		// git termine chaque ligne ; une dernière section sans fin de
+		// ligne, déplacée, ne doit pas se coller à l'en-tête suivant.
+		if i < len(sections)-1 && !strings.HasSuffix(s, "\n") {
+			out.WriteString("\n")
+		}
+	}
+	return out.String()
+}

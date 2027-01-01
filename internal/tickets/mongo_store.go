@@ -52,7 +52,8 @@ func (s *MongoStore) Update(ctx context.Context, t Ticket) error {
 		"title": t.Title, "need": t.Need, "acceptance": t.Acceptance,
 		"status": t.Status, "plan": t.Plan, "updated_at": time.Now(),
 		"branch": t.Branch, "diff": t.Diff, "report": t.Report, "pushed": t.Pushed,
-		"review": t.Review, "agent": t.Agent,
+		"changed_files": t.ChangedFiles,
+		"review":        t.Review, "agent": t.Agent,
 		"paused_stage": t.PausedStage, "paused_feedback": t.PausedFeedback,
 	}
 	update := bson.M{"$set": set}

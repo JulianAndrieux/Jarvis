@@ -716,9 +716,36 @@ func (m *Manager) RequestChanges(ctx context.Context, id, feedback string) error
 	return m.StartDevelopment(ctx, id, "Changements demandés par l'utilisateur :\n"+strings.TrimSpace(feedback))
 }
 
+// ErrNoDiff : un ticket en revue sans diff enregistré n'a rien à montrer,
+// donc rien à mettre en service (garde côté serveur, pas seulement la page).
+var ErrNoDiff = errors.New("tickets: aucun diff enregistré : rien à mettre en service — annule le ticket ou relance-le")
+
+// ErrClippedDiffNotConfirmed : le diff gardé est tronqué, des fichiers
+// n'ont pas été montrés ; la mise en service demande une confirmation
+// explicite (ticket « Sécu fichiers-sensibles-masques-par-diff-tronque »).
+var ErrClippedDiffNotConfirmed = errors.New("tickets: diff tronqué : des fichiers n'ont pas été affichés — confirme la mise en service après avoir relu la branche")
+
 // AcceptChanges valide le diff (seconde validation humaine) et, si le
-// déploiement est configuré, le lance.
+// déploiement est configuré, le lance. Un diff tronqué est refusé : voir
+// AcceptReviewed.
 func (m *Manager) AcceptChanges(ctx context.Context, id string) error {
+	return m.AcceptReviewed(ctx, id, false)
+}
+
+// AcceptReviewed : AcceptChanges, clippedConfirmed indiquant que
+// l'utilisateur a confirmé valider un diff tronqué (branche entière). Un
+// ticket en revue sans diff est toujours refusé.
+func (m *Manager) AcceptReviewed(ctx context.Context, id string, clippedConfirmed bool) error {
+	if t, ok, err := m.Store.Get(ctx, id); err != nil {
+		return err
+	} else if ok && t.Status == Review {
+		switch {
+		case strings.TrimSpace(t.Diff) == "":
+			return ErrNoDiff
+		case t.DiffClipped() && !clippedConfirmed:
+			return ErrClippedDiffNotConfirmed
+		}
+	}
 	if m.Deployer == nil {
 		_, err := m.transition(ctx, id, Accepted, "Diff accepté")
 		return err
@@ -940,7 +967,7 @@ func (m *Manager) Resurrect(ctx context.Context, id string) error {
 		return fmt.Errorf("tickets: impossible de passer de « %s » à « %s »", t.Status.Label(), Draft.Label())
 	}
 	t.Status = Draft
-	t.Branch, t.Diff, t.Report, t.Review = "", "", "", nil
+	t.Branch, t.Diff, t.Report, t.Review, t.ChangedFiles = "", "", "", nil, nil
 	if err := m.Store.Update(ctx, t); err != nil {
 		return err
 	}
@@ -1041,7 +1068,7 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 			continue
 		}
 		// Un diff de module attend légitimement l'utilisateur (audit SEC-04).
-		if t.Status == Review && len(ModuleFiles(t.Diff)) > 0 {
+		if t.Status == Review && len(ModulePaths(t.Files())) > 0 {
 			continue
 		}
 		n++
@@ -1275,7 +1302,10 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.fail(ctx, t, "Commit impossible : "+err.Error(), report)
 			return
 		}
-		t.Diff, t.Report = clip(diff, 200_000), report
+		// Sensibles en tête, générés à la fin, puis coupure ; la liste
+		// complète des fichiers est gardée à part (ticket « Sécu
+		// fichiers-sensibles-masques-par-diff-tronque »).
+		t.Diff, t.ChangedFiles, t.Report = clip(OrderForReview(diff), MaxStoredDiff), paths, report
 		if m.Autopilot {
 			if why, detail := m.cannotDeploy(t); why != "" {
 				m.fail(ctx, t, why, detail)

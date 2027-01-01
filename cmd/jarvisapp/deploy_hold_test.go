@@ -148,6 +148,48 @@ func TestTicketPage_ReviewClippedDiffSaysSo(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu fichiers-sensibles-masques-par-diff-tronque » : un fichier
+// sensible passé après la coupure reste annoncé, et la mise en service
+// demande une confirmation explicite.
+func TestTicketPage_ClippedDiffShowsHiddenSensitiveFiles(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	files := append(tickets.ChangedFiles(sampleDiff), "internal/sandbox/policy.go")
+	store.Create(context.Background(), tickets.Ticket{ID: "c1", Title: "T", Status: tickets.Review, Diff: sampleDiff + "\n…",
+		ChangedFiles: files, Branch: "ticket/c1", CreatedAt: time.Now()})
+	body := get(t, s, "/tickets/c1").Body.String()
+	for _, want := range []string{"fichiers sensibles : internal/sandbox/policy.go", "absent du diff affiché", "Diff tronqué",
+		`hx-post="/tickets/c1/accept?clipped=1"`, "hx-confirm=", "ticket/c1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("clipped review page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `hx-post="/tickets/c1/accept"`) {
+		t.Error("plain accept offered for a clipped diff")
+	}
+}
+
+func TestTicketAccept_ClippedWithoutConfirmationRefused(t *testing.T) {
+	s, store := newTicketServer(t, "p")
+	ctx := context.Background()
+	store.Create(ctx, tickets.Ticket{ID: "c2", Title: "T", Status: tickets.Review, Diff: sampleDiff + "\n…", CreatedAt: time.Now()})
+	if rec := postForm(t, s, "/tickets/c2/accept", nil); rec.Code != 409 {
+		t.Errorf("unconfirmed clipped accept: %d, want 409", rec.Code)
+	}
+	if got, _, _ := store.Get(ctx, "c2"); got.Status != tickets.Review {
+		t.Errorf("status = %s, want review", got.Status)
+	}
+	if rec := postForm(t, s, "/tickets/c2/accept?clipped=1", nil); rec.Code != 200 {
+		t.Errorf("confirmed clipped accept: %d, want 200", rec.Code)
+	}
+	if got, _, _ := store.Get(ctx, "c2"); got.Status != tickets.Accepted {
+		t.Errorf("status = %s, want accepted", got.Status)
+	}
+	store.Create(ctx, tickets.Ticket{ID: "c3", Title: "T", Status: tickets.Review, CreatedAt: time.Now()})
+	if rec := postForm(t, s, "/tickets/c3/accept?clipped=1", nil); rec.Code != 409 {
+		t.Errorf("accept without diff: %d, want 409", rec.Code)
+	}
+}
+
 func TestTicketPage_ReviewWithoutReviewer(t *testing.T) {
 	s, store := newTicketServer(t, "p")
 	store.Create(context.Background(), tickets.Ticket{ID: "r6", Title: "T", Status: tickets.Review, Diff: sampleDiff, CreatedAt: time.Now()})

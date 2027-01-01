@@ -34,7 +34,8 @@ func (s *Server) ticketRoutes(r chi.Router) {
 		return s.Tickets.Push(ctx, id)
 	}))
 	r.Post("/tickets/{id}/accept", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
-		return s.Tickets.AcceptChanges(ctx, id)
+		// Diff tronqué : le bouton de confirmation poste ?clipped=1.
+		return s.Tickets.AcceptReviewed(ctx, id, r.FormValue("clipped") == "1")
 	}))
 	r.Post("/tickets/{id}/cancel", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Cancel(ctx, id)

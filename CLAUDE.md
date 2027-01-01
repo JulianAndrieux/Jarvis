@@ -309,6 +309,8 @@ En cas de contradiction avec l'historique, cette section fait foi.
 - Un ticket en Review montre fichiers (sensibles signalés), relecture,
   vérification et diff au-dessus de « Mettre en service » ; pas de diff
   visible, pas de bouton (Sécu validation-deploiement-sans-diff-visible).
+  La liste des fichiers vient de `ChangedPaths`, pas du diff coupé ; un
+  diff tronqué exige une confirmation, vérifiée aussi par le serveur.
 - Un diff qui touche `go.mod`/`go.sum`/`go.work` n'est jamais déployé
   seul : il attend un clic (SEC-04, Audit 06). Aucune dépendance nouvelle
   sans validation humaine.
@@ -431,6 +433,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     hooks ni configuration globale, environnement `safecmd.Env` ;
     `<copie>/.git` en lecture seule dans le bac à sable.
   - Dépôt `.git` imbriqué refusé, jamais de descente dans un sous-module.
+- **Ticket « Sécu fichiers-sensibles-masques-par-diff-tronque [moyenne] » : fait.**
+  - `Ticket.ChangedFiles` (liste complète, `ChangedPaths`) fait foi pour la
+    page et la reprise ; diff gardé dans l'ordre sensibles, ordinaires,
+    générés, puis coupé ; fichiers hors diff signalés.
+  - `AcceptReviewed` refuse un diff vide (`ErrNoDiff`) et un diff tronqué
+    sans confirmation (`?clipped=1`, `ErrClippedDiffNotConfirmed`).
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

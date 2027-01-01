@@ -272,6 +272,11 @@ type Ticket struct {
 	Branch string `bson:"branch,omitempty"`
 	Diff   string `bson:"diff,omitempty"`
 	Report string `bson:"report,omitempty"`
+	// ChangedFiles : la liste complète des fichiers touchés
+	// (Workspace.ChangedPaths), prise avant la coupure du diff (Diff peut
+	// être tronqué, MaxStoredDiff) ; elle fait foi pour la page et la
+	// reprise. Vide (tickets d'avant) : tirée de Diff.
+	ChangedFiles []string `bson:"changed_files,omitempty"`
 	// Pushed : commit de main poussé vers GitHub depuis ce ticket.
 	Pushed string `bson:"pushed,omitempty"`
 	// Review : verdict du relecteur sur le diff soumis à la revue (jalon
@@ -312,6 +317,37 @@ func (t Ticket) Summary() string {
 		}
 	}
 	return ""
+}
+
+// Files : les fichiers touchés par le travail du ticket — la liste
+// complète enregistrée, sinon (tickets d'avant) celle du diff gardé.
+func (t Ticket) Files() []string {
+	if len(t.ChangedFiles) > 0 {
+		return t.ChangedFiles
+	}
+	return ChangedFiles(t.Diff)
+}
+
+// DiffClipped : le diff gardé a été coupé (clip), des fichiers peuvent
+// manquer à l'affichage.
+func (t Ticket) DiffClipped() bool {
+	return strings.HasSuffix(t.Diff, "\n…")
+}
+
+// HiddenFiles : les fichiers touchés qui n'apparaissent pas dans le diff
+// gardé (passés après la coupure).
+func (t Ticket) HiddenFiles() []string {
+	shown := map[string]bool{}
+	for _, p := range ChangedFiles(t.Diff) {
+		shown[p] = true
+	}
+	var out []string
+	for _, p := range t.Files() {
+		if !shown[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // EffectiveKind : le type du ticket ; sans type explicite, déduit du

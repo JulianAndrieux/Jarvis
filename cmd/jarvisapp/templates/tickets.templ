@@ -156,7 +156,9 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 			case tickets.PlanReady:
 				@ticketButton(t, "approve", "Continuer")
 			case tickets.Review:
-				if ticketHasDiff(t) {
+				if ticketHasDiff(t) && ticketDiffClipped(t) {
+					@ticketAcceptClippedButton(t)
+				} else if ticketHasDiff(t) {
 					@ticketButton(t, "accept", "Mettre en service")
 				}
 			case tickets.Cancelled:
@@ -183,16 +185,21 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 // modèle : échappé par templ, le diff par renderDiff.
 templ ticketReviewDetails(t tickets.Ticket) {
 	<div class="section-title">À vérifier avant la mise en service</div>
-	if s := ticketSensitiveFiles(t.Diff); s != "" {
+	if s := ticketSensitiveFiles(t); s != "" {
 		<p class="warn-box">Ce diff touche des fichiers sensibles : { s } — relis-les en priorité.</p>
 	}
 	if ticketDiffClipped(t) {
-		<p class="warn-box">Diff tronqué à l'affichage : le diff complet est sur la branche { t.Branch }.</p>
+		<p class="warn-box">Diff tronqué à l'affichage : { strconv.Itoa(ticketHiddenCount(t)) } fichier(s) n'y figurent pas (marqués ci-dessous) — le diff complet est sur la branche { t.Branch }.</p>
 	}
-	if files := ticketDiffFiles(t.Diff); len(files) > 0 {
+	if files := ticketDiffFiles(t); len(files) > 0 {
 		<ul class="ticket-files">
 			for _, f := range files {
-				<li class={ templ.KV("file-sensitive", f.Sensitive) }>{ f.Path }</li>
+				<li class={ templ.KV("file-sensitive", f.Sensitive) }>
+					{ f.Path }
+					if f.Hidden {
+						{ " — absent du diff affiché" }
+					}
+				</li>
 			}
 		</ul>
 	}
@@ -222,6 +229,12 @@ templ ticketReviewDetails(t tickets.Ticket) {
 
 templ ticketButton(t tickets.Ticket, action, label string) {
 	<button class="button-primary" hx-post={ "/tickets/" + t.ID + "/" + action } hx-target="#ticket-panel" hx-swap="outerHTML" hx-disabled-elt="this">{ label }</button>
+}
+
+// ticketAcceptClippedButton : diff tronqué, la mise en service se confirme
+// explicitement (le serveur refuse sans ?clipped=1).
+templ ticketAcceptClippedButton(t tickets.Ticket) {
+	<button class="button-primary" hx-post={ "/tickets/" + t.ID + "/accept?clipped=1" } hx-confirm={ ticketAcceptClippedConfirm(t) } hx-target="#ticket-panel" hx-swap="outerHTML" hx-disabled-elt="this">Mettre en service (diff tronqué)</button>
 }
 
 // ticketKindForm : le type du ticket, changeable à toute étape (ticket

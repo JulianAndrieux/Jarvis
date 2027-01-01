@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -230,21 +231,45 @@ type TicketDiffFile struct {
 	Path string
 	// Sensitive : à relire en priorité (tickets.IsSensitivePath).
 	Sensitive bool
+	// Hidden : absent du diff affiché (coupé).
+	Hidden bool
 }
 
-// ticketDiffFiles : les fichiers touchés, sensibles signalés.
-func ticketDiffFiles(diff string) []TicketDiffFile {
+// ticketDiffFiles : les fichiers touchés — la liste complète enregistrée,
+// pas celle du diff coupé —, sensibles et absents du diff signalés.
+func ticketDiffFiles(t tickets.Ticket) []TicketDiffFile {
+	hidden := map[string]bool{}
+	for _, p := range t.HiddenFiles() {
+		hidden[p] = true
+	}
 	var out []TicketDiffFile
-	for _, p := range tickets.ChangedFiles(diff) {
-		out = append(out, TicketDiffFile{Path: p, Sensitive: tickets.IsSensitivePath(p)})
+	for _, p := range t.Files() {
+		out = append(out, TicketDiffFile{Path: p, Sensitive: tickets.IsSensitivePath(p), Hidden: hidden[p]})
 	}
 	return out
 }
 
-// ticketSensitiveFiles : les fichiers sensibles, séparés par des virgules
-// ("" : aucun).
-func ticketSensitiveFiles(diff string) string {
-	return strings.Join(tickets.SensitiveFiles(diff), ", ")
+// ticketSensitiveFiles : les fichiers sensibles touchés (liste complète),
+// séparés par des virgules ("" : aucun).
+func ticketSensitiveFiles(t tickets.Ticket) string {
+	var out []string
+	for _, p := range t.Files() {
+		if tickets.IsSensitivePath(p) {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// ticketHiddenCount : combien de fichiers touchés manquent au diff affiché.
+func ticketHiddenCount(t tickets.Ticket) int {
+	return len(t.HiddenFiles())
+}
+
+// ticketAcceptClippedConfirm : la question posée avant de mettre en
+// service un diff tronqué (texte échappé par templ).
+func ticketAcceptClippedConfirm(t tickets.Ticket) string {
+	return fmt.Sprintf("Diff tronqué : %d fichier(s) n'ont pas été affichés. Mettre en service la branche entière (%s) ?", ticketHiddenCount(t), t.Branch)
 }
 
 // ticketHasDiff : le diff du ticket touche au moins un fichier, donc la
@@ -255,7 +280,7 @@ func ticketHasDiff(t tickets.Ticket) bool {
 
 // ticketDiffClipped : le diff gardé en base a été tronqué (clip).
 func ticketDiffClipped(t tickets.Ticket) bool {
-	return strings.HasSuffix(t.Diff, "\n…")
+	return t.DiffClipped()
 }
 
 // reviewVerdictLabel : le verdict de la relecture, en clair.
