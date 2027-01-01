@@ -424,6 +424,10 @@ type Developer interface {
 type Workspace interface {
 	Prepare(ctx context.Context, id string) (dir string, err error)
 	Diff(ctx context.Context, dir string) (string, error)
+	// ChangedPaths : les fichiers modifiés depuis la base commune avec
+	// main, dans un format indépendant de la configuration git — la liste
+	// que lit le contrôle SEC-04.
+	ChangedPaths(ctx context.Context, dir string) ([]string, error)
 	Commit(ctx context.Context, dir, message string) error
 	// MergeBase intègre main dans la copie. En cas de conflit, la fusion est
 	// commitée avec ses marqueurs et conflicts nomme les fichiers : c'est au

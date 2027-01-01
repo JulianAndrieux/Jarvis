@@ -41,6 +41,8 @@ func (d *fakeDeveloper) Requests() []DevRequest {
 type fakeWorkspace struct {
 	mu        sync.Mutex
 	diff      string
+	paths     []string // rendus par ChangedPaths (nil : tirés de diff)
+	pathsErr  error
 	commits   []string
 	discarded []string
 	conflicts []string // rendus par MergeBase
@@ -58,6 +60,15 @@ func (w *fakeWorkspace) Prepare(ctx context.Context, id string) (string, error) 
 	return "/ws/" + id, nil
 }
 func (w *fakeWorkspace) Diff(ctx context.Context, dir string) (string, error) { return w.diff, nil }
+func (w *fakeWorkspace) ChangedPaths(ctx context.Context, dir string) ([]string, error) {
+	if w.pathsErr != nil {
+		return nil, w.pathsErr
+	}
+	if w.paths != nil {
+		return w.paths, nil
+	}
+	return ChangedFiles(w.diff), nil
+}
 func (w *fakeWorkspace) Commit(ctx context.Context, dir, msg string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

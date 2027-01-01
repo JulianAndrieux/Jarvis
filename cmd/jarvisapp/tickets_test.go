@@ -168,8 +168,11 @@ func (stubDeveloper) Develop(ctx context.Context, req tickets.DevRequest, onStep
 
 type stubWorkspace struct{ diff string }
 
-func (w stubWorkspace) Prepare(ctx context.Context, id string) (string, error)    { return "/ws", nil }
-func (w stubWorkspace) Diff(ctx context.Context, dir string) (string, error)      { return w.diff, nil }
+func (w stubWorkspace) Prepare(ctx context.Context, id string) (string, error) { return "/ws", nil }
+func (w stubWorkspace) Diff(ctx context.Context, dir string) (string, error)   { return w.diff, nil }
+func (w stubWorkspace) ChangedPaths(ctx context.Context, dir string) ([]string, error) {
+	return tickets.ChangedFiles(w.diff), nil
+}
 func (stubWorkspace) MergeBase(ctx context.Context, dir string) ([]string, error) { return nil, nil }
 func (stubWorkspace) Commit(ctx context.Context, dir, msg string) error           { return nil }
 func (stubWorkspace) Discard(ctx context.Context, id string) error                { return nil }

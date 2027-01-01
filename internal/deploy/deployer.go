@@ -19,6 +19,9 @@ type Git interface {
 	SyncWithBase(ctx context.Context, dir string) error
 	// Diff : ce que la branche apporte depuis sa base commune avec main.
 	Diff(ctx context.Context, dir string) (string, error)
+	// ChangedPaths : les fichiers modifiés depuis cette base, au format
+	// stable, indépendant de la configuration git (SEC-04).
+	ChangedPaths(ctx context.Context, dir string) ([]string, error)
 	BaseHead(ctx context.Context) (string, error)
 	Promote(ctx context.Context, id string) (string, error)
 	RestoreBase(ctx context.Context, prev, message string) (string, error)
@@ -83,7 +86,14 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	// humain. Défense en profondeur : le gestionnaire des tickets retient
 	// déjà ces diffs en revue ; seul le clic de l'utilisateur pose la
 	// validation dans le contexte.
-	if files := tickets.ModuleFiles(changes); len(files) > 0 {
+	// La liste des fichiers au format stable, pas les en-têtes du diff,
+	// dont les préfixes dépendent de la configuration git (ticket « Sécu
+	// sec04-detection-go-mod-prefixes-git ») ; sans elle, refus.
+	paths, err := d.Git.ChangedPaths(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("liste des fichiers modifiés impossible : %w", err)
+	}
+	if files := tickets.ModulePaths(paths); len(files) > 0 {
 		if !tickets.ModuleChangesApproved(ctx) {
 			return fmt.Errorf("%w : la branche modifie %s", tickets.ErrModuleChangeNeedsApproval, strings.Join(files, ", "))
 		}

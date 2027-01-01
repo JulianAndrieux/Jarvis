@@ -14,8 +14,10 @@ import (
 type fakeGit struct {
 	calls                  []string
 	dirty, conflict, noFF  error
-	unchanged              bool   // la branche n'apporte rien par rapport à main
-	diff                   string // diff rendu, s'il est donné
+	unchanged              bool     // la branche n'apporte rien par rapport à main
+	diff                   string   // diff rendu, s'il est donné
+	paths                  []string // rendus par ChangedPaths (nil : tirés du diff)
+	pathsErr               error
 	head                   string
 	restoredTo, restoreMsg string
 }
@@ -40,6 +42,16 @@ func (g *fakeGit) Diff(ctx context.Context, dir string) (string, error) {
 		return g.diff, nil
 	}
 	return "+x", nil
+}
+func (g *fakeGit) ChangedPaths(ctx context.Context, dir string) ([]string, error) {
+	if g.pathsErr != nil {
+		return nil, g.pathsErr
+	}
+	if g.paths != nil {
+		return g.paths, nil
+	}
+	d, _ := g.Diff(ctx, dir)
+	return tickets.ChangedFiles(d), nil
 }
 func (g *fakeGit) BaseHead(ctx context.Context) (string, error) { return g.head, nil }
 func (g *fakeGit) Promote(ctx context.Context, id string) (string, error) {
@@ -199,6 +211,37 @@ func TestDeploy_ModuleChangeRefusedWithoutApproval(t *testing.T) {
 	}
 	if len(h.restarts) != 0 {
 		t.Error("restarted")
+	}
+}
+
+// Ticket « Sécu sec04-detection-go-mod-prefixes-git » : avec
+// diff.noprefix, l'en-tête devient « diff --git go.mod go.mod » ; la
+// défense en profondeur lit la liste stable des fichiers, pas ce texte.
+func TestDeploy_ModuleChangeRefusedWithoutGitPrefixes(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = "diff --git go.mod go.mod\n--- go.mod\n+++ go.mod\n+require example.com/x v1.0.0\n"
+	h.git.paths = []string{"go.mod"}
+	err := h.deploy()
+	if !errors.Is(err, tickets.ErrModuleChangeNeedsApproval) || !strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("Deploy() = %v, want ErrModuleChangeNeedsApproval naming go.mod", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want to stop before verification", got)
+	}
+	if len(h.restarts) != 0 {
+		t.Error("restarted")
+	}
+}
+
+// Sans liste des fichiers modifiés, refus par défaut.
+func TestDeploy_ChangedPathsErrorRefuses(t *testing.T) {
+	h := newHarness(t)
+	h.git.pathsErr = errors.New("git en panne")
+	if err := h.deploy(); err == nil || !strings.Contains(err.Error(), "git en panne") {
+		t.Fatalf("Deploy() = %v, want the listing error", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want to stop before verification", got)
 	}
 }
 

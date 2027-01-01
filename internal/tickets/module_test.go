@@ -28,6 +28,19 @@ func TestModuleFiles(t *testing.T) {
 	}
 }
 
+// ModulePaths filtre la liste stable de Workspace.ChangedPaths (ticket
+// « Sécu sec04-detection-go-mod-prefixes-git »).
+func TestModulePaths(t *testing.T) {
+	in := []string{"a.go", "tools/go.mod", "go.sum", "docs/go.mod.md", "go.mod", "go.sum", "go.work", "go.work.sum", "café/go.mod"}
+	want := []string{"tools/go.mod", "go.sum", "go.mod", "go.work", "go.work.sum", "café/go.mod"}
+	if got := ModulePaths(in); !reflect.DeepEqual(got, want) {
+		t.Errorf("ModulePaths() = %q, want %q", got, want)
+	}
+	if got := ModulePaths(nil); got != nil {
+		t.Errorf("ModulePaths(nil) = %q, want nil", got)
+	}
+}
+
 func TestModuleChangesApproved(t *testing.T) {
 	if ModuleChangesApproved(context.Background()) {
 		t.Error("approved without a user click")

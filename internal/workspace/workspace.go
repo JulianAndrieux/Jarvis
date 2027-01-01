@@ -80,7 +80,50 @@ func (m Manager) branchExists(ctx context.Context, branch string) bool {
 // son point de départ sur main — commitées ou non, fichiers nouveaux
 // compris. Comparer à la base commune, pas à la pointe de main : main
 // peut avoir avancé depuis, et ses commits apparaîtraient à l'envers.
+//
+// Le format est forcé (préfixes a/ b/, sans couleur ni diff externe),
+// quelle que soit la configuration git du dépôt ou de l'utilisateur : le
+// diff gardé sur le ticket est relu par tickets.ChangedFiles,
+// SensitiveFiles et l'écran de revue (ticket « Sécu
+// sec04-detection-go-mod-prefixes-git »).
 func (m Manager) Diff(ctx context.Context, dir string) (string, error) {
+	base, err := m.mergeBase(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return m.git(ctx, dir, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
+		"diff", "--cached", "--no-color", "--no-ext-diff", "--no-relative",
+		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base)
+}
+
+// ChangedPaths : les fichiers modifiés depuis la base commune avec main,
+// commités ou non, dans un format stable, indépendant de la configuration
+// git (préfixes, couleurs, guillemets, renommages) : un chemin par entrée,
+// tel quel. C'est la liste que lit le contrôle SEC-04 (go.mod/go.sum) ;
+// un renommage compte pour ses deux chemins.
+func (m Manager) ChangedPaths(ctx context.Context, dir string) ([]string, error) {
+	base, err := m.mergeBase(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.git(ctx, dir, "-c", "core.quotePath=false",
+		"diff", "--cached", "--name-only", "-z", "--no-renames", "--no-relative",
+		"--no-ext-diff", "--no-color", "--end-of-options", base)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+// mergeBase indexe tout le travail de la copie et rend le point de départ
+// de la branche sur main.
+func (m Manager) mergeBase(ctx context.Context, dir string) (string, error) {
 	if _, err := m.git(ctx, dir, "add", "-A"); err != nil {
 		return "", err
 	}
@@ -88,7 +131,7 @@ func (m Manager) Diff(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.git(ctx, dir, "diff", "--cached", strings.TrimSpace(base))
+	return strings.TrimSpace(base), nil
 }
 
 // Commit enregistre les modifications sur la branche du ticket.

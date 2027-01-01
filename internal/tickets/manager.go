@@ -1238,6 +1238,14 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.fail(ctx, t, "L'agent n'a apporté aucune modification.", report)
 			return
 		}
+		// Audit SEC-04 : la liste des fichiers, au format stable, et non
+		// les en-têtes du diff (préfixes changés par diff.noprefix,
+		// diff.mnemonicPrefix…). Sans elle, refus par défaut.
+		paths, err := m.Workspace.ChangedPaths(ctx, dir)
+		if err != nil {
+			stop("Liste des fichiers modifiés impossible : "+err.Error(), report)
+			return
+		}
 		if hasConflictMarkers(diff) {
 			failure = fmt.Sprintf("Des marqueurs de conflit restent dans les fichiers après %d tentatives.", attempts)
 			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Marqueurs de conflit non résolus"})
@@ -1280,7 +1288,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			return
 		}
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
-		mods := ModuleFiles(diff)
+		mods := ModulePaths(paths)
 		switch {
 		case len(mods) > 0 && m.Autopilot:
 			// Audit SEC-04 : une dépendance n'entre jamais dans main sans

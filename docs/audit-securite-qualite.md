@@ -230,6 +230,21 @@ posée par le seul clic de l'utilisateur ; erreur
 `ErrModuleChangeNeedsApproval`, ticket ramené en revue, jamais en échec
 relancé). Tests : `TestDeploy_ModuleChangeRefusedWithoutApproval`,
 `TestManager_AutopilotHoldsModuleChangesForValidation`.
+**Complément (01/01/2027, ticket « Sécu sec04-detection-go-mod-prefixes-git »)** :
+la détection lisait les en-têtes `diff --git a/… b/…` du diff, produit
+avec la configuration git de l'utilisateur et du dépôt ; `diff.noprefix`,
+`diff.mnemonicPrefix` (`c/`/`i/`), `diff.srcPrefix`/`dstPrefix` ou un
+chemin entre guillemets la rendaient aveugle, sans erreur. Elle ne lit plus
+le texte du diff : `develop()` et `deploy.Deployer` passent par
+`workspace.Manager.ChangedPaths` (`git diff --cached --name-only -z
+--no-renames`, `core.quotePath=false`) filtrée par `tickets.ModulePaths` ;
+une erreur de liste fait refuser. `Diff` force en outre les préfixes
+`a/`/`b/`, sans couleur ni diff externe, pour le diff gardé sur le ticket.
+Tests : `TestManager_DiffAndChangedPathsIgnoreGitPrefixConfig`,
+`TestManager_AutopilotHoldsModuleChangesWithoutGitPrefixes`,
+`TestDeploy_ModuleChangeRefusedWithoutGitPrefixes`,
+`TestDeploy_ChangedPathsErrorRefuses`,
+`TestManager_ChangedPathsErrorStopsBeforeDeployment`.
 
 ### SEC-05 — Pilote automatique actif sans authentification (corrigé)
 **Gravité** : haute

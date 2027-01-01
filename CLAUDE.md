@@ -414,6 +414,10 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
   - `tickets.Kind` (liste fermée) : choisi à la création, changé à toute
     étape (`Store.SetKind`, jamais `Update`) ; anciens tickets déduits du
     titre (« Audit », « Sécu ») ; filtre `?kind=` combiné à `?status=`.
+- **Ticket « Sécu sec04-detection-go-mod-prefixes-git [moyenne] » : fait.**
+  - SEC-04 décide sur `workspace.ChangedPaths` (`--name-only -z`) +
+    `tickets.ModulePaths`, plus sur les en-têtes du diff ; `Diff` force
+    les préfixes `a/`/`b/`, sans couleur.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

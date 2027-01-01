@@ -309,6 +309,63 @@ func TestManager_AutopilotHoldsModuleChangesForValidation(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu sec04-detection-go-mod-prefixes-git » : avec
+// diff.mnemonicPrefix (ou noprefix), les en-têtes du diff n'ont plus
+// « a/ » « b/ ». Le contrôle SEC-04 lit la liste stable des fichiers, pas
+// le texte du diff : go.mod est toujours retenu.
+func TestManager_AutopilotHoldsModuleChangesWithoutGitPrefixes(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.Workspace = &fakeWorkspace{
+		diff:  "diff --git c/go.mod i/go.mod\n--- c/go.mod\n+++ i/go.mod\n+require x\n+++ i/x_test.go\n+x",
+		paths: []string{"go.mod", "x_test.go"},
+	}
+	m.Verifier = &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("a go.mod change was deployed without the user's validation (diff without a/ b/ prefixes)")
+	}
+	got, _, _ := s.Get(ctx, tk.ID)
+	found := false
+	for _, e := range got.Events {
+		found = found || (strings.Contains(e.Text, "go.mod") && strings.Contains(e.Text, "attend ta validation"))
+	}
+	if !found {
+		t.Errorf("thread does not say go.mod waits for validation: %+v", got.Events)
+	}
+}
+
+// Sans liste des fichiers modifiés, le contrôle SEC-04 ne peut rien
+// affirmer : le ticket ne part pas en service.
+func TestManager_ChangedPathsErrorStopsBeforeDeployment(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.Workspace = &fakeWorkspace{diff: "diff --git a/x.go b/x.go\n+x\ndiff --git a/x_test.go b/x_test.go\n+x", pathsErr: errors.New("git en panne")}
+	m.Verifier = &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Failed)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("deployed although the changed files could not be listed")
+	}
+}
+
 func TestManager_AutoDeployNeverCarriesModuleApproval(t *testing.T) {
 	m, _ := newManager(&fakeAnalyst{})
 	set, _, _, _ := claudeSet()

@@ -5188,6 +5188,29 @@ décisions : `docs/plan-multi-environnement.md`.
   - **Limite** : un ticket saisi à la main dont le titre commence par
     « Audit » ou « Sécu » est classé ainsi tant qu'aucun type n'est choisi ;
     les comptes des pastilles restent des minimums au-delà de `MaxList`.
+- **Ticket « Sécu sec04-detection-go-mod-prefixes-git — La détection des changements de go.mod ne dépend plus des préfixes de git diff [moyenne] » : fait.**
+  - **Faille** : `tickets.ModuleFiles` ne lisait que les lignes
+    `diff --git a/…` ; avec `diff.noprefix`, `diff.mnemonicPrefix`
+    (`c/`/`i/`, le cas commit/index de `Diff`), `diff.srcPrefix`/
+    `dstPrefix` ou un chemin entre guillemets, elle rendait une liste vide
+    et un `require` ajouté partait en service sans regard humain. Les clés
+    peuvent venir de la config globale ou d'un `go test` qui écrit dans le
+    `.git/config` partagé.
+  - **Correctif** : `workspace.Manager.ChangedPaths` (`--name-only -z
+    --no-renames --no-relative`, `core.quotePath=false` ; un renommage
+    compte pour ses deux chemins) et `tickets.ModulePaths` ; `develop()`
+    et `deploy.Deployer` (interfaces `Workspace` et `Git`) décident sur
+    cette liste, et refusent si elle est impossible à obtenir.
+  - **Diff gardé** : `Diff` force `--src-prefix=a/ --dst-prefix=b/`,
+    `--no-color`, `--no-ext-diff`, `-c diff.noprefix=false -c
+    diff.mnemonicPrefix=false` ; `ModuleFiles` (relu par
+    `RecoverOrphaned`) devient `ModulePaths(ChangedFiles(diff))`.
+  - **Non fait, volontairement** : `GIT_CONFIG_GLOBAL=/dev/null` casserait
+    le push (identifiants, `safe.directory`).
+  - Tests : réglages posés dans un vrai dépôt (`mnemonicPrefix`,
+    `noprefix`, `src/dstPrefix`, couleur forcée, `quotePath`, `relative`,
+    chemin `café/go.mod`, renommage de go.mod) ; pilote automatique et
+    déployeur vus rouges avec un diff `c/`/`i/` puis `go.mod go.mod`.
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
