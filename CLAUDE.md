@@ -5225,6 +5225,45 @@ décisions : `docs/plan-multi-environnement.md`.
     son cadre, direct des caméras : `blob:` à ajouter à `media-src` s'il est
     refusé).
 
+- **Ticket « Audit 17 — Découper `main.go` et `jobs.go` [QUA-02] » : fait,
+  sans changement de comportement.** `main.go` faisait ~1 200 lignes de
+  flags et de câblage non testé, `jobs.go` ~1 380.
+  - **Flags** : `cmd/jarvisapp/flags.go`, une structure par domaine
+    (`appFlags` : écoute, modèles, base, sauvegarde, documents, agent,
+    tickets, assistant, emails, marchés, notifications, supervision, bac à
+    sable), `registerFlags(fs)`, `check` (erreurs de démarrage) et
+    `resolve` (défauts dérivés). **Référence figée** :
+    `testdata/flags.golden`, produite par l'ancien binaire — noms, défauts
+    et aides identiques (`deploy.OverrideFlags` relance le binaire avec ces
+    noms). **Règle** : un nouveau flag va dans la structure de son domaine,
+    puis la référence se régénère délibérément
+    (`HOME=/home/jarvis-test go run ./cmd/jarvisapp -h`, sans la première
+    ligne).
+  - **Câblage** : `wire_database.go`, `wire_stores.go`, `wire_pipeline.go`,
+    `wire_jobs.go`, `wire_models.go`, `wire_mail.go`, `wire_tickets.go`,
+    `wire_markets.go`, `wire_assistant.go`, `wire_changeset.go`,
+    `wire_auth.go`, `wire_start.go`, chacun avec ses tests ; `log.Fatalf`
+    remplacés par des erreurs au même texte, rendues à `run`. `main.go`
+    (~260 lignes) enchaîne ces fonctions dans l'ordre de démarrage d'avant
+    (crochets de fin de traitement avant `RecoverOrphaned`, retenue du
+    déploiement avant le règlement du marqueur, écoute avant le règlement,
+    tickets d'audit avant la relève). **Règle** : un nouveau câblage va
+    dans un `wire_*.go` testé, pas dans `run`.
+  - **`internal/webapp/jobs.go`** découpé par simple déplacement (aucune
+    ligne modifiée) : `queue.go` (soumission, file, traitement, fin),
+    `index.go` (stocker et indexer), `ai.go` (IA à la demande),
+    `thumbnail.go`, `recover.go` ; `jobs.go` garde les types, les erreurs
+    et les accès simples.
+  - **Normes** : `lifecycle_norm_test.go` et `sandbox_norm_test.go` lisent
+    `main.go`, `flags.go` et les `wire_*.go` (au moins cinq fichiers,
+    sinon norme périmée) ; `internal/projectinfo/filesize_norm_test.go`
+    borne `main.go` à 400 lignes et `jobs.go` à 500, et exige les fichiers
+    du découpage.
+  - **Limites** : `server.go` n'est pas découpé ; l'ouverture des stores
+    MongoDB et la branche avec authentification restent sans test
+    unitaire (base réelle nécessaire) — le démarrage réel reste à voir
+    après déploiement.
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

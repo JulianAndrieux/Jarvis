@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// Norme du bac à sable (audit SEC-17, SEC-13), vérifiée sur le source de
-// main.go : chaque lanceur de code non fiable reçoit le bac à sable. Un
+// Norme du bac à sable (audit SEC-17, SEC-13), vérifiée sur le source du
+// câblage (main.go, flags.go, wire_*.go) : chaque lanceur de code non fiable reçoit le bac à sable. Un
 // nouveau convertisseur ou une nouvelle vérification oubliés font échouer
 // le test.
 var sandboxedTypes = map[string]map[string]bool{
@@ -19,9 +19,9 @@ var sandboxedTypes = map[string]map[string]bool{
 }
 
 func TestMain_EveryUntrustedRunnerGetsTheSandbox(t *testing.T) {
-	fset, f := parseMainFile(t)
+	fset, files := parseWiringFiles(t)
 	seen := map[string]int{}
-	ast.Inspect(f, func(n ast.Node) bool {
+	inspectAll(files, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true
@@ -50,7 +50,7 @@ func TestMain_EveryUntrustedRunnerGetsTheSandbox(t *testing.T) {
 	for pkg, types := range sandboxedTypes {
 		for typ := range types {
 			if seen[pkg+"."+typ] == 0 {
-				t.Errorf("%s.%s absent de main.go : norme périmée ?", pkg, typ)
+				t.Errorf("%s.%s absent de main.go et des wire_*.go : norme périmée ?", pkg, typ)
 			}
 		}
 	}

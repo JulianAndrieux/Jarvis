@@ -466,6 +466,11 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 | Caméras | `--cameras-url` |
 | Supervision | `--monitor`, `--monitor-interval`, `--availability-file`, `--atlas-quota-mb`, `--nvidia-smi` |
 
+Les flags sont déclarés par domaine dans `cmd/jarvisapp/flags.go`
+(structures `appFlags`, figées par `testdata/flags.golden`) ; le câblage
+vit dans des `wire_*.go` testés, et `main.go` ne fait que les enchaîner
+dans l'ordre de démarrage (audit QUA-02).
+
 ## Tests et normes
 
 - `go test ./...` : unitaire, sans GPU, réseau ni secret.
@@ -485,7 +490,10 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
     (`internal/projectinfo/docs_norm_test.go`) ;
   - liste de recette (`docs/recette.md`) : forme des points, dates,
     commandes `go test -tags` non périmées, thèmes du constat QUA-05
-    (`internal/projectinfo/recette_norm_test.go`).
+    (`internal/projectinfo/recette_norm_test.go`) ;
+  - longueur des fichiers de câblage : `main.go` ≤ 400 lignes,
+    `internal/webapp/jobs.go` ≤ 500 (`filesize_norm_test.go`), et flags
+    identiques à la référence (`cmd/jarvisapp/flags_test.go`).
 - Onglet Admin › Tests : lancer les tests depuis l'interface.
 
 ## Fonctionnalités par écran

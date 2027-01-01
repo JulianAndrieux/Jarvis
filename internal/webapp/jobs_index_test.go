@@ -360,9 +360,14 @@ func TestJobManager_SubmitIndexOnly_StorageFull_StopsAndPauses(t *testing.T) {
 	ctl.mu.Unlock()
 
 	now = now.Add(StorageFullPause + time.Second)
-	if _, err := m.SubmitIndexOnly(ctx, "c.pdf", "", []byte("%PDF c")); err != nil {
+	job, err := m.SubmitIndexOnly(ctx, "c.pdf", "", []byte("%PDF c"))
+	if err != nil {
 		t.Fatalf("après la pause : %v", err)
 	}
+	// Attendre la fin de l'indexation : sinon elle écrit encore son
+	// fichier temporaire pendant le nettoyage de t.TempDir (échec
+	// intermittent sous charge).
+	waitForStatus(t, m, job.ID, StatusIndexed)
 }
 
 // testClock : horloge réglable, lue par les goroutines d'indexation.

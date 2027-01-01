@@ -1,0 +1,252 @@
+  -accounts-prefix string
+    	Préfixe des collections MongoDB des comptes (users, envs, memberships, sessions) (default "accounts_")
+  -addr string
+    	Adresse d'écoute HTTP (default "127.0.0.1:8090")
+  -agent-context-chars int
+    	Taille maximale (caractères) de la conversation envoyée à l'agent — à adapter au contexte du serveur (8192 jetons aujourd'hui) (default 16000)
+  -agent-dev
+    	Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire) (default true)
+  -agent-max-tokens int
+    	Jetons générés au plus par réponse de l'agent des tickets (0 : pas de limite) — une réécriture qui s'emballe est coupée vite au lieu de saturer le contexte (default 2048)
+  -agent-model string
+    	Modèle de l'agent des tickets ; vide = --llm-model
+  -agent-review
+    	Relecture du diff vérifié par un agent, selon les standards (onglet Agents), avant la revue humaine (jalon 36) (default true)
+  -agent-temperature float
+    	Température de l'agent des tickets (0 : déterministe ; Qwen recommande 0,6 pour le code)
+  -agent-thinking
+    	Laisser l'agent des tickets réfléchir avant de répondre (sinon /no_think) — plus lent, meilleur sur les modèles qui en tirent parti
+  -agent-timeout duration
+    	Délai d'un appel au modèle de l'agent — un tour qui écrit un fichier entier peut prendre plusieurs minutes sur un modèle local lent (default 15m0s)
+  -agent-tool-output-chars int
+    	Taille maximale (caractères) d'une sortie d'outil de l'agent — 3000 pour Qwen3-8B à 8k jetons ; plus pour un modèle à grand contexte (default 3000)
+  -agent-url string
+    	URL du serveur du modèle de l'agent des tickets (compatible OpenAI, appels d'outils) ; vide = --llm-url
+  -agents-collection string
+    	Collection MongoDB des prompts des agents (onglet Agents) (default "agents")
+  -allowed-hosts string
+    	Noms d'hôte acceptés en plus de localhost, des adresses IP de la machine et de Tailscale, de --public-url et du nom de la machine (séparés par des virgules, ex. nom MagicDNS) ; tout autre en-tête Host reçoit 421 (protection contre le rebinding DNS)
+  -assistant
+    	Onglet Assistant : Claude cherche et agit dans les données de Jarvis par ses outils (jalon 55, exception n° 9 : ce qu'il lit part à l'API d'Anthropic), ou un modèle local au choix de l'utilisateur ; false = désactivé ; sans effet si aucun modèle n'est disponible (default true)
+  -assistant-collection string
+    	Collection MongoDB des conversations avec l'assistant (default "assistant_conversations")
+  -assistant-default-model string
+    	Modèle de l'assistant d'un user qui n'a rien choisi : claude, local-documents (le LLM des documents) ou local-code (le modèle de l'agent des tickets) ; indisponible : le premier proposé (default "claude")
+  -assistant-local
+    	Proposer à l'utilisateur les modèles locaux pour l'assistant (rien ne sort de la machine) ; false = Claude seul (default true)
+  -assistant-local-wait duration
+    	Attente maximale de la file des modèles locaux par une réponse de l'assistant ; au-delà, une consigne planifiée est reportée et une question échoue (default 5m0s)
+  -assistant-preferences-collection string
+    	Collection MongoDB des préférences de l'assistant (proposées par lui, retenues par l'utilisateur), par user et par environnement (default "assistant_preferences")
+  -assistant-schedules
+    	Consignes planifiées de l'assistant (résumé du matin…) : exécutées à leur heure, en arrière-plan, avec la portée de leur auteur — chacune envoie ce que l'assistant lit à l'API d'Anthropic (exception n° 9) ; false = aucune exécution ni section « Planifiées » ; sans effet sans assistant (default true)
+  -assistant-schedules-collection string
+    	Collection MongoDB des consignes planifiées de l'assistant (default "assistant_schedules")
+  -assistant-settings-collection string
+    	Collection MongoDB des réglages de l'assistant (validation de ses actions), par user et par environnement (default "assistant_settings")
+  -assistant-timeout duration
+    	Durée maximale d'une réponse de l'assistant (default 10m0s)
+  -assistant-web
+    	Case « autoriser le web pour cette question » de l'assistant (Claude seulement) : WebSearch et WebFetch de Claude Code pour cette question, les recherches et pages demandées partent vers le web via Anthropic (exception n° 9) ; false = case masquée et paramètre refusé ; jamais pour une consigne planifiée (default true)
+  -atlas-quota-mb int
+    	Quota de stockage d'Atlas en Mo, pour l'espace restant (512 = palier M0 ; 0 = inconnu) (default 512)
+  -audit-doc string
+    	Document d'audit sécurité et qualité, relatif à la racine du module (default "docs/audit-securite-qualite.md")
+  -audit-tickets
+    	Au démarrage, créer et lancer un ticket par ligne du plan de remédiation de l'audit (une seule fois par ligne) (default true)
+  -auth-config string
+    	Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45 (default "/home/jarvis-test/.jarvis/oauth.json")
+  -availability-file string
+    	Journal local de disponibilité de Jarvis (0600) ; vide = en mémoire seulement (default "/home/jarvis-test/.jarvis/availability.json")
+  -backup
+    	Sauvegarde quotidienne de la base en service (mongodump, archive compressée) (default true)
+  -backup-dir string
+    	Dossier des sauvegardes ; vide = ~/.jarvis/backups
+  -backup-full-days int
+    	Jours entre deux sauvegardes complètes, fichiers compris (dossier complet/) ; 0 = désactivées, la quotidienne contient alors tout (default 7)
+  -backup-full-keep int
+    	Sauvegardes complètes gardées sur le serveur (default 2)
+  -backup-keep int
+    	Sauvegardes gardées sur le serveur (default 14)
+  -backup-light-skip string
+    	Collections absentes de la sauvegarde quotidienne (les fichiers des documents), présentes dans la sauvegarde complète (default "jobs_files.files,jobs_files.chunks")
+  -backup-time string
+    	Heure de la sauvegarde quotidienne (HH:MM, heure locale du serveur) ; un créneau manqué est rattrapé au démarrage (default "22:00")
+  -backup-upload-cmd string
+    	Commande d'envoi de chaque sauvegarde vers un service cloud, lancée sans shell ({file} : chemin de l'archive, {name} : son nom), ex. rclone copyto {file} remote:jarvis/{name} — exception n° 10 ; vide = rien ne part
+  -bwrap string
+    	Binaire bubblewrap (paquet bubblewrap) (default "bwrap")
+  -calendar-config string
+    	Agendas ICS à lire (adresses secrètes chiffrées — fichier local 0600, rempli depuis Emails › Agenda) ; vide = aucun agenda téléchargé (default "/home/jarvis-test/.jarvis/calendar.json")
+  -calendar-interval duration
+    	Intervalle de rafraîchissement des agendas (default 15m0s)
+  -cameras-url string
+    	Onglet Caméras : adresse locale de go2rtc (vide = désactivé) (default "http://127.0.0.1:1984")
+  -changes-collection string
+    	Collection MongoDB du journal des modifications (onglet Activité) (default "changes")
+  -changeset-auto-commit
+    	Applique les modifications en attente dès qu'elles sont enregistrées (les conflits restent sur l'onglet Changements) ; faux = commit manuel (default true)
+  -changeset-collection string
+    	Collection MongoDB des modifications en attente de commit (onglet Changements) ; vide = écritures directes, sans changeset (default "changeset")
+  -chrome-path string
+    	Chrome, pour les captures de la relecture visuelle (default "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+  -claude-bin string
+    	Claude Code (CLI claude) pour les tickets confiés à Claude (jalon 41) ; vide = cherché sur le PATH ; introuvable = tickets au modèle local seulement
+  -claude-model string
+    	Modèle de Claude Code pour les tickets ; vide = celui par défaut du CLI
+  -claude-timeout duration
+    	Durée maximale d'une session de Claude Code (analyse, développement ou relecture) (default 1h0m0s)
+  -collect
+    	Collecte des prix à la minute et des actualités des marchés (jalon 54, exception réseau n° 8 : GDELT et flux RSS) ; sans effet si --polymarket=false (default true)
+  -collect-backfill duration
+    	Profondeur de la première collecte d'un marché (prix à la minute, GDELT) (default 720h0m0s)
+  -collect-per-tag int
+    	Événements les plus actifs collectés par catégorie (default 10)
+  -collect-tags string
+    	Catégories Polymarket collectées (tags Gamma, séparés par des virgules) (default "politics,geopolitics,economy,fed,crypto")
+  -db-fallback-marker string
+    	Marqueur d'un repli sur Atlas (base locale injoignable au démarrage) ; vide = ~/.jarvis/db-fallback.json
+  -db-local-only string
+    	Collections gardées dans la base locale, jamais envoyées à Atlas (les documents : trop gros pour lui) ; sans effet sans base locale (default "jobs,jobs_files.files,jobs_files.chunks")
+  -db-sync
+    	Réplication base locale → Atlas (change streams) et resynchronisation après un repli ; sans effet sans base locale (default true)
+  -deploy
+    	Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev) (default true)
+  -deploy-marker string
+    	Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)
+  -dpi int
+    	Résolution de rendu des pages (DPI) (default 200)
+  -folders-collection string
+    	Collection MongoDB des dossiers de la bibliothèque (onglet Documents) (default "folders")
+  -gdelt-url string
+    	API DOC de GDELT ; vide : GDELT non interrogé (default "https://api.gdeltproject.org/api/v2/doc/doc")
+  -index-concurrency int
+    	Imports « stocker et indexer » traités simultanément (conversion + texte natif, CPU seulement, sans modèle ; 1 ou 2) (default 1)
+  -llm-concurrency int
+    	Nombre de pages traitées en parallèle pour l'extraction LLM, par document ; 1 (défaut) = séquentiel. Un contenu dense (page transcrite par le VLM) peut faire échouer le serveur llama.cpp ("Context size has been exceeded") au-delà de 1 en parallèle sur ce type de matériel, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible (default 1)
+  -llm-model string
+    	Identifiant du modèle LLM servi
+  -llm-model-version string
+    	Version/quantization du modèle LLM
+  -llm-timeout duration
+    	Timeout par appel LLM (default 3m0s)
+  -llm-url string
+    	URL de base du serveur LLM compatible OpenAI
+  -mail-collection string
+    	Collection MongoDB des emails relevés (onglet Emails) (default "emails")
+  -mail-config string
+    	Configuration de la boîte mail (serveur, adresse, mot de passe d'application — fichier local 0600, jamais dans Atlas, rempli depuis l'onglet Emails) ; vide = pas de relève ni de tri (default "/home/jarvis-test/.jarvis/mail.json")
+  -mail-days int
+    	Première relève : les emails des N derniers jours (default 30)
+  -mail-files-collection string
+    	Collection MongoDB du contenu des pièces jointes (default "email_files")
+  -mail-interval duration
+    	Intervalle entre deux relèves de la boîte mail (default 5m0s)
+  -market-data-prefix string
+    	Préfixe des collections MongoDB de la collecte (cibles, prix, actualités) (default "market_")
+  -markets-collection string
+    	Collection MongoDB des marchés Polymarket suivis (onglet Marchés) (default "market_watches")
+  -models-file string
+    	Profils de modèles (documents / code) que jarvisapp charge selon le travail — écrit par le lanceur (jalon 37) ; vide : les serveurs de modèles sont gérés ailleurs
+  -module-dir string
+    	Racine du module Go à analyser pour le navigateur de code (vide = répertoire courant)
+  -mongo-collection string
+    	Collection MongoDB pour les jobs (default "jobs")
+  -mongo-db string
+    	Base MongoDB (default "jarvis")
+  -mongo-local-uri string
+    	URI de la base MongoDB locale du serveur (replica set, cf. docs/base-locale.md), utilisée en priorité, Atlas devenant sa réplique (jalon 57) ; vide = variable MONGO_LOCAL_URI ; vide aussi = Atlas seul
+  -mongo-uri string
+    	URI de connexion MongoDB (ex: Atlas) — stocke les jobs (document source, statut, résultat) ; vide = variable d'environnement MONGO_URI (préférable : une option est visible de tous dans ps)
+  -mongodump-bin string
+    	mongodump (paquet mongodb-database-tools) ; vide = cherché sur le PATH
+  -monitor
+    	Supervision de la machine (charge, disponibilité, tailles) dans Admin › Supervision (default true)
+  -monitor-interval duration
+    	Intervalle des mesures de charge de la machine (default 15s)
+  -news-feeds string
+    	Flux RSS/Atom relevés (Nom=https://…, séparés par des virgules) ; vide : aucun (default "Federal Reserve=https://www.federalreserve.gov/feeds/press_all.xml,BCE=https://www.ecb.europa.eu/rss/press.html,BBC World=https://feeds.bbci.co.uk/news/world/rss.xml,Guardian World=https://www.theguardian.com/world/rss,NYT Politics=https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml,Politico=https://rss.politico.com/politics-news.xml,Le Monde International=https://www.lemonde.fr/international/rss_full.xml,CoinDesk=https://www.coindesk.com/arc/outboundfeeds/rss/,Cointelegraph=https://cointelegraph.com/rss")
+  -notes-collection string
+    	Collection MongoDB des notes (onglet Notes) (default "notes")
+  -notification-settings-collection string
+    	Collection MongoDB des réglages des notifications, par user et par environnement (default "notification_settings")
+  -notifications
+    	Notifications de fin de long travail (réponse de l'assistant, document traité, ticket, résumé planifié) : la page sonde Jarvis toutes les 15 s, aucun service de push, rien ne sort de la machine ; false = désactivées (default true)
+  -notifications-collection string
+    	Collection MongoDB des notifications (gardées 30 jours), par user et par environnement (default "notifications")
+  -nvidia-smi string
+    	Chemin de nvidia-smi (vide = recherche dans le PATH puis WSL ; none = pas de GPU supervisé)
+  -out-dir string
+    	Répertoire de persistance locale additionnelle des résultats (JSON par page + log de rejeu) ; vide = pas de copie locale
+  -polymarket
+    	Onglet Marchés : lecture de l'API publique de Polymarket (jalon 53, exception réseau n° 7) ; false = aucune requête vers Polymarket (default true)
+  -polymarket-clob-url string
+    	API CLOB de Polymarket (carnets d'ordres) (default "https://clob.polymarket.com")
+  -polymarket-data-url string
+    	API data de Polymarket (historique des prix : courbes et collecte à la minute) (default "https://data-api.polymarket.com")
+  -polymarket-gamma-url string
+    	API Gamma de Polymarket (marchés, recherche) (default "https://gamma-api.polymarket.com")
+  -project-links-collection string
+    	Collection MongoDB des éléments rattachés aux projets (default "project_links")
+  -projects-collection string
+    	Collection MongoDB des projets (onglet Projets) (default "projects")
+  -public-url string
+    	Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)
+  -sandbox string
+    	Bac à sable bubblewrap du code des tickets (vérification, essai à blanc, relecture visuelle, sessions de Claude Code) et des conversions de fichiers (audit SEC-17, SEC-13) : auto (si bwrap fonctionne, sinon un avertissement), on (refuse de démarrer sans), off (default "auto")
+  -sandbox-gocache string
+    	Cache Go dédié au code des tickets dans le bac à sable ; vide = ~/.cache/jarvis-sandbox/go-build
+  -sandbox-hide string
+    	Chemins absolus masqués en plus dans le bac à sable (séparés par des virgules) — ~/.jarvis, ~/.ssh, ~/.claude… le sont déjà
+  -security-audit
+    	Agent sécurité : Claude Code audite main (lecture seule, instantané git) si main a changé, ouvre un ticket par faille et notifie les critiques ; sans effet sans Claude Code (default true)
+  -security-audit-interval duration
+    	Intervalle des réveils de l'agent sécurité (un audit seulement si main a changé) (default 1h0m0s)
+  -security-audit-max-age duration
+    	Audit complet du dépôt par l'agent sécurité au moins aussi souvent (default 24h0m0s)
+  -security-audit-max-tickets int
+    	Tickets non critiques ouverts par l'agent sécurité à chaque audit, au plus (les critiques le sont toujours) (default 3)
+  -security-audit-state string
+    	État de l'agent sécurité (dernier commit audité, constats) — fichier local 0600 ; vide = en mémoire, chaque redémarrage refait un audit complet (default "/home/jarvis-test/.jarvis/security-audit.json")
+  -tailnet-only
+    	Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local (default true)
+  -tasks-collection string
+    	Collection MongoDB des tâches (section À faire de la page Notes) (default "tasks")
+  -ticket-auto-push
+    	Pousser main vers GitHub après chaque ticket déployé (jamais de push forcé) (default true)
+  -ticket-auto-retry int
+    	Relances automatiques d'un ticket en échec (par la relève, un ticket à la fois ; budget rendu quand un nouveau plan est proposé) ; 0 = désactivées (default 2)
+  -ticket-autopilot
+    	Pilote automatique des tickets : plan validé sans l'utilisateur, diff déployé si la vérification et la relecture réussissent (sinon il est en échec, puis relancé) (default true)
+  -ticket-default-agent string
+    	Agent proposé par défaut à la création d'un ticket : claude ou local (local si Claude Code est introuvable) (default "claude")
+  -ticket-pickup duration
+    	Intervalle de la relève des tickets en brouillon (analyse lancée d'elle-même, un ticket à la fois) ; 0 = désactivée (default 5m0s)
+  -ticket-retry-delay duration
+    	Délai avant la relance automatique d'un ticket en échec, doublé à chaque relance (default 10m0s)
+  -tickets-collection string
+    	Collection MongoDB des tickets (default "tickets")
+  -visual-review
+    	Relecture visuelle des diffs qui touchent une page : captures avant/après jugées par le modèle de vision de l'agent (jalon 38) (default true)
+  -vlm-concurrency int
+    	Nombre de pages traitées en parallèle pour le VLM, par document ; 1 (défaut) = séquentiel. Le VLM (appels multimodaux) sature vite en parallèle, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible (default 1)
+  -vlm-model string
+    	Identifiant du modèle VLM servi
+  -vlm-model-version string
+    	Version/quantization du modèle VLM
+  -vlm-timeout duration
+    	Timeout par appel VLM (default 10m0s)
+  -vlm-url string
+    	URL de base du serveur VLM compatible OpenAI
+  -watch-dir string
+    	Dossier surveillé pour l'ingestion automatique de PDF ; vide = désactivée
+  -watch-env string
+    	Environnement auquel appartiennent les fichiers déposés dans --watch-dir : un document ingéré doit avoir un propriétaire (default "local")
+  -watch-interval duration
+    	Intervalle de sondage de --watch-dir (default 5s)
+  -watch-max-backlog int
+    	Documents en attente de traitement au-delà desquels --watch-dir ne prend plus de nouveaux fichiers (ils restent dans le dossier jusqu'au passage suivant) ; 0 = sans limite (default 50)
+  -work-dir string
+    	Répertoire des fichiers temporaires de traitement (vide = répertoire temporaire du système)
+  -worktrees-dir string
+    	Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees

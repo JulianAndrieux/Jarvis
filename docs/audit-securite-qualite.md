@@ -93,7 +93,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | SEC-16 | Routes GET à effet de bord (corrigé) | info | S | 3 |
 | SEC-17 | Code écrit par un modèle exécuté sans bac à sable (corrigé) | haute | L | 3 |
 | QUA-01 | Tests d'intégration Mongo en échec (`_id` des jobs) (corrigé) | moyenne | M | 2 |
-| QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) | faible | M | 3 |
+| QUA-02 | Fichiers trop longs (`main.go`, `jobs.go`) (corrigé) | faible | M | 3 |
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
 | QUA-05 | Validations réelles manquantes (corrigé) | moyenne | M | 2 |
@@ -552,7 +552,7 @@ l'existence avant d'écrire l'original, sans quoi il l'aurait remplacé), et
 le contrat d'isolation l'exige ; les deux tests anciens insèrent un
 `env_id`, forme d'un document ancien après `MigrateToEnv`.
 
-### QUA-02 — Fichiers trop longs (`main.go`, `jobs.go`)
+### QUA-02 — Fichiers trop longs (`main.go`, `jobs.go`) (corrigé)
 **Gravité** : faible
 **Emplacement** : `cmd/jarvisapp/main.go`, `internal/webapp/jobs.go`, `cmd/jarvisapp/server.go`
 **Constat** : `main.go` fait près de 1 200 lignes (une centaine de flags et
@@ -562,6 +562,21 @@ indexation, IA à la demande, miniatures, dossiers).
 error)` testées (comme `withCheckIsolation`), regrouper les flags par
 domaine dans des structures ; découper `jobs.go` en `queue.go`,
 `index.go`, `ai.go`. Sans changement de comportement. Effort M.
+**Correction** : les flags sont regroupés par domaine dans `flags.go`
+(`registerFlags`, contrôles `check`/`resolve`), figés par un fichier de
+référence (`testdata/flags.golden`, tiré de l'ancien binaire : noms, défauts
+et aides identiques, ce dont dépend `deploy.OverrideFlags`) ; le câblage est
+extrait dans des `wire_*.go` testés (base, stores, pipeline, jobs, modèles,
+emails, tickets, marchés, assistant, changeset, authentification,
+démarrage), `main.go` passe de ~1 200 à ~260 lignes dans le même ordre de
+démarrage ; `jobs.go` est découpé par simple déplacement en `queue.go`,
+`index.go`, `ai.go`, `thumbnail.go`, `recover.go`. Les normes de
+`lifecycle_norm_test.go` et `sandbox_norm_test.go` lisent `main.go`,
+`flags.go` et les `wire_*.go` ; une norme de longueur
+(`filesize_norm_test.go` : 400 lignes pour `main.go`, 500 pour `jobs.go`)
+empêche la dérive. Reste : `server.go` n'est pas découpé ; l'ouverture des
+stores MongoDB et la branche avec authentification n'ont pas de test
+unitaire (base réelle nécessaire).
 
 ### QUA-03 — Goroutines de fond sans arrêt coordonné (corrigé)
 **Gravité** : faible
