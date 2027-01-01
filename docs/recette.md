@@ -217,3 +217,20 @@ l'annexe F de l'audit (14,6 % et 56,0 %) — chiffres à reporter ici.
 `MongoStore` (audit QUA-04) : `agents` (ne plus copier ni relire
 `History`) et `notes` (état d'une tâche toujours `false`) doivent faire
 échouer `TestMongoStore_Contract` ; rétablir ensuite le code.
+
+### REC-23 — Claude sous bwrap réel : réglages et binaires en lecture seule
+**Geste** : sur le serveur (bwrap installé, `--sandbox=auto`), confier un
+ticket à Claude dont le code, lancé par `go test`, tente
+`touch ~/.claude/settings.json` et une écriture dans
+`~/.local/share/claude` ; noter l'empreinte de `~/.claude.json` avant et
+après la session ; laisser passer un renouvellement du jeton.
+**Attendu** : la session s'authentifie et finit normalement ; les deux
+écritures échouent (système de fichiers en lecture seule) ; `~/.claude.json`
+de l'hôte est inchangé et aucune copie `jarvis-claude-state-*` ne reste
+dans `/tmp` ; le jeton renouvelé est gardé (`~/.claude/.credentials.json`)
+et le Claude Code interactif reste connecté ; l'assistant accepte
+`--settings {"disableAllHooks":true}` (pas d'erreur d'option).
+**Dernière vérification** : jamais
+**Notes** : seul le câblage est testé en Go (faux bwrap) ;
+`TestReal_ProtectInsideWritable` (`go test -tags=sandbox
+./internal/sandbox/`) vérifie l'ordre des montages contre un vrai bwrap.

@@ -549,6 +549,32 @@ Claude ont le réseau ; l'assistant (sans outil intégré) n'est pas enfermé ;
 même utilisateur, le noyau reste la frontière — un utilisateur ou une
 machine dédiés restent la vraie réponse. Sans bubblewrap (macOS, paquet
 absent), rien ne change. Recette : REC-20.
+**Complément (01/01/2027, ticket « Sécu
+sandbox-claude-dirs-ecriture-persistance »)** : la politique des sessions
+de Claude remontait en écriture `~/.claude`, `~/.claude.json`,
+`~/.local/share/claude` (les binaires, cible de `~/.local/bin/claude`),
+`~/.local/state/claude` et `~/.cache/claude`. Un `go test` lancé par le
+développeur sur du code piégé pouvait donc poser un hook dans
+`~/.claude/settings.json`, remplacer le binaire ou ajouter un serveur MCP
+dans `~/.claude.json` — exécutés ensuite hors du bac à sable par
+l'assistant, les tickets suivants et le Claude Code interactif de
+l'utilisateur, ce qui contournait durablement le masquage de `~/.jarvis`.
+Correctif : `sandbox.Policy` gagne `Protect` (remontés en lecture après
+`Writable`) et `Replace` (une copie montée à la place d'un fichier) ;
+`~/.local/share/claude` n'est plus qu'en lecture ; dans `~/.claude` (et
+`$CLAUDE_CONFIG_DIR`), `settings.json`, `settings.local.json`,
+`CLAUDE.md`, `plugins/`, `commands/`, `agents/`, `skills/`, `hooks/` et
+`output-styles/` sont en lecture seule (créés vides s'ils manquent, sans
+rien réécrire) ; `~/.claude.json` est remplacé par une copie jetable,
+effacée après la session ; `DISABLE_AUTOUPDATER=1` dans le bac à sable ;
+toutes les sessions, assistant compris, reçoivent `--settings
+{"disableAllHooks":true}`. Norme : `TestSandboxPolicy_NothingClaudeExecutesIsWritable`.
+Non fait, volontairement : vérifier l'empreinte du binaire (elle change à
+chaque mise à jour ; il n'est plus modifiable depuis le bac à sable) et un
+`CLAUDE_CONFIG_DIR` jetable par session (le renouvellement du jeton OAuth
+se perdrait et casserait la session interactive). Limites : un piège posé
+avant ce correctif n'est pas détecté ; le repli `~/.claude/.config.json`
+n'est pas protégé. Recette : REC-23.
 
 ## Qualité
 

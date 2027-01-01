@@ -143,3 +143,33 @@ func TestReal_ParentEnvironUnreadable(t *testing.T) {
 		t.Fatal("/proc/<pid de l'appelant>/environ lisible")
 	}
 }
+
+// Protect : un fichier protégé reste en lecture dans un dossier en
+// écriture. Replace : l'écriture va dans la copie, pas dans l'original.
+func TestReal_ProtectInsideWritable(t *testing.T) {
+	s := realSandbox(t)
+	w := t.TempDir()
+	settings := filepath.Join(w, "settings.json")
+	os.WriteFile(settings, []byte("{}"), 0o600)
+	w2 := t.TempDir()
+	state := filepath.Join(w2, "state.json")
+	os.WriteFile(state, []byte("orig"), 0o600)
+	cp := filepath.Join(t.TempDir(), "copie.json")
+	os.WriteFile(cp, []byte("orig"), 0o600)
+	p := Policy{Writable: []string{w}, Protect: []string{settings}, Replace: []Bind{{Src: cp, Dst: state}}, Network: None}
+	if err := runHelper(t, s, p, "write", settings); err == nil {
+		t.Fatal("fichier protégé modifiable dans un dossier en écriture")
+	}
+	if err := runHelper(t, s, p, "write", filepath.Join(w, "other")); err != nil {
+		t.Fatalf("écriture refusée à côté du fichier protégé : %v", err)
+	}
+	if err := runHelper(t, s, p, "write", state); err != nil {
+		t.Fatalf("écriture refusée sur le fichier remplacé : %v", err)
+	}
+	if b, _ := os.ReadFile(cp); string(b) != "x" {
+		t.Errorf("copie = %q, want x", b)
+	}
+	if b, _ := os.ReadFile(state); string(b) != "orig" {
+		t.Errorf("original de l'hôte modifié : %q", b)
+	}
+}

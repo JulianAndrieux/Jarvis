@@ -315,3 +315,58 @@ func TestDetect_ProbeOK(t *testing.T) {
 		t.Fatalf("Describe = %q", s.Describe())
 	}
 }
+
+// Protect et Replace passent après Writable : pour bwrap, le dernier
+// montage l'emporte — un réglage de Claude reste en lecture dans un dossier
+// en écriture, le fichier d'état est une copie.
+func TestArgs_ProtectAndReplaceAfterWritable(t *testing.T) {
+	s := &Sandbox{Bwrap: "/usr/bin/bwrap"}
+	p := Policy{
+		Writable: []string{"/h/.claude"},
+		Protect:  []string{"/h/.claude/settings.json"},
+		Replace:  []Bind{{Src: "/tmp/s/claude.json", Dst: "/h/.claude.json"}},
+		Chdir:    "/w",
+	}
+	args := s.Args(p, []string{"/bin/true"})
+	rw := pairIndex(args, "--bind", "/h/.claude", "/h/.claude")
+	prot := pairIndex(args, "--ro-bind", "/h/.claude/settings.json", "/h/.claude/settings.json")
+	repl := pairIndex(args, "--bind", "/tmp/s/claude.json", "/h/.claude.json")
+	chdir := indexOf(args, "--chdir")
+	sep := indexOf(args, "--")
+	if rw < 0 || prot < 0 || repl < 0 || chdir < 0 || sep < 0 {
+		t.Fatalf("arguments incomplets : %q", args)
+	}
+	if !(rw < repl && repl < prot && prot < chdir && chdir < sep) {
+		t.Fatalf("ordre faux (écriture, remplacement, protection, --chdir, --) : %q", args)
+	}
+}
+
+func TestWrap_ProtectAndReplaceMustExist(t *testing.T) {
+	s := &Sandbox{Bwrap: "/opt/bwrap"}
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "absent")
+	file := filepath.Join(dir, "f")
+	src := filepath.Join(dir, "src")
+	os.WriteFile(file, []byte("{}"), 0o600)
+	os.WriteFile(src, []byte("{}"), 0o600)
+	for name, p := range map[string]Policy{
+		"Protect absent":      {Protect: []string{missing}},
+		"Protect relatif":     {Protect: []string{"relatif"}},
+		"Replace Src absent":  {Replace: []Bind{{Src: missing, Dst: file}}},
+		"Replace Dst absent":  {Replace: []Bind{{Src: src, Dst: missing}}},
+		"Replace Src relatif": {Replace: []Bind{{Src: "relatif", Dst: file}}},
+		"Replace Dst relatif": {Replace: []Bind{{Src: src, Dst: "relatif"}}},
+	} {
+		err := s.Wrap(exec.Command("true"), p)
+		if err == nil || !strings.HasPrefix(err.Error(), "sandbox: ") {
+			t.Errorf("%s : err = %v", name, err)
+		}
+	}
+	cmd := exec.Command("true")
+	if err := s.Wrap(cmd, Policy{Protect: []string{file}, Replace: []Bind{{Src: src, Dst: file}}}); err != nil {
+		t.Fatal(err)
+	}
+	if pairIndex(cmd.Args, "--ro-bind", file, file) < 0 || pairIndex(cmd.Args, "--bind", src, file) < 0 {
+		t.Fatalf("Protect ou Replace perdu par Wrap : %q", cmd.Args)
+	}
+}

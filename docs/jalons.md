@@ -5211,6 +5211,31 @@ décisions : `docs/plan-multi-environnement.md`.
     `noprefix`, `src/dstPrefix`, couleur forcée, `quotePath`, `relative`,
     chemin `café/go.mod`, renommage de go.mod) ; pilote automatique et
     déployeur vus rouges avec un diff `c/`/`i/` puis `go.mod go.mod`.
+- **Ticket « Sécu sandbox-claude-dirs-ecriture-persistance — Claude n'a plus l'écriture sur ses réglages ni ses binaires dans le bac à sable [haute] » : fait.**
+  - **Faille** : `CLI.sandboxPolicy` remontait en écriture `~/.claude`,
+    `~/.claude.json`, `~/.local/share/claude`… Le code d'un ticket, lancé
+    par `go test`, pouvait y poser un hook, un serveur MCP ou un binaire
+    `claude` piégé, exécutés ensuite hors du bac à sable (assistant,
+    tickets suivants, Claude Code interactif) : SEC-17 contourné.
+  - **Correctif** : `sandbox.Policy.Protect` (lecture seule, après
+    `Writable`) et `Policy.Replace` (une copie à la place d'un fichier) ;
+    `claudeWritable` (`.claude`, `.local/state/claude`, `.cache/claude`)
+    et `claudeProtected` (`settings*.json`, `CLAUDE.md`, `plugins/`,
+    `commands/`, `agents/`, `skills/`, `hooks/`, `output-styles/`, créés
+    s'ils manquent, par création exclusive) sous `~/.claude` et
+    `$CLAUDE_CONFIG_DIR` ; `~/.claude.json` remplacé par une copie
+    jetable ; `DISABLE_AUTOUPDATER=1` en session enfermée ; `--settings
+    {"disableAllHooks":true}` pour toutes les sessions, assistant compris.
+  - **Non fait, volontairement** : empreinte du binaire (change à chaque
+    mise à jour, plus modifiable depuis le bac à sable) ; `CLAUDE_CONFIG_DIR`
+    jetable (le jeton OAuth renouvelé se perdrait).
+  - Tests : norme `TestSandboxPolicy_NothingClaudeExecutesIsWritable`
+    (liste écrite dans le test ; vue rouge en remettant
+    `.local/share/claude` en écriture ou en retirant `settings.json` des
+    protections), ordre des montages, existence, `$CLAUDE_CONFIG_DIR`,
+    `DISABLE_AUTOUPDATER`, `--settings` ; `TestReal_ProtectInsideWritable`
+    contre un vrai bwrap (tag `sandbox`, sauté sans bwrap). Recette :
+    REC-23.
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

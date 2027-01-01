@@ -49,12 +49,24 @@ func TestCLI_SandboxedRequest_HidesJarvisKeepsClaude(t *testing.T) {
 		{"--bind", work, work},
 		{"--bind", cache, cache},
 		{"--bind", filepath.Join(home, ".claude"), filepath.Join(home, ".claude")},
-		{"--bind", filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude.json")},
-		{"--bind", filepath.Join(home, ".local/share/claude"), filepath.Join(home, ".local/share/claude")},
 	} {
 		if !sandboxtest.Has(a, seq...) {
 			t.Errorf("%q absent : %q", seq, a)
 		}
+	}
+	// Les binaires de Claude : lisibles (--ro-bind / /), jamais en écriture.
+	share := filepath.Join(home, ".local/share/claude")
+	if sandboxtest.Has(a, "--bind", share, share) {
+		t.Errorf("binaires de Claude en écriture : %q", a)
+	}
+	// ~/.claude.json : une copie jetable, effacée après la session.
+	state := filepath.Join(home, ".claude.json")
+	src, ok := bindSource(a, state)
+	if !ok || src == state {
+		t.Fatalf("~/.claude.json pas remplacé par une copie : %q", a)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Errorf("copie de ~/.claude.json pas effacée après la session : %v", err)
 	}
 	if sandboxtest.Has(a, "--tmpfs", filepath.Join(home, ".claude")) || sandboxtest.Has(a, "--unshare-net") {
 		t.Errorf("authentification masquée ou réseau coupé : %q", a)

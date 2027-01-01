@@ -44,10 +44,21 @@ type Policy struct {
 	ReadOnly []string
 	// Writable : remontés en écriture. Doivent exister.
 	Writable []string
-	Network  Network
+	// Replace : Src remonté en écriture à la place de Dst, après Writable
+	// (une copie jetable d'un fichier d'état). Src et Dst doivent exister.
+	Replace []Bind
+	// Protect : remontés en lecture après Writable et Replace — un fichier
+	// ou un dossier qui s'exécutera hors du bac à sable, à l'intérieur d'un
+	// dossier en écriture (réglages et extensions de Claude). Doivent
+	// exister.
+	Protect []string
+	Network Network
 	// Chdir : le dossier courant ("" : cmd.Dir, s'il est donné).
 	Chdir string
 }
+
+// Bind : un montage de Src à la place de Dst.
+type Bind struct{ Src, Dst string }
 
 // Sandbox : un bwrap utilisable. nil : pas de bac à sable (toutes les
 // méthodes sont sûres sur nil).
@@ -119,6 +130,14 @@ func (s *Sandbox) Args(p Policy, argv []string) []string {
 	for _, w := range p.Writable {
 		a = append(a, "--bind", w, w)
 	}
+	// Après Writable : pour bwrap, le dernier montage l'emporte. Protect en
+	// dernier, pour l'emporter sur tout le reste.
+	for _, b := range p.Replace {
+		a = append(a, "--bind", b.Src, b.Dst)
+	}
+	for _, r := range p.Protect {
+		a = append(a, "--ro-bind", r, r)
+	}
 	if p.Chdir != "" {
 		a = append(a, "--chdir", p.Chdir)
 	}
@@ -178,7 +197,7 @@ func (s *Sandbox) Wrap(cmd *exec.Cmd, p Policy) error {
 	for _, set := range []struct {
 		in  []string
 		out *[]string
-	}{{p.ReadOnly, &r.ReadOnly}, {p.Writable, &r.Writable}} {
+	}{{p.ReadOnly, &r.ReadOnly}, {p.Writable, &r.Writable}, {p.Protect, &r.Protect}} {
 		for _, d := range set.in {
 			if !filepath.IsAbs(d) {
 				return fmt.Errorf("sandbox: chemin relatif : %q", d)
@@ -188,6 +207,17 @@ func (s *Sandbox) Wrap(cmd *exec.Cmd, p Policy) error {
 			}
 			*set.out = append(*set.out, d)
 		}
+	}
+	for _, b := range p.Replace {
+		for _, f := range []string{b.Src, b.Dst} {
+			if !filepath.IsAbs(f) {
+				return fmt.Errorf("sandbox: chemin relatif : %q", f)
+			}
+			if _, err := os.Stat(f); err != nil {
+				return fmt.Errorf("sandbox: %w", err)
+			}
+		}
+		r.Replace = append(r.Replace, b)
 	}
 	argv := append([]string{target}, cmd.Args[1:]...)
 	cmd.Path = s.Bwrap

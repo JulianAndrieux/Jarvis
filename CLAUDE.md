@@ -331,7 +331,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   échappé.
 - Les sous-processus passent par `internal/safecmd` (environnement en
   liste blanche, groupe tué au délai, Audit 08) ; le code non fiable et les
-  conversions par `internal/sandbox` (Audit 15).
+  conversions par `internal/sandbox` (Audit 15) ; Claude n'y a jamais
+  l'écriture sur ses réglages ni ses binaires (norme
+  `TestSandboxPolicy_NothingClaudeExecutesIsWritable`).
 - Les écritures de la machine sont ciblées (`$set` d'un champ), jamais un
   `Update` qui réécrirait ce qu'un humain a posé entre-temps (jalons 23,
   39).
@@ -418,6 +420,11 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
   - SEC-04 décide sur `workspace.ChangedPaths` (`--name-only -z`) +
     `tickets.ModulePaths`, plus sur les en-têtes du diff ; `Diff` force
     les préfixes `a/`/`b/`, sans couleur.
+- **Ticket « Sécu sandbox-claude-dirs-ecriture-persistance [haute] » : fait.**
+  - Session enfermée : binaires de Claude, réglages et extensions
+    (`settings*.json`, `plugins/`, `hooks/`…) en lecture seule
+    (`Policy.Protect`), `~/.claude.json` par une copie jetable
+    (`Policy.Replace`) ; `--settings {"disableAllHooks":true}` partout.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

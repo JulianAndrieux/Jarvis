@@ -72,7 +72,7 @@ func TestCLI_Args(t *testing.T) {
 	c := CLI{Model: "opus"}
 	args := c.args(Request{Prompt: "fais-le", System: "règles", Tools: []string{"Read", "Bash(go test:*)"}, Edit: true, Schema: []byte(`{"type":"object"}`)})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"-p --output-format stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Read,Bash(go test:*)", "--append-system-prompt règles", `--json-schema {"type":"object"}`, "--model opus"} {
+	for _, want := range []string{"-p --output-format stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--permission-mode acceptEdits", "--allowedTools Read,Bash(go test:*)", "--append-system-prompt règles", `--json-schema {"type":"object"}`, "--model opus", `--settings {"disableAllHooks":true}`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args lack %q: %q", want, joined)
 		}
@@ -139,7 +139,7 @@ func TestCLI_Args_ToolServerSession(t *testing.T) {
 	args := CLI{}.args(Request{Prompt: "question privée", SystemPrompt: "consignes", NoBuiltins: true,
 		MCPConfig: "/tmp/x/mcp.json", Tools: []string{"mcp__jarvis__*"}})
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--mcp-config /tmp/x/mcp.json", "--system-prompt consignes", "--allowedTools mcp__jarvis__*", "--strict-mcp-config"} {
+	for _, want := range []string{"--mcp-config /tmp/x/mcp.json", "--system-prompt consignes", "--allowedTools mcp__jarvis__*", "--strict-mcp-config", `--settings {"disableAllHooks":true}`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args lack %q: %q", want, joined)
 		}
