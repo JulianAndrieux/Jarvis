@@ -102,7 +102,9 @@ const MaxReviewDiff = 150_000
 // gitattributes »). paths : la liste complète
 // des fichiers touchés, qui compte aussi ceux absents des en-têtes.
 // generated : les fichiers prouvés générés (Manager.generatedFiles), seuls
-// retirés.
+// retirés ; le .templ source de chacun doit être montré en entier, sinon il
+// est compté dans unseen (ticket « Sécu relecture-templ-source-ignoree-
+// hors-diff »).
 func ReviewDiff(diff string, paths, generated []string) (given string, clipped bool, unseen []string) {
 	full := OrderForReview(withoutGenerated(diff, generated))
 	given = clip(full, MaxReviewDiff)
@@ -115,6 +117,18 @@ func ReviewDiff(diff string, paths, generated []string) (given string, clipped b
 	for _, p := range sensitiveOf(diff, paths) {
 		if !slices.Contains(shown, p) || codeless[p] {
 			unseen = append(unseen, p)
+		}
+	}
+	// Défense en profondeur (ticket « Sécu relecture-templ-source-ignoree-
+	// hors-diff ») : un _templ.go retiré dont le .templ n'est pas montré en
+	// entier n'a été relu sous aucune forme.
+	for _, g := range generated {
+		if !IsTemplGeneratedPath(g) {
+			continue // jamais retiré par withoutGenerated
+		}
+		src := templSource(g)
+		if (!slices.Contains(shown, src) || codeless[src]) && !slices.Contains(unseen, src) {
+			unseen = append(unseen, src)
 		}
 	}
 	return given, clipped, unseen

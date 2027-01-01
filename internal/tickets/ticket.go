@@ -544,7 +544,9 @@ type ReviewResult struct {
 	// avant et après, montrées aussi à l'humain.
 	Captures []ReviewCapture `bson:"captures,omitempty"`
 	// DiffClipped : le relecteur n'a vu qu'une partie du diff ; Unseen :
-	// les fichiers sensibles qu'il n'a pas vus en entier. Remplis par le
+	// les fichiers sensibles qu'il n'a pas vus en entier, et les .templ
+	// sources de fichiers générés retirés qu'il n'a pas vus (ticket « Sécu
+	// relecture-templ-source-ignoree-hors-diff »). Remplis par le
 	// Manager ou le relecteur, jamais par le modèle (ticket « Sécu
 	// relecture-auto-diff-tronque-fichiers-sen »).
 	DiffClipped bool     `bson:"diff_clipped,omitempty"`

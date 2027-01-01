@@ -38,12 +38,20 @@ func IsTemplGeneratedPath(p string) bool {
 	return !IsSensitivePath(p)
 }
 
+// templSource : le .templ dont templ generate tire p (x_templ.go → x.templ).
+func templSource(p string) string { return strings.TrimSuffix(p, "_templ.go") + ".templ" }
+
 // templCandidates : les chemins de paths qui peuvent être générés, sans
-// doublon, dans l'ordre.
+// doublon, dans l'ordre — seulement si leur .templ figure lui-même dans
+// paths (ticket « Sécu relecture-templ-source-ignoree-hors-diff »). paths
+// vient de ChangedPaths (git add -A puis diff --cached) : un .templ qui n'y
+// est pas est soit ignoré par git (ni relu, ni commité — du Go arbitraire
+// recopié dans le _templ.go échapperait à tout contrôle), soit inchangé.
+// Dans les deux cas le relecteur ne le voit pas : le _templ.go reste relu.
 func templCandidates(paths []string) []string {
 	var out []string
 	for _, p := range paths {
-		if IsTemplGeneratedPath(p) && !slices.Contains(out, p) {
+		if IsTemplGeneratedPath(p) && slices.Contains(paths, templSource(p)) && !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
@@ -51,7 +59,10 @@ func templCandidates(paths []string) []string {
 }
 
 // generatedFiles : les fichiers de paths que la relecture peut ne pas
-// montrer — candidats prouvés par le vérificateur. nil sans candidat, sans
+// montrer — candidats (leur .templ est dans paths, voir templCandidates)
+// que le vérificateur prouve identiques à la sortie de templ generate ; la
+// provenance est vérifiée ici, FreshTempl ne prouve que la fraîcheur. nil
+// sans candidat, sans
 // TemplFreshness ou en cas d'erreur : rien n'est alors retiré.
 func (m *Manager) generatedFiles(ctx context.Context, dir string, paths []string) []string {
 	cands := templCandidates(paths)

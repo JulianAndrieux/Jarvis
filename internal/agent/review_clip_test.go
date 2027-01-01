@@ -50,6 +50,10 @@ func TestReviewer_ReportsClippedDiff(t *testing.T) {
 	if user := model.calls[0][1].Content; !strings.Contains(user, "Fichiers générés") || !strings.Contains(user, "cmd/t/p_templ.go") {
 		t.Errorf("generated files not listed:\n%s", user)
 	}
+	// Ticket « Sécu relecture-templ-source-ignoree-hors-diff ».
+	if user := model.calls[0][1].Content; strings.Contains(user, "leur .templ est dans le diff") || !strings.Contains(user, ".templ modifié figure dans les fichiers touchés") {
+		t.Errorf("generated files wording:\n%s", user)
+	}
 	req.GeneratedFiles = nil
 
 	req.Diff, req.DiffClipped = "+x", true

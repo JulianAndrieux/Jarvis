@@ -107,7 +107,8 @@ func TestManager_GeneratedFiles(t *testing.T) {
 	if want := []string{"cmd/t/page_templ.go"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("generated = %v, want %v", got, want)
 	}
-	if want := [][]string{{"cmd/t/page_templ.go", "cmd/t/other_templ.go"}}; !reflect.DeepEqual(v.got, want) {
+	// other_templ.go : pas de other.templ dans paths, jamais candidat.
+	if want := [][]string{{"cmd/t/page_templ.go"}}; !reflect.DeepEqual(v.got, want) {
 		t.Errorf("candidates sent = %v, want %v", v.got, want)
 	}
 
@@ -163,11 +164,48 @@ func TestManager_AutopilotReviewerSeesTemplNamedCode(t *testing.T) {
 	}
 
 	v := &freshVerifier{fakeVerifier: fakeVerifier{results: []bool{true}}, fresh: []string{"cmd/t/page_templ.go"}}
-	req = reviewRequestFor(t, diff+section("cmd/t/page_templ.go", "+gen\n"), v)
-	if strings.Contains(req.Diff, "+gen") || !strings.Contains(req.Diff, "+backdoor()") {
+	req = reviewRequestFor(t, diff+section("cmd/t/page.templ", "+templ Page() {}\n")+section("cmd/t/page_templ.go", "+gen\n"), v)
+	if strings.Contains(req.Diff, "+gen") || !strings.Contains(req.Diff, "+backdoor()") || !strings.Contains(req.Diff, "+templ Page() {}") {
 		t.Errorf("diff =\n%s", req.Diff)
 	}
 	if want := []string{"cmd/t/page_templ.go"}; !reflect.DeepEqual(req.GeneratedFiles, want) {
 		t.Errorf("GeneratedFiles = %v, want %v", req.GeneratedFiles, want)
+	}
+}
+
+// Ticket « Sécu relecture-templ-source-ignoree-hors-diff » : un _templ.go
+// dont le .templ ne figure pas dans les fichiers touchés (ignoré par git,
+// donc hors diff et hors commit) n'est jamais retiré de la relecture.
+func TestManager_GeneratedFiles_TemplSourceOutsideDiffStaysReviewed(t *testing.T) {
+	ctx := context.Background()
+	m, _ := newManager(&fakeAnalyst{})
+	v := &freshVerifier{fakeVerifier: fakeVerifier{results: []bool{true}}, fresh: []string{"internal/web/evil_templ.go", "cmd/t/page_templ.go", "a/x_templ.go"}}
+	m.Verifier = v
+	paths := []string{"internal/web/evil_templ.go", "internal/web/.gitignore", "cmd/t/page_templ.go", "cmd/t/page.templ"}
+	if got, want := m.generatedFiles(ctx, "/dir", paths), []string{"cmd/t/page_templ.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("generated = %v, want %v", got, want)
+	}
+	if want := [][]string{{"cmd/t/page_templ.go"}}; !reflect.DeepEqual(v.got, want) {
+		t.Errorf("candidates sent = %v, want %v", v.got, want)
+	}
+
+	v.got = nil
+	if got := m.generatedFiles(ctx, "/dir", []string{"a/x_templ.go"}); got != nil || len(v.got) != 0 {
+		t.Errorf("source absent: %v, calls %v", got, v.got)
+	}
+	if got := m.generatedFiles(ctx, "/dir", []string{"a/x_templ.go", "b/x.templ"}); got != nil || len(v.got) != 0 {
+		t.Errorf("source in another folder: %v, calls %v", got, v.got)
+	}
+}
+
+func TestManager_AutopilotReviewerSeesTemplWithIgnoredSource(t *testing.T) {
+	diff := section("internal/web/.gitignore", "+evil.templ\n") + section("internal/web/evil_templ.go", "+func init() { backdoor() }\n") + section("x_test.go", "+t\n")
+	v := &freshVerifier{fakeVerifier: fakeVerifier{results: []bool{true}}, fresh: []string{"internal/web/evil_templ.go"}}
+	req := reviewRequestFor(t, diff, v)
+	if !strings.Contains(req.Diff, "+func init() { backdoor() }") {
+		t.Errorf("reviewer did not see the generated code:\n%s", req.Diff)
+	}
+	if len(req.GeneratedFiles) != 0 {
+		t.Errorf("GeneratedFiles = %v", req.GeneratedFiles)
 	}
 }

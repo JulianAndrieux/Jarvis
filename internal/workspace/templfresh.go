@@ -25,6 +25,10 @@ import (
 // créés sont supprimés : ce qui sera commité reste exactement ce que le
 // diff relu montre. templ absent : rien n'est prouvé, sans erreur ; échec
 // de la génération : erreur, rien n'est prouvé.
+//
+// FreshTempl ne prouve que la fraîcheur : que le .templ fasse partie du
+// travail relu et commité est vérifié par tickets.generatedFiles (ticket
+// « Sécu relecture-templ-source-ignoree-hors-diff »).
 func (c Checker) FreshTempl(ctx context.Context, dir string, paths []string) ([]string, error) {
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {

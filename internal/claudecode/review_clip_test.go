@@ -44,7 +44,11 @@ func TestReviewer_PromptListsGeneratedFiles(t *testing.T) {
 	if _, err := (Reviewer{Runner: r}).Review(context.Background(), tickets.ReviewRequest{Diff: "+x", GeneratedFiles: []string{"cmd/t/p_templ.go"}}, func(tickets.AgentStep) {}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Fichiers générés", "cmd/t/p_templ.go"} {
+	// Ticket « Sécu relecture-templ-source-ignoree-hors-diff ».
+	if strings.Contains(r.got.Prompt, "leur .templ est dans le diff") {
+		t.Error("prompt claims an unchecked fact")
+	}
+	for _, want := range []string{"Fichiers générés", "cmd/t/p_templ.go", ".templ modifié figure dans les fichiers touchés"} {
 		if !strings.Contains(r.got.Prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}

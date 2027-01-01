@@ -89,9 +89,11 @@ func (r *Reviewer) userPrompt(req tickets.ReviewRequest) string {
 		b.WriteString("\nFichiers sensibles (déploiement, bac à sable, accès web, Claude) — relis chacun EN ENTIER, dans le diff ou avec read_file :\n" + strings.Join(req.SensitiveFiles, "\n") + "\n")
 	}
 	// Ticket « Sécu relecture-auto-exclusion-templ-go-par-so » : ce qui a
-	// été retiré du diff est nommé, rien ne disparaît en silence.
+	// été retiré du diff est nommé, rien ne disparaît en silence. Ticket
+	// « Sécu relecture-templ-source-ignoree-hors-diff » : le texte n'affirme
+	// que ce que tickets.generatedFiles a vérifié.
 	if len(req.GeneratedFiles) > 0 {
-		b.WriteString("\nFichiers générés par templ, retirés du diff (vérifiés identiques à la sortie de templ generate ; leur .templ est dans le diff) :\n" + strings.Join(req.GeneratedFiles, "\n") + "\n")
+		b.WriteString("\nFichiers générés par templ, retirés du diff (vérifiés identiques à la sortie de templ generate ; leur .templ modifié figure dans les fichiers touchés, lis-le dans le diff ou avec read_file) :\n" + strings.Join(req.GeneratedFiles, "\n") + "\n")
 	}
 	if r.clipped(req) {
 		b.WriteString("\nATTENTION : le diff ci-dessous est tronqué ; les fichiers listés qui n'y figurent pas sont à lire avec read_file. Ce diff ne partira pas en service sans validation humaine.\n")

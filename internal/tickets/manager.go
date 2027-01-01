@@ -1430,7 +1430,7 @@ func incompleteReviewText(r ReviewResult) string {
 		fmt.Fprintf(&b, " (coupé à %d caractères)", MaxReviewDiff)
 	}
 	if len(r.Unseen) > 0 {
-		b.WriteString(" ; fichiers sensibles non relus en entier : " + strings.Join(r.Unseen, ", "))
+		b.WriteString(" ; fichiers non relus en entier : " + strings.Join(r.Unseen, ", "))
 	}
 	b.WriteString(" — il attend ta validation pour être mis en service.")
 	return b.String()

@@ -36,7 +36,7 @@ func TestReviewDiff_OrderClipAndUnseen(t *testing.T) {
 		t.Errorf("big sensitive: clipped %v, unseen %v, want %v", clipped, unseen, want)
 	}
 
-	d = section("internal/sandbox/x_templ.go", "+s\n") + section("cmd/jarvisapp/templates/y_templ.go", "+g\n")
+	d = section("internal/sandbox/x_templ.go", "+s\n") + section("cmd/jarvisapp/templates/y.templ", "+templ Y() {}\n") + section("cmd/jarvisapp/templates/y_templ.go", "+g\n")
 	given, _, unseen = ReviewDiff(d, nil, []string{"internal/sandbox/x_templ.go", "cmd/jarvisapp/templates/y_templ.go"})
 	if !strings.Contains(given, "internal/sandbox/x_templ.go") || strings.Contains(given, "y_templ.go") || len(unseen) != 0 {
 		t.Errorf("generated: given %q, unseen %v", given, unseen)
@@ -45,6 +45,18 @@ func TestReviewDiff_OrderClipAndUnseen(t *testing.T) {
 	// rien n'est retiré.
 	if given, _, _ = ReviewDiff(d, nil, nil); !strings.Contains(given, "y_templ.go") {
 		t.Errorf("unproven generated file removed: %q", given)
+	}
+
+	// Ticket « Sécu relecture-templ-source-ignoree-hors-diff » : un fichier
+	// retiré dont le .templ n'est pas montré en entier rend la relecture
+	// incomplète.
+	d2 := section("cmd/t/z_templ.go", "+g\n") + section("a.go", "+a\n")
+	if _, _, unseen = ReviewDiff(d2, nil, []string{"cmd/t/z_templ.go"}); !reflect.DeepEqual(unseen, []string{"cmd/t/z.templ"}) {
+		t.Errorf("templ source absent: unseen %v", unseen)
+	}
+	d2 = section("cmd/jarvisapp/a_data.go", huge) + section("cmd/t/z.templ", "+t\n") + section("cmd/t/z_templ.go", "+g\n")
+	if _, clipped, unseen = ReviewDiff(d2, nil, []string{"cmd/t/z_templ.go"}); !clipped || !slices.Contains(unseen, "cmd/t/z.templ") {
+		t.Errorf("templ source clipped: clipped %v, unseen %v", clipped, unseen)
 	}
 
 	_, _, unseen = ReviewDiff(section("a.go", "+a\n"), []string{"a.go", "internal/safecmd/z.go"}, nil)
