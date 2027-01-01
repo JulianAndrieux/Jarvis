@@ -143,6 +143,15 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 		}
 		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
 	}
+	// Ticket « Sécu relecture-diff-masque-par-gitattributes » : un
+	// .gitattributes change ce que montrent les diffs et ce que git
+	// extrait — même clic.
+	if files := tickets.GitAttributesPaths(paths); len(files) > 0 {
+		if !tickets.ModuleChangesApproved(ctx) {
+			return fmt.Errorf("%w : la branche modifie %s", tickets.ErrGitAttributesNeedsApproval, strings.Join(files, ", "))
+		}
+		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
+	}
 
 	// Vérification et tests exécutent le code du ticket, qui peut écrire
 	// dans leur dossier : un export jetable du commit, jamais la copie.

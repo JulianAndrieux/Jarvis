@@ -26,6 +26,9 @@ type fakeDeployer struct {
 	// refuseAgentConfig : refuse, comme deploy.Deployer, des réglages de
 	// Claude Code sans validation.
 	refuseAgentConfig bool
+	// refuseGitAttributes : refuse, comme deploy.Deployer, un
+	// .gitattributes sans validation.
+	refuseGitAttributes bool
 }
 
 func (d *fakeDeployer) Deploy(ctx context.Context, id string, onStep func(text, detail string)) error {
@@ -38,6 +41,9 @@ func (d *fakeDeployer) Deploy(ctx context.Context, id string, onStep func(text, 
 	}
 	if d.refuseAgentConfig && !ModuleChangesApproved(ctx) {
 		return fmt.Errorf("%w : la branche modifie .claude/settings.json", ErrAgentConfigNeedsApproval)
+	}
+	if d.refuseGitAttributes && !ModuleChangesApproved(ctx) {
+		return fmt.Errorf("%w : la branche modifie .gitattributes", ErrGitAttributesNeedsApproval)
 	}
 	onStep("Vérification complète réussie", "ok")
 	return d.err

@@ -355,6 +355,45 @@ func TestDeploy_AgentConfigChangeDeployedWhenApproved(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu relecture-diff-masque-par-gitattributes » : un
+// .gitattributes change ce que montrent les diffs et ce que git extrait —
+// jamais mis en service sans le clic de l'utilisateur.
+func TestDeploy_GitattributesChangeRefusedWithoutApproval(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = "diff --git a/internal/deploy/.gitattributes b/internal/deploy/.gitattributes\n+++ b/internal/deploy/.gitattributes\n@@ -0,0 +1 @@\n+x.go -diff\n"
+	h.git.paths = []string{"internal/deploy/.gitattributes"}
+	err := h.deploy()
+	if !errors.Is(err, tickets.ErrGitAttributesNeedsApproval) || !strings.Contains(err.Error(), "internal/deploy/.gitattributes") {
+		t.Fatalf("Deploy() = %v, want ErrGitAttributesNeedsApproval naming the file", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want to stop before verification", got)
+	}
+	if read(h.bin) != "ancienne" {
+		t.Errorf("binary replaced: %q", read(h.bin))
+	}
+	if len(h.restarts) != 0 {
+		t.Error("restarted")
+	}
+}
+
+func TestDeploy_GitattributesChangeDeployedWhenApproved(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = "diff --git a/.gitattributes b/.gitattributes\n+++ b/.gitattributes\n@@ -0,0 +1 @@\n+*.go text\n"
+	h.git.paths = []string{".gitattributes"}
+	err := h.d.Deploy(tickets.WithModuleChangesApproved(context.Background()), "t1", func(text, detail string) { h.steps = append(h.steps, text) })
+	if err != nil {
+		t.Fatalf("Deploy() = %v", err)
+	}
+	found := false
+	for _, s := range h.steps {
+		found = found || (strings.Contains(s, ".gitattributes") && strings.Contains(s, "validée"))
+	}
+	if !found {
+		t.Errorf("steps = %v, want the approval reported", h.steps)
+	}
+}
+
 func TestDeploy_VerificationReportInError(t *testing.T) {
 	h := newHarness(t)
 	h.d.Verifier = fakeVerifier{checksOK: true, testsOK: false}

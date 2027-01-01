@@ -49,6 +49,9 @@ func TestHeldPaths(t *testing.T) {
 	if want := []string{"go.mod", ".claude/settings.json"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("HeldPaths = %v, want %v", got, want)
 	}
+	if got, want := HeldPaths([]string{"a.go", "internal/deploy/.gitattributes"}), []string{"internal/deploy/.gitattributes"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("HeldPaths(gitattributes) = %v, want %v", got, want)
+	}
 	if got := HeldPaths([]string{"a.go"}); got != nil {
 		t.Errorf("HeldPaths(ordinary) = %v, want nil", got)
 	}

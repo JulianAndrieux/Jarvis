@@ -58,9 +58,10 @@ var sensitiveExact = map[string]bool{
 }
 
 // IsSensitivePath : le chemin est un fichier de module, ou un fichier qui
-// déploie, garde le web, parle à Claude ou isole des processus.
+// déploie, garde le web, parle à Claude ou isole des processus, ou un
+// .gitattributes (qui change ce que montrent les diffs).
 func IsSensitivePath(p string) bool {
-	if IsAgentConfigPath(p) || moduleFileNames[path.Base(p)] || sensitiveExact[p] {
+	if IsAgentConfigPath(p) || IsGitAttributesPath(p) || moduleFileNames[path.Base(p)] || sensitiveExact[p] {
 		return true
 	}
 	for _, dir := range sensitiveDirs {
@@ -96,7 +97,9 @@ const MaxReviewDiff = 150_000
 // ReviewDiff : le diff remis au relecteur — sans générés non sensibles,
 // sensibles en tête, coupé à MaxReviewDiff —, si la coupure a eu lieu, et
 // les fichiers sensibles qu'il ne montre pas en entier (ticket « Sécu
-// relecture-auto-diff-tronque-fichiers-sen »). paths : la liste complète
+// relecture-auto-diff-tronque-fichiers-sen »), ou dont la section n'a
+// aucune ligne de code (ticket « Sécu relecture-diff-masque-par-
+// gitattributes »). paths : la liste complète
 // des fichiers touchés, qui compte aussi ceux absents des en-têtes.
 // generated : les fichiers prouvés générés (Manager.generatedFiles), seuls
 // retirés.
@@ -108,12 +111,57 @@ func ReviewDiff(diff string, paths, generated []string) (given string, clipped b
 	if clipped && len(shown) > 0 {
 		shown = shown[:len(shown)-1] // sa section est coupée
 	}
+	codeless := codelessSections(given)
 	for _, p := range sensitiveOf(diff, paths) {
-		if !slices.Contains(shown, p) {
+		if !slices.Contains(shown, p) || codeless[p] {
 			unseen = append(unseen, p)
 		}
 	}
 	return given, clipped, unseen
+}
+
+// codelessSections : les fichiers de diff dont la section ne montre aucune
+// ligne de code — pas de hunk « @@ », ou « Binary files … differ » /
+// « GIT binary patch » dans l'en-tête étendu, avant le premier hunk
+// (ticket « Sécu relecture-diff-masque-par-gitattributes »). Défense en
+// profondeur : Manager.Diff force déjà --text --no-textconv. Un chemin
+// présent dans plusieurs sections n'est sans code que si aucune n'en a.
+// Coût assumé (refus par défaut) : un changement de mode seul, un
+// renommage à 100 % ou un fichier vide sensibles attendent aussi
+// l'utilisateur en pilote automatique.
+func codelessSections(diff string) map[string]bool {
+	hasCode := map[string]bool{}
+	cur, inHunk, binary, hunk := "", false, false, false
+	started := false
+	flush := func() {
+		if started {
+			hasCode[cur] = hasCode[cur] || (hunk && !binary)
+		}
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		if p, ok := diffHeaderPath(line); ok {
+			flush()
+			cur, inHunk, binary, hunk, started = p, false, false, false, true
+			continue
+		}
+		if !started {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			inHunk, hunk = true, true
+		case !inHunk && (strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch"):
+			binary = true
+		}
+	}
+	flush()
+	out := map[string]bool{}
+	for p, code := range hasCode {
+		if !code {
+			out[p] = true
+		}
+	}
+	return out
 }
 
 // sensitiveOf : les fichiers sensibles du diff puis ceux de paths, sans

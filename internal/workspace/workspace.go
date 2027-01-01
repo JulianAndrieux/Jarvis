@@ -98,13 +98,19 @@ func (m Manager) branchExists(ctx context.Context, branch string) bool {
 // diff gardé sur le ticket est relu par tickets.ChangedFiles,
 // SensitiveFiles et l'écran de revue (ticket « Sécu
 // sec04-detection-go-mod-prefixes-git »).
+//
+// Le contenu est toujours montré en texte, sans textconv : les attributs
+// des .gitattributes de la copie (-diff, binary, diff=<pilote> avec
+// textconv) sont écrits par le code du ticket et cacheraient ou
+// réécriraient le contenu des fichiers pour le relecteur et l'humain
+// (ticket « Sécu relecture-diff-masque-par-gitattributes »).
 func (m Manager) Diff(ctx context.Context, dir string) (string, error) {
 	base, err := m.mergeBase(ctx, dir)
 	if err != nil {
 		return "", err
 	}
 	return m.git(ctx, dir, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
-		"diff", "--cached", "--no-color", "--no-ext-diff", "--no-relative",
+		"diff", "--cached", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--no-relative",
 		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base)
 }
 

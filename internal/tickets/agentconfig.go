@@ -52,12 +52,13 @@ func AgentConfigPaths(paths []string) []string {
 }
 
 // HeldPaths : les chemins qui retiennent un diff pour le clic de
-// l'utilisateur — fichiers de module (SEC-04) et réglages de Claude Code.
+// l'utilisateur — fichiers de module (SEC-04), réglages de Claude Code et
+// attributs git (.gitattributes).
 func HeldPaths(paths []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range paths {
-		if (moduleFileNames[path.Base(p)] || IsAgentConfigPath(p)) && !seen[p] {
+		if (moduleFileNames[path.Base(p)] || IsAgentConfigPath(p) || IsGitAttributesPath(p)) && !seen[p] {
 			seen[p] = true
 			out = append(out, p)
 		}
