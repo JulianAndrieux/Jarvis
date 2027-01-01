@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -84,6 +85,43 @@ func SensitiveFiles(diff string) []string {
 // MaxStoredDiff : au-delà, le diff gardé dans le ticket est coupé (clip) ;
 // la liste complète des fichiers reste dans Ticket.ChangedFiles.
 const MaxStoredDiff = 200_000
+
+// MaxReviewDiff : au-delà (en octets, donc 150 000 runes au plus), le diff
+// remis au relecteur est coupé ; le ticket attend alors un humain.
+const MaxReviewDiff = 150_000
+
+// ReviewDiff : le diff remis au relecteur — sans générés non sensibles,
+// sensibles en tête, coupé à MaxReviewDiff —, si la coupure a eu lieu, et
+// les fichiers sensibles qu'il ne montre pas en entier (ticket « Sécu
+// relecture-auto-diff-tronque-fichiers-sen »). paths : la liste complète
+// des fichiers touchés, qui compte aussi ceux absents des en-têtes.
+func ReviewDiff(diff string, paths []string) (given string, clipped bool, unseen []string) {
+	full := OrderForReview(withoutGenerated(diff))
+	given = clip(full, MaxReviewDiff)
+	clipped = given != full
+	shown := ChangedFiles(given)
+	if clipped && len(shown) > 0 {
+		shown = shown[:len(shown)-1] // sa section est coupée
+	}
+	for _, p := range sensitiveOf(diff, paths) {
+		if !slices.Contains(shown, p) {
+			unseen = append(unseen, p)
+		}
+	}
+	return given, clipped, unseen
+}
+
+// sensitiveOf : les fichiers sensibles du diff puis ceux de paths, sans
+// doublon.
+func sensitiveOf(diff string, paths []string) []string {
+	out := SensitiveFiles(diff)
+	for _, p := range paths {
+		if IsSensitivePath(p) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // OrderForReview remet les sections d'un diff git dans l'ordre de relecture
 // avant la coupure (ticket « Sécu fichiers-sensibles-masques-par-diff-

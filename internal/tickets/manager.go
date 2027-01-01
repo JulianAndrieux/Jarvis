@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1287,7 +1288,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			continue
 		}
 		if set.Reviewer != nil {
-			res, sendBack, limit := m.review(ctx, set.Reviewer, t, dir, diff, reviews, maxReviews)
+			res, sendBack, limit := m.review(ctx, set.Reviewer, t, dir, diff, paths, reviews, maxReviews)
 			if limit != nil {
 				pause("Ta tentative précédente a été interrompue pendant la relecture par la limite d'usage de Claude : ton travail est intact dans cette copie de travail. Vérifie-le, termine si besoin, relance les tests.", limit)
 				return
@@ -1334,6 +1335,11 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			// réglages que chaque session de Claude chargerait — jamais
 			// déployés seuls, pilote automatique ou non.
 			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Ce diff modifie " + strings.Join(cfg, ", ") + " (réglages de Claude Code, chargés par ses sessions) — il attend ta validation pour être mis en service."})
+			m.notify(t)
+		case m.Autopilot && t.Review != nil && t.Review.Incomplete():
+			// Ticket « Sécu relecture-auto-diff-tronque-fichiers-sen » : le
+			// relecteur n'a pas tout vu — jamais déployé seul.
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: incompleteReviewText(*t.Review)})
 			m.notify(t)
 		case m.unattended():
 			m.autoDeploy(ctx, t)
@@ -1388,9 +1394,30 @@ func (m *Manager) cannotDeploy(t Ticket) (why, detail string) {
 
 // autoDeploy : pilote automatique, le diff vérifié et relu part en service.
 func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
+	// Défense en profondeur (ticket « Sécu relecture-auto-diff-tronque-
+	// fichiers-sen ») : une relecture qui n'a pas tout vu ne suffit pas.
+	if t.Review == nil || t.Review.Incomplete() {
+		m.holdForApproval(ctx, t.ID, "Non mis en service automatiquement : la relecture n'a pas vu tout le diff — valide-le pour le déployer.")
+		return
+	}
 	if err := m.startDeployment(ctx, t.ID, "Déploiement automatique : vérification et relecture réussies (pilote automatique)", false); err != nil {
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Pilote automatique : déploiement non lancé — " + err.Error()})
 	}
+}
+
+// incompleteReviewText : pourquoi un diff approuvé attend l'utilisateur
+// alors que la relecture n'a pas tout vu.
+func incompleteReviewText(r ReviewResult) string {
+	var b strings.Builder
+	b.WriteString("Diff prêt, vérifié et relu, mais le relecteur n'en a vu qu'une partie")
+	if r.DiffClipped {
+		fmt.Fprintf(&b, " (coupé à %d caractères)", MaxReviewDiff)
+	}
+	if len(r.Unseen) > 0 {
+		b.WriteString(" ; fichiers sensibles non relus en entier : " + strings.Join(r.Unseen, ", "))
+	}
+	b.WriteString(" — il attend ta validation pour être mis en service.")
+	return b.String()
 }
 
 // review fait relire le diff vérifié (jalon 36). sendBack : le relecteur
@@ -1398,10 +1425,19 @@ func (m *Manager) autoDeploy(ctx context.Context, t Ticket) {
 // impossible ne bloque jamais : le diff va à la revue humaine avec la
 // raison — sauf la limite d'usage de Claude (limit), qui met le ticket en
 // pause.
-func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, diff string, done, max int) (res ReviewResult, sendBack bool, limit *usagelimit.Error) {
+//
+// Le relecteur reçoit le diff de ReviewDiff (sensibles en tête, coupé) et
+// la liste complète des fichiers ; le verdict note ce qu'il n'a pas vu en
+// entier (ticket « Sécu relecture-auto-diff-tronque-fichiers-sen »).
+func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, diff string, paths []string, done, max int) (res ReviewResult, sendBack bool, limit *usagelimit.Error) {
 	m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture du diff"})
+	given, clipped, unseen := ReviewDiff(diff, paths)
+	if clipped {
+		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: fmt.Sprintf("Relecture d'un diff tronqué (%d caractères) : il ne pourra pas partir en service sans ta validation", MaxReviewDiff)})
+	}
 	res, err := reviewer.Review(ctx, ReviewRequest{
-		Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, Plan: t.Plan, Diff: withoutGenerated(diff), Dir: dir,
+		Title: t.Title, Need: t.Need, Acceptance: t.Acceptance, Plan: t.Plan, Diff: given, Dir: dir,
+		ChangedFiles: paths, SensitiveFiles: sensitiveOf(OrderForReview(diff), paths), DiffClipped: clipped,
 	}, func(s AgentStep) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: "Relecture : " + s.Summary, Detail: clip(s.Detail, m.detailChars())})
 	})
@@ -1413,6 +1449,8 @@ func (m *Manager) review(ctx context.Context, reviewer Reviewer, t Ticket, dir, 
 		return ReviewResult{Summary: "Relecture impossible : " + err.Error(), Rounds: done + 1}, false, nil
 	}
 	res.Rounds = done + 1
+	res.DiffClipped = res.DiffClipped || clipped
+	res.Unseen = unseen
 	switch {
 	case res.Approved:
 		m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Relecture : acceptable", Detail: FormatReview(res)})
@@ -1433,7 +1471,10 @@ func withoutGenerated(diff string) string {
 	skip := false
 	for _, line := range strings.SplitAfter(diff, "\n") {
 		if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
-			skip = strings.Contains(rest, "_templ.go")
+			// Une section sensible n'est jamais retirée au relecteur (ticket
+			// « Sécu relecture-auto-diff-tronque-fichiers-sen »).
+			p, _ := diffHeaderPath(strings.TrimSuffix(line, "\n"))
+			skip = strings.Contains(rest, "_templ.go") && !IsSensitivePath(p)
 		}
 		if !skip {
 			b.WriteString(line)
@@ -1602,6 +1643,12 @@ func (mr MultiReviewer) Review(ctx context.Context, req ReviewRequest, onStep fu
 		out.Approved = out.Approved && res.Approved
 		out.Issues = append(out.Issues, res.Issues...)
 		out.Captures = append(out.Captures, res.Captures...)
+		out.DiffClipped = out.DiffClipped || res.DiffClipped
+		for _, u := range res.Unseen {
+			if !slices.Contains(out.Unseen, u) {
+				out.Unseen = append(out.Unseen, u)
+			}
+		}
 		if s := strings.TrimSpace(res.Summary); s != "" {
 			summaries = append(summaries, s)
 		}

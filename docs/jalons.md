@@ -5423,6 +5423,37 @@ décisions : `docs/plan-multi-environnement.md`.
     `.claude` de sous-dossiers ne sont pas montés en lecture seule
     (couverts par `--setting-sources user` et par la retenue au
     déploiement).
+- **Ticket « Sécu relecture-auto-diff-tronque-fichiers-sen — le pilote automatique ne déploie plus un diff que le relecteur n'a pas vu en entier [haute] » : fait.**
+  - **Faille** : le correctif « fichiers-sensibles-masques-par-diff-tronque »
+    ne couvrait que la fiche humaine. Le relecteur recevait le diff brut
+    (ordre alphabétique de git, `withoutGenerated`), coupé à 150 000 runes
+    par `claudecode.Reviewer` (12 000 caractères par le relecteur local),
+    sans la liste des fichiers. Un gros changement anodin trié avant
+    (`cmd/`, `docs/`…) cachait `scripts/` ou `internal/sandbox/` ; approuvé,
+    le diff partait en service et sur main sans humain (pilote automatique
+    non surveillé).
+  - **Correctif** (`internal/tickets`) : `ReviewDiff` construit le diff de
+    relecture — générés non sensibles retirés (une section sensible, même
+    `_templ.go`, reste), `OrderForReview`, coupure à `MaxReviewDiff` — et
+    rend la coupure et les fichiers sensibles non vus en entier (section
+    coupée, absente, ou chemin de `ChangedPaths` sans en-tête).
+    `ReviewRequest` porte `ChangedFiles`, `SensitiveFiles`, `DiffClipped` ;
+    les deux relecteurs les écrivent en tête du prompt (liste bornée à
+    1 000 fichiers pour Claude, 200 en local) et rendent `DiffClipped` s'ils
+    coupent eux-mêmes.
+  - **Garde** : le Manager note `ReviewResult.DiffClipped` et `Unseen`
+    (jamais le modèle) ; `Incomplete()` vrai, le ticket reste « Diff à
+    valider » en pilote automatique avec la raison dans le fil, sans échec
+    ni relance (le même diff reviendrait). `autoDeploy` refait le contrôle
+    (`holdForApproval`). `MultiReviewer` réunit les deux champs.
+  - **Conséquence assumée** : avec le relecteur local (12 000 caractères par
+    défaut), tout diff plus gros attend désormais un clic.
+  - Tests : `TestManager_AutopilotNeverDeploysClippedReviewDiff` (faille
+    reproduite : déployé avant), `TestManager_AutoDeployRefusesIncompleteReview`,
+    `TestManager_AutopilotDeploysFullySeenSensitiveDiff`,
+    `TestReviewDiff_OrderClipAndUnseen`, `TestMultiReviewer_MergesCoverage` ;
+    `TestReviewer_PromptListsFilesAndFlagsClip` (claudecode),
+    `TestReviewer_ReportsClippedDiff` (agent).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

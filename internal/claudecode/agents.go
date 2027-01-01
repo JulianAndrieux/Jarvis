@@ -129,8 +129,25 @@ Ta réponse finale (summary) : 2 à 4 phrases en langage courant sur ce qui chan
 var devSchema = json.RawMessage(`{"type":"object","required":["summary"],"properties":{"summary":{"type":"string"}}}`)
 
 // maxReviewDiff : le diff donné au relecteur, au plus (le reste se lit
-// dans la copie de travail).
-const maxReviewDiff = 150_000
+// dans la copie de travail). Le Manager coupe déjà à tickets.MaxReviewDiff
+// (octets) ; ce seuil en runes reste une garde.
+const maxReviewDiff = tickets.MaxReviewDiff
+
+// maxListedFiles : les fichiers touchés listés dans le prompt, au plus.
+const maxListedFiles = 1000
+
+// fileList : un chemin par ligne, borné à maxListedFiles.
+func fileList(files []string) string {
+	var b strings.Builder
+	for i, f := range files {
+		if i == maxListedFiles {
+			fmt.Fprintf(&b, "… et %d autres\n", len(files)-maxListedFiles)
+			break
+		}
+		b.WriteString(f + "\n")
+	}
+	return b.String()
+}
 
 var reviewSchema = json.RawMessage(`{
   "type": "object",
@@ -160,6 +177,18 @@ type Reviewer struct {
 func (r Reviewer) Review(ctx context.Context, req tickets.ReviewRequest, onStep func(tickets.AgentStep)) (tickets.ReviewResult, error) {
 	var b strings.Builder
 	b.WriteString(ticketText(req.Title, req.Need, req.Acceptance))
+	// Ticket « Sécu relecture-auto-diff-tronque-fichiers-sen » : la liste
+	// complète, pour que rien ne reste invisible après la coupure.
+	clipped := req.DiffClipped || len([]rune(req.Diff)) > maxReviewDiff
+	if len(req.ChangedFiles) > 0 {
+		fmt.Fprintf(&b, "\nFichiers touchés (liste complète, %d) :\n%s", len(req.ChangedFiles), fileList(req.ChangedFiles))
+	}
+	if len(req.SensitiveFiles) > 0 {
+		b.WriteString("\nFichiers sensibles (déploiement, bac à sable, accès web, Claude) — relis chacun EN ENTIER, dans le diff ou dans ce dossier :\n" + strings.Join(req.SensitiveFiles, "\n") + "\n")
+	}
+	if clipped {
+		b.WriteString("\nATTENTION : le diff ci-dessous est tronqué ; les fichiers listés qui n'y figurent pas sont à lire dans ce dossier. Ce diff ne partira pas en service sans validation humaine.\n")
+	}
 	fmt.Fprintf(&b, "\nPlan suivi :\n%s\n\nDiff (déjà vérifié par Jarvis : gofmt, go vet, go build, go test ./... passent) :\n%s\n", req.Plan, clip(req.Diff, maxReviewDiff))
 	b.WriteString(`
 Relis ce diff en relecteur exigeant, avant sa mise en service sans validation humaine : bugs, critères d'acceptation non couverts, tests manquants ou qui ne testent rien, régressions, sécurité (données de l'utilisateur, secrets, injection), écarts avec CLAUDE.md. Lis autour du diff dans ce dossier si besoin.
@@ -189,5 +218,5 @@ approved : true si le diff peut partir en service tel quel.`)
 			out.Approved = false
 		}
 	}
-	return tickets.ReviewResult{Approved: out.Approved, Summary: strings.TrimSpace(out.Summary), Issues: out.Issues}, nil
+	return tickets.ReviewResult{Approved: out.Approved, Summary: strings.TrimSpace(out.Summary), Issues: out.Issues, DiffClipped: clipped}, nil
 }

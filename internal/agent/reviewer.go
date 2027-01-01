@@ -73,9 +73,39 @@ func (r *Reviewer) userPrompt(req tickets.ReviewRequest) string {
 	if strings.TrimSpace(req.Acceptance) != "" {
 		fmt.Fprintf(&b, "\nCritères d'acceptation :\n%s\n", req.Acceptance)
 	}
+	// Ticket « Sécu relecture-auto-diff-tronque-fichiers-sen » : la liste
+	// des fichiers, pour que rien ne reste invisible après la coupure.
+	if n := len(req.ChangedFiles); n > 0 {
+		files := req.ChangedFiles
+		if n > maxListedFiles {
+			files = files[:maxListedFiles]
+		}
+		fmt.Fprintf(&b, "\nFichiers touchés (liste complète, %d) :\n%s\n", n, strings.Join(files, "\n"))
+		if n > maxListedFiles {
+			fmt.Fprintf(&b, "… et %d autres\n", n-maxListedFiles)
+		}
+	}
+	if len(req.SensitiveFiles) > 0 {
+		b.WriteString("\nFichiers sensibles (déploiement, bac à sable, accès web, Claude) — relis chacun EN ENTIER, dans le diff ou avec read_file :\n" + strings.Join(req.SensitiveFiles, "\n") + "\n")
+	}
+	if r.clipped(req) {
+		b.WriteString("\nATTENTION : le diff ci-dessous est tronqué ; les fichiers listés qui n'y figurent pas sont à lire avec read_file. Ce diff ne partira pas en service sans validation humaine.\n")
+	}
 	fmt.Fprintf(&b, "\nPlan validé :\n%s\n", req.Plan)
-	fmt.Fprintf(&b, "\nDiff à relire :\n%s\n", truncate(req.Diff, orDefault(r.DiffChars, 12000)))
+	fmt.Fprintf(&b, "\nDiff à relire :\n%s\n", truncate(req.Diff, r.diffChars()))
 	return b.String()
+}
+
+// maxListedFiles : les fichiers touchés listés dans le prompt, au plus
+// (contexte du modèle local réduit).
+const maxListedFiles = 200
+
+func (r *Reviewer) diffChars() int { return orDefault(r.DiffChars, 12000) }
+
+// clipped : le relecteur ne voit pas tout le diff (coupé par le Manager
+// ou par DiffChars).
+func (r *Reviewer) clipped(req tickets.ReviewRequest) bool {
+	return req.DiffClipped || len(req.Diff) > r.diffChars()
 }
 
 // ReviewSpecs : lecture seule, et submit_review pour finir.
@@ -151,7 +181,7 @@ func (r *Reviewer) Review(ctx context.Context, req tickets.ReviewRequest, onStep
 	if err != nil {
 		return tickets.ReviewResult{}, fmt.Errorf("agent: verdict de relecture illisible : %w", err)
 	}
-	res := tickets.ReviewResult{Approved: v.Verdict == "acceptable", Summary: strings.TrimSpace(v.Summary), Issues: v.Issues}
+	res := tickets.ReviewResult{Approved: v.Verdict == "acceptable", Summary: strings.TrimSpace(v.Summary), Issues: v.Issues, DiffClipped: r.clipped(req)}
 	// Une remarque bloquante contredit un « acceptable » : jamais accepté.
 	for _, i := range v.Issues {
 		if i.Severity == "bloquant" {

@@ -500,6 +500,14 @@ type ReviewRequest struct {
 	Title, Need, Acceptance, Plan string
 	Diff                          string
 	Dir                           string
+	// ChangedFiles : tous les fichiers touchés (Workspace.ChangedPaths),
+	// même hors du diff (ticket « Sécu relecture-auto-diff-tronque-
+	// fichiers-sen »).
+	ChangedFiles []string
+	// SensitiveFiles : les fichiers sensibles touchés (IsSensitivePath).
+	SensitiveFiles []string
+	// DiffClipped : Diff a été coupé par le Manager (MaxReviewDiff).
+	DiffClipped bool
 }
 
 // ReviewIssue : une remarque du relecteur. Severity : "bloquant",
@@ -521,7 +529,17 @@ type ReviewResult struct {
 	// Captures : pages capturées par la relecture visuelle (jalon 38),
 	// avant et après, montrées aussi à l'humain.
 	Captures []ReviewCapture `bson:"captures,omitempty"`
+	// DiffClipped : le relecteur n'a vu qu'une partie du diff ; Unseen :
+	// les fichiers sensibles qu'il n'a pas vus en entier. Remplis par le
+	// Manager ou le relecteur, jamais par le modèle (ticket « Sécu
+	// relecture-auto-diff-tronque-fichiers-sen »).
+	DiffClipped bool     `bson:"diff_clipped,omitempty"`
+	Unseen      []string `bson:"unseen,omitempty"`
 }
+
+// Incomplete : la relecture n'a pas vu tout le diff — son verdict ne
+// suffit pas à une mise en service sans humain.
+func (r ReviewResult) Incomplete() bool { return r.DiffClipped || len(r.Unseen) > 0 }
 
 // ReviewCapture : une page, avant (version en service) et après (version
 // du ticket), en PNG.

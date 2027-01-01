@@ -464,6 +464,11 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     `<copie>/.claude` vide et en lecture seule (vérification, développement).
   - Ces chemins sont sensibles et retenus pour un clic, comme SEC-04
     (`ErrAgentConfigNeedsApproval`) ; les agents lisent CLAUDE.md eux-mêmes.
+- **Ticket « Sécu relecture-auto-diff-tronque-fichiers-sen [haute] » : fait.**
+  - Diff de relecture par `tickets.ReviewDiff` (sensibles en tête, jamais
+    retirés, coupé) ; fichiers touchés et sensibles en tête du prompt.
+  - Diff relu tronqué ou sensible non vu en entier
+    (`ReviewResult.Incomplete`) : jamais déployé seul, attend un clic.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée
