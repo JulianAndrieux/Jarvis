@@ -8,12 +8,17 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 )
 
 // Manager crée et nettoie les copies de travail des tickets.
@@ -49,11 +54,18 @@ func (m Manager) Prepare(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("workspace: identifiant de ticket refusé : %q", id)
 	}
 	dir := m.Dir(id)
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		// Copie reprise : si elle n'a aucun travail propre, la ramener au
-		// main actuel. Avance rapide seulement — un échec (travail en
-		// cours, branche divergente) laisse la copie telle quelle.
-		if out, err := m.git(ctx, dir, "status", "--porcelain"); err == nil && strings.TrimSpace(out) == "" {
+	// Lstat : un .git devenu lien (même cassé) est vu, pour être refusé
+	// plutôt que recréé.
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		// Copie reprise : son .git doit être intact (ErrTampered sinon).
+		cmd, err := m.gitCmd(ctx, dir, "status", "--porcelain")
+		if err != nil {
+			return "", err
+		}
+		// Si elle n'a aucun travail propre, la ramener au main actuel.
+		// Avance rapide seulement — un échec (travail en cours, branche
+		// divergente) laisse la copie telle quelle.
+		if out, err := m.run(cmd, []string{"status", "--porcelain"}); err == nil && strings.TrimSpace(out) == "" {
 			m.git(ctx, dir, "merge", "--ff-only", "-q", m.base())
 		}
 		return dir, nil
@@ -187,16 +199,196 @@ func (m Manager) Snapshot(ctx context.Context) (dir string, release func(), err 
 	}, nil
 }
 
-func (m Manager) git(ctx context.Context, dir string, args ...string) (string, error) {
+// ErrTampered : le .git d'une copie de travail ne désigne plus le gitdir
+// que git worktree add y a écrit. Aucune commande git n'est lancée.
+var ErrTampered = errors.New("workspace: le .git de la copie de travail a été modifié — copie refusée, aucune commande git lancée")
+
+// repoAllow : ce que git garde de l'environnement dans le dépôt principal,
+// en plus de la base de safecmd — les identifiants du push, rien d'autre
+// (ni URI MongoDB, ni GIT_DIR hérité).
+var repoAllow = safecmd.Allow{Keys: []string{
+	"SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS",
+	"GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "DISPLAY", "WSLENV", "WSL_DISTRO_NAME", "WSL_INTEROP",
+}}
+
+// gitBaseEnv : auteur explicite (les commits de l'agent sont
+// identifiables) et jamais d'invite interactive (l'application n'a pas de
+// terminal, une invite bloquerait sans fin).
+var gitBaseEnv = []string{
+	"GIT_AUTHOR_NAME=Agent Jarvis", "GIT_AUTHOR_EMAIL=agent@jarvis.local",
+	"GIT_COMMITTER_NAME=Agent Jarvis", "GIT_COMMITTER_EMAIL=agent@jarvis.local",
+	"GIT_TERMINAL_PROMPT=0",
+}
+
+// sameDir : a et b désignent le même dossier (liens résolus si possible).
+func sameDir(a, b string) bool {
+	norm := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	return norm(a) == norm(b)
+}
+
+// repoCmd : une commande git dans le dépôt principal, de confiance (le bac
+// à sable ne peut pas l'écrire) : ses réglages et hooks restent actifs.
+func (m Manager) repoCmd(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	// Auteur explicite : les commits de l'agent sont identifiables.
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=Agent Jarvis", "GIT_AUTHOR_EMAIL=agent@jarvis.local",
-		"GIT_COMMITTER_NAME=Agent Jarvis", "GIT_COMMITTER_EMAIL=agent@jarvis.local",
-		// Jamais d'invite interactive (identifiants) : l'application n'a
-		// pas de terminal, une invite bloquerait sans fin.
-		"GIT_TERMINAL_PROMPT=0")
+	cmd.Dir = m.Repo
+	cmd.Env = append(safecmd.Env(os.Environ(), &repoAllow), gitBaseEnv...)
+	return cmd
+}
+
+// commonDir : le dossier git commun du dépôt principal, en absolu.
+func (m Manager) commonDir(ctx context.Context) (string, error) {
+	out, err := m.run(m.repoCmd(ctx, "rev-parse", "--git-common-dir"), []string{"rev-parse", "--git-common-dir"})
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(out)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(m.Repo, p)
+	}
+	return filepath.Abs(p)
+}
+
+// worktreeGitDir : le gitdir de la copie dir, trouvé côté dépôt principal
+// (<commun>/worktrees/*/gitdir), jamais dans le .git de la copie.
+func (m Manager) worktreeGitDir(ctx context.Context, dir string) (string, error) {
+	common, err := m.commonDir(ctx)
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(root)
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("workspace: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(root, e.Name(), "gitdir"))
+		if err != nil {
+			continue
+		}
+		p := strings.TrimSpace(string(b))
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, e.Name(), p)
+		}
+		// Le .git lui-même n'est jamais résolu : il peut être devenu un lien.
+		if filepath.Base(p) == ".git" && sameDir(filepath.Dir(p), dir) {
+			return filepath.Join(root, e.Name()), nil
+		}
+	}
+	return "", fmt.Errorf("workspace: %s n'est pas une copie de travail de %s", dir, m.Repo)
+}
+
+// checkGitFile : <dir>/.git est toujours le fichier ordinaire écrit par
+// git worktree add, qui désigne gitdir.
+func checkGitFile(dir, gitdir string) error {
+	gitFile := filepath.Join(dir, ".git")
+	fi, err := os.Lstat(gitFile)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
+		return fmt.Errorf("%w (%s)", ErrTampered, dir)
+	}
+	b, err := os.ReadFile(gitFile)
+	if err != nil {
+		return fmt.Errorf("%w (%s)", ErrTampered, dir)
+	}
+	s, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if !ok {
+		return fmt.Errorf("%w (%s)", ErrTampered, dir)
+	}
+	p := strings.TrimSpace(s)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	got, err1 := filepath.EvalSymlinks(p)
+	want, err2 := filepath.EvalSymlinks(gitdir)
+	if err1 != nil || err2 != nil || got != want {
+		return fmt.Errorf("%w (%s)", ErrTampered, dir)
+	}
+	return nil
+}
+
+// worktreeGitOpts : réglages imposés à git dans une copie de travail. Ni
+// fsmonitor ni hooks ; jamais de git enfant lancé dans un sous-module (il
+// lirait la configuration du dépôt imbriqué, filtres compris).
+var worktreeGitOpts = []string{
+	"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+	"-c", "diff.ignoreSubmodules=all", "-c", "submodule.recurse=false",
+	"-c", "status.submoduleSummary=false",
+}
+
+// checkNoNestedGit : aucun .git (dossier, fichier ou lien) sous la racine
+// de la copie. Un dépôt imbriqué deviendrait un sous-module que git
+// inspecte en lançant un git enfant qui lit sa configuration (filtre
+// clean…), choisie par le code du ticket.
+func checkNoNestedGit(dir string) error {
+	root := filepath.Join(dir, ".git")
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("%w (%s : %v)", ErrTampered, dir, err)
+		}
+		if d.Name() != ".git" || p == root {
+			return nil
+		}
+		return fmt.Errorf("%w (dépôt git imbriqué : %s)", ErrTampered, p)
+	})
+}
+
+// gitCmd construit la commande git lancée dans dir (ticket « Sécu
+// sandbox-evasion-gitdir-worktree »). Le .git et le .gitattributes d'une
+// copie de travail sont en écriture pour le code du ticket (bac à sable) ;
+// le dépôt principal ne l'est pas. Dans une copie, git lance hors du bac à
+// sable : son gitdir est donc imposé par Jarvis (GIT_DIR, trouvé côté dépôt
+// principal) après contrôle du fichier .git, sans fsmonitor ni hooks, sans
+// configuration système ni globale (filtres, pilotes), et avec un
+// environnement minimal.
+func (m Manager) gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+	if sameDir(dir, m.Repo) {
+		cmd := m.repoCmd(ctx, args...)
+		cmd.Dir = dir
+		return cmd, nil
+	}
+	gd, err := m.worktreeGitDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkGitFile(dir, gd); err != nil {
+		return nil, err
+	}
+	if err := checkNoNestedGit(dir); err != nil {
+		return nil, err
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("workspace: %w", err)
+	}
+	full := append(slices.Clone(worktreeGitOpts), args...)
+	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Dir = absDir
+	env := append(safecmd.Env(os.Environ(), nil), gitBaseEnv...)
+	cmd.Env = append(env, "GIT_DIR="+gd, "GIT_WORK_TREE="+absDir,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	return cmd, nil
+}
+
+func (m Manager) git(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd, err := m.gitCmd(ctx, dir, args...)
+	if err != nil {
+		return "", err
+	}
+	return m.run(cmd, args)
+}
+
+// run exécute une commande git préparée ; args sert au message d'erreur.
+func (m Manager) run(cmd *exec.Cmd, args []string) (string, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {

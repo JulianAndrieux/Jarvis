@@ -236,6 +236,12 @@ func (c CLI) sandboxPolicy(req Request) (sandbox.Policy, func(), error) {
 	p.Chdir = dir
 	if req.Edit {
 		writable = append(writable, dir)
+		// Le .git de la copie en lecture seule : Jarvis lance git dessus
+		// hors du bac à sable (ticket « Sécu sandbox-evasion-gitdir-worktree »).
+		g := filepath.Join(dir, ".git")
+		if _, err := os.Lstat(g); err == nil {
+			p.Protect = append(p.Protect, g)
+		}
 		if c.GoCache != "" {
 			if err := os.MkdirAll(c.GoCache, 0o700); err != nil {
 				return fail(err)

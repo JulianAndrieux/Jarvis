@@ -425,6 +425,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     (`settings*.json`, `plugins/`, `hooks/`…) en lecture seule
     (`Policy.Protect`), `~/.claude.json` par une copie jetable
     (`Policy.Replace`) ; `--settings {"disableAllHooks":true}` partout.
+- **Ticket « Sécu sandbox-evasion-gitdir-worktree — git ne lit plus le `.git` d'une copie [haute] » : fait.**
+  - Dans une copie, gitdir imposé par Jarvis (`GIT_DIR`, trouvé côté dépôt
+    principal), `.git` contrôlé (`ErrTampered` sinon), ni fsmonitor ni
+    hooks ni configuration globale, environnement `safecmd.Env` ;
+    `<copie>/.git` en lecture seule dans le bac à sable.
+  - Dépôt `.git` imbriqué refusé, jamais de descente dans un sous-module.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

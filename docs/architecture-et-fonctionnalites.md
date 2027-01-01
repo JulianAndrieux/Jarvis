@@ -158,7 +158,7 @@ jetables.
 | Paquet | Rôle |
 |--------|------|
 | `internal/tickets` | Tickets : machine à états, file d'un ticket à la fois, pilote automatique, relance, pause, reprise, type de ticket |
-| `internal/workspace` | Copies de travail git par ticket, diff, commit, intégration de main, push ; vérifications dans un environnement vidé |
+| `internal/workspace` | Copies de travail git par ticket, diff, commit, intégration de main, push ; vérifications dans un environnement vidé ; git durci dans les copies (gitdir imposé, ni hooks ni fsmonitor, environnement minimal) |
 | `internal/deploy` | Déploiement : vérification, compilation, essai à blanc, avance de main, remplacement du processus, marqueur |
 | `internal/visual` | Relecture visuelle : captures avant/après (Chrome sans interface) jugées par un modèle de vision |
 | `internal/codemap` | Analyse statique des types (onglet Classes) |

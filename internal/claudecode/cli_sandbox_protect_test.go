@@ -172,9 +172,17 @@ func TestSandboxPolicy_NothingClaudeExecutesIsWritable(t *testing.T) {
 				os.MkdirAll(d, 0o700)
 			}
 			os.WriteFile(state, []byte("{}"), 0o600)
-			p, cleanup, err := CLI{GoCache: filepath.Join(t.TempDir(), "c")}.sandboxPolicy(Request{Dir: t.TempDir(), Edit: edit})
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /x\n"), 0o644)
+			p, cleanup, err := CLI{GoCache: filepath.Join(t.TempDir(), "c")}.sandboxPolicy(Request{Dir: dir, Edit: edit})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if effectivelyWritable(p, filepath.Join(dir, ".git")) {
+				t.Errorf("cfg=%v edit=%v : le .git de la copie est en écriture : Jarvis lance git dessus hors du bac à sable — l'ajouter à Protect", withCfg, edit)
+			}
+			if edit && !effectivelyWritable(p, filepath.Join(dir, "a.go")) {
+				t.Errorf("cfg=%v : la copie de travail n'est plus en écriture", withCfg)
 			}
 			exec := []string{filepath.Join(home, ".local/share/claude"), filepath.Join(home, ".local/share/claude/versions/x"), state}
 			for _, root := range []string{filepath.Join(home, ".claude"), conf} {

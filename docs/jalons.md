@@ -5236,6 +5236,43 @@ décisions : `docs/plan-multi-environnement.md`.
     `DISABLE_AUTOUPDATER`, `--settings` ; `TestReal_ProtectInsideWritable`
     contre un vrai bwrap (tag `sandbox`, sauté sans bwrap). Recette :
     REC-23.
+- **Ticket « Sécu sandbox-evasion-gitdir-worktree — git ne lit plus le `.git` d'une copie de travail [haute] » : fait.**
+  - **Faille** : le fichier `.git` d'une copie (`gitdir: …`) était en
+    écriture dans le bac à sable (`Checker.policy`, `CLI.sandboxPolicy` en
+    développement). Un `go test` ou l'outil `Write` de Claude pouvait le
+    faire pointer vers un faux dépôt (`core.fsmonitor`, hooks), que
+    `Manager.git` exécutait ensuite hors du bac à sable avec
+    `os.Environ()` complet (`MONGO_URI`…) : bac à sable contourné.
+  - **Correctif** (`internal/workspace`) : dans une copie, le gitdir est
+    trouvé côté dépôt principal (`<commun>/worktrees/*/gitdir`) et imposé
+    par `GIT_DIR`/`GIT_WORK_TREE` ; le `.git` de la copie doit rester le
+    fichier ordinaire qui le désigne, sinon `ErrTampered` et aucune
+    commande ; `-c core.fsmonitor=false -c core.hooksPath=/dev/null`,
+    `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null` ; environnement
+    `safecmd.Env` partout (dépôt principal : identifiants du push en plus,
+    `repoAllow`). Bac à sable : `<copie>/.git` en `Protect` (lecture seule)
+    dans les deux politiques.
+  - **Dépôt imbriqué** (relecture, tentative 1) : un `sub/.git` créé par
+    le code du ticket deviendrait un sous-module ; `status`/`diff`
+    lanceraient un git enfant qui lit sa configuration (filtre `clean`).
+    Toute entrée `.git` sous la racine de la copie (dossier, fichier ou
+    lien) → `ErrTampered` avant chaque commande (`checkNoNestedGit`) ; en
+    profondeur, `-c diff.ignoreSubmodules=all -c submodule.recurse=false
+    -c status.submoduleSummary=false`.
+  - **Limite assumée** : une copie altérée fait échouer son ticket à
+    chaque relance, sans réparation automatique (elle masquerait une
+    attaque) : annuler le ticket. Les hooks et la configuration globale de
+    l'utilisateur ne s'appliquent plus aux copies (ceux du dépôt
+    principal, oui). Si un push réel échoue faute d'une variable
+    d'identifiants, l'ajouter à `repoAllow`, jamais revenir à
+    `os.Environ()`.
+  - Tests : `gitdir_test.go` (faux gitdir `./.evil` vu rouge — le
+    fsmonitor s'exécutait —, `.git` remplacé par un dossier ou un lien,
+    configuration globale et XDG piégées, dépôt imbriqué à filtre `clean`,
+    environnement des deux modes) ;
+    `TestChecker_SandboxProtectsGitFile` ; norme
+    `TestSandboxPolicy_NothingClaudeExecutesIsWritable` étendue au `.git`.
+    Recette : REC-24 (premier push automatique).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

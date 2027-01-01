@@ -106,7 +106,19 @@ func (c Checker) policy(dir, tmp string) sandbox.Policy {
 	if c.GoCache != "" {
 		w = append(w, c.GoCache)
 	}
-	return sandbox.Policy{Hide: sandbox.DefaultHidden(home), Writable: w, Network: sandbox.None, Chdir: dir}
+	p := sandbox.Policy{Hide: sandbox.DefaultHidden(home), Writable: w, Network: sandbox.None, Chdir: dir}
+	// Le .git de la copie en lecture seule : Jarvis lance git dessus hors
+	// du bac à sable (ticket « Sécu sandbox-evasion-gitdir-worktree »).
+	if g := filepath.Join(dir, ".git"); lexists(g) {
+		p.Protect = []string{g}
+	}
+	return p
+}
+
+// lexists : p existe (un lien, même cassé, compte).
+func lexists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 // sandboxLine : la première ligne du rapport de vérification.

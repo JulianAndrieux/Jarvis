@@ -234,3 +234,18 @@ et le Claude Code interactif reste connecté ; l'assistant accepte
 **Notes** : seul le câblage est testé en Go (faux bwrap) ;
 `TestReal_ProtectInsideWritable` (`go test -tags=sandbox
 ./internal/sandbox/`) vérifie l'ordre des montages contre un vrai bwrap.
+
+### REC-24 — Git durci : premier push automatique et copies sous bwrap réel
+**Geste** : après la mise en service du ticket « Sécu
+sandbox-evasion-gitdir-worktree », laisser passer le premier ticket
+jusqu'au push automatique de main ; sur le serveur (bwrap installé),
+confier un ticket dont le code, lancé par `go test`, tente d'écrire dans
+le `.git` de sa copie.
+**Attendu** : le push aboutit (identifiants SSH/gh toujours trouvés,
+environnement restreint à `repoAllow`) ; l'écriture dans `.git` échoue
+(lecture seule) et les commandes git suivantes de Jarvis se déroulent
+normalement.
+**Dernière vérification** : jamais
+**Notes** : si le push échoue faute d'une variable d'identifiants,
+l'ajouter à `repoAllow` (`internal/workspace`), jamais revenir à
+`os.Environ()`.

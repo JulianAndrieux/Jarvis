@@ -97,3 +97,36 @@ func TestChecker_NoSandboxKeepsEnvironment(t *testing.T) {
 		t.Errorf("GoCache ignoré : %q", env)
 	}
 }
+
+// Ticket « Sécu sandbox-evasion-gitdir-worktree » : le .git de la copie
+// est remonté en lecture seule après le --bind de la copie — Jarvis lance
+// git dessus hors du bac à sable.
+func TestChecker_SandboxProtectsGitFile(t *testing.T) {
+	dir := newModule(t, map[string]string{"a/a.go": "package a\n"})
+	gitFile := filepath.Join(dir, ".git")
+	os.WriteFile(gitFile, []byte("gitdir: /x\n"), 0o644)
+	fake := sandboxtest.New(t)
+	(Checker{Sandbox: fake.Sandbox}).Tests(context.Background(), dir, "./...")
+	a := fake.Calls()[0]
+	rw, ro := argIndex(a, "--bind", dir, dir), argIndex(a, "--ro-bind", gitFile, gitFile)
+	if rw < 0 || ro < rw {
+		t.Errorf("le .git de la copie n'est pas en lecture seule après la copie (bind=%d ro-bind=%d) : %q", rw, ro, a)
+	}
+
+	bare := newModule(t, map[string]string{"a/a.go": "package a\n"})
+	fake = sandboxtest.New(t)
+	(Checker{Sandbox: fake.Sandbox}).Tests(context.Background(), bare, "./...")
+	if g := filepath.Join(bare, ".git"); argIndex(fake.Calls()[0], "--ro-bind", g, g) >= 0 {
+		t.Errorf("--ro-bind d'un .git absent : %q", fake.Calls()[0])
+	}
+}
+
+// argIndex : position de « flag a b » dans args (-1 : absent).
+func argIndex(args []string, flag, a, b string) int {
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == flag && args[i+1] == a && args[i+2] == b {
+			return i
+		}
+	}
+	return -1
+}
