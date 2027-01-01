@@ -5158,6 +5158,37 @@ décisions : `docs/plan-multi-environnement.md`.
     validation à l'aveugle par l'humain). La liste des fichiers sensibles
     est en dur et doit suivre les renommages de paquets.
 
+- **Ticket « Type de ticket » : fait.**
+  - **Besoin** : étiqueter chaque ticket par type et filtrer la liste
+    `/tickets` par type.
+  - **Types** : liste fermée, extensible dans le code (`tickets.Kind`,
+    `AllKinds`) — `fonctionnalite`, `ergonomie`, `bug`, `audit`,
+    `securite`, `autre` ; vide = « Non classé ». Une valeur inconnue venue
+    d'un formulaire est refusée (400 à la création, 409 au changement).
+  - **Anciens tickets, sans migration** : `Ticket.EffectiveKind()` rend le
+    type explicite, sinon le déduit du titre — « Audit » + espace → audit,
+    « Sécu » + espace → sécurité (clés de `seedAuditTickets` et de
+    `secaudit`). Règle de préfixe explicite et testée. Les tickets créés
+    par l'audit et l'agent sécurité reçoivent désormais leur type
+    (`Proposal.Kind`, `Manager.CreateWith`).
+  - **Écriture ciblée** : le type s'écrit à la création et par
+    `Store.SetKind` (`$set`/`$unset` de `kind`), jamais par `Update` —
+    l'agent réécrit le ticket pendant qu'il travaille et écraserait un type
+    changé entre-temps. Contrat commun Fake/Mongo (`testStoreKind`, vu
+    rouge sur « Update n'écrase pas le type »).
+  - **Interface** : sélecteur « Type » dans le formulaire de création ;
+    pastille de type dans chaque ligne ; rangée de pastilles « Tous types »
+    / types présents / « Non classé » au-dessus des pastilles de statut ;
+    les deux filtres se combinent (`?status=…&kind=…`, chaque pastille
+    garde l'autre) et une valeur inconnue retombe sur « tous ». Dans le
+    volet du ticket, `POST /tickets/{id}/kind` change le type à toute
+    étape (simple étiquette, sans effet sur le cycle) et ajoute
+    « Type : … » au fil. Le type n'est transmis ni à l'analyste ni au
+    développeur.
+  - **Limite** : un ticket saisi à la main dont le titre commence par
+    « Audit » ou « Sécu » est classé ainsi tant qu'aucun type n'est choisi ;
+    les comptes des pastilles restent des minimums au-delà de `MaxList`.
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

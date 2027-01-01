@@ -410,6 +410,10 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
   - La fiche d'un ticket « Diff à valider » montre fichiers touchés
     (sensibles en tête), relecture, rapport et diff avant « Mettre en
     service » ; sans diff visible, pas de bouton (`tickets.SensitiveFiles`).
+- **Ticket « Type de ticket » : fait.**
+  - `tickets.Kind` (liste fermée) : choisi à la création, changé à toute
+    étape (`Store.SetKind`, jamais `Update`) ; anciens tickets déduits du
+    titre (« Audit », « Sécu ») ; filtre `?kind=` combiné à `?status=`.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

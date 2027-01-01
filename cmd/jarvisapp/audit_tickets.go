@@ -27,7 +27,7 @@ func seedAuditTickets(ctx context.Context, m *tickets.Manager, path string) (tic
 	}
 	props := make([]tickets.Proposal, 0, len(items))
 	for _, it := range items {
-		props = append(props, tickets.Proposal{Key: it.Key, Title: it.Title, Need: it.Need, Acceptance: it.Acceptance})
+		props = append(props, tickets.Proposal{Key: it.Key, Title: it.Title, Need: it.Need, Acceptance: it.Acceptance, Kind: tickets.KindAudit})
 	}
 	return m.Seed(ctx, props)
 }

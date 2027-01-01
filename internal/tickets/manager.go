@@ -167,11 +167,27 @@ func (m *Manager) Create(ctx context.Context, title, need, acceptance string) (T
 // CreateFor enregistre un nouveau ticket en brouillon pour cet agent ("" :
 // l'agent par défaut).
 func (m *Manager) CreateFor(ctx context.Context, title, need, acceptance string, agent AgentKind) (Ticket, error) {
-	agent, err := m.checkAgent(agent)
+	return m.CreateWith(ctx, NewTicket{Title: title, Need: need, Acceptance: acceptance, Agent: agent})
+}
+
+// NewTicket : ce qu'on donne pour créer un ticket. Kind vide : non classé.
+type NewTicket struct {
+	Title, Need, Acceptance string
+	Agent                   AgentKind
+	Kind                    Kind
+}
+
+// CreateWith crée un brouillon ; un agent ou un type inconnu est refusé,
+// sans rien créer.
+func (m *Manager) CreateWith(ctx context.Context, n NewTicket) (Ticket, error) {
+	agent, err := m.checkAgent(n.Agent)
 	if err != nil {
 		return Ticket{}, err
 	}
-	title = strings.TrimSpace(title)
+	if err := checkKind(n.Kind); err != nil {
+		return Ticket{}, err
+	}
+	title, need, acceptance := strings.TrimSpace(n.Title), n.Need, n.Acceptance
 	if title == "" {
 		return Ticket{}, fmt.Errorf("tickets: le titre est obligatoire")
 	}
@@ -180,7 +196,7 @@ func (m *Manager) CreateFor(ctx context.Context, title, need, acceptance string,
 		return Ticket{}, err
 	}
 	now := time.Now()
-	t := Ticket{ID: id, Title: title, Need: strings.TrimSpace(need), Acceptance: strings.TrimSpace(acceptance), Status: Draft, Agent: agent, CreatedAt: now, UpdatedAt: now}
+	t := Ticket{ID: id, Title: title, Need: strings.TrimSpace(need), Acceptance: strings.TrimSpace(acceptance), Status: Draft, Agent: agent, Kind: n.Kind, CreatedAt: now, UpdatedAt: now}
 	if err := m.Store.Create(ctx, t); err != nil {
 		return Ticket{}, err
 	}
@@ -204,6 +220,41 @@ func (m *Manager) checkAgent(agent AgentKind) (AgentKind, error) {
 		return AgentClaude, nil
 	}
 	return "", fmt.Errorf("tickets: agent inconnu %q", agent)
+}
+
+// checkKind : "" (non classé) ou un type connu.
+func checkKind(k Kind) error {
+	if k == "" {
+		return nil
+	}
+	if _, ok := ParseKind(string(k)); !ok {
+		return fmt.Errorf("tickets: type inconnu %q", k)
+	}
+	return nil
+}
+
+// SetKind change le type d'un ticket, à toute étape : une simple
+// étiquette, sans effet sur le cycle. Écriture ciblée (Store.SetKind) :
+// une Update de l'agent en cours ne l'écrase pas.
+func (m *Manager) SetKind(ctx context.Context, id string, k Kind) error {
+	if err := checkKind(k); err != nil {
+		return err
+	}
+	t, ok, err := m.Store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("tickets: %s introuvable", id)
+	}
+	if t.Kind == k {
+		return nil
+	}
+	if err := m.Store.SetKind(ctx, id, k); err != nil {
+		return err
+	}
+	m.event(ctx, id, Event{Kind: EventStatus, Author: AuthorUser, Text: "Type : " + k.Label()})
+	return nil
 }
 
 // SetAgent change l'agent d'un ticket sur lequel personne ne travaille.

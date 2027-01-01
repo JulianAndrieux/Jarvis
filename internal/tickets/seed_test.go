@@ -234,3 +234,22 @@ func TestSeed_QueuedTicketsRunAfterTheFirst(t *testing.T) {
 		t.Errorf("PickUp = %q, want the second ticket %q", id, want)
 	}
 }
+
+// Ticket « Type de ticket » : le type de la proposition est posé à la
+// création ; un type inconnu arrête la boucle.
+func TestSeed_KeepsKind(t *testing.T) {
+	analyst := &fakeAnalyst{plan: "p", proceed: make(chan struct{})}
+	defer close(analyst.proceed)
+	m, s := newManager(analyst)
+	m.Now = steppingClock()
+	res, err := m.Seed(context.Background(), []Proposal{{Key: "Audit 99", Title: "Audit 99 — x", Kind: KindAudit}})
+	if err != nil || len(res.Created) != 1 {
+		t.Fatalf("Seed = %+v, %v", res, err)
+	}
+	if got, _, _ := s.Get(context.Background(), res.Created[0]); got.Kind != KindAudit {
+		t.Errorf("kind = %q, want %q", got.Kind, KindAudit)
+	}
+	if _, err := m.Seed(context.Background(), []Proposal{{Key: "Audit 98", Title: "Audit 98 — y", Kind: "xyz"}}); err == nil {
+		t.Error("unknown kind: error = nil")
+	}
+}

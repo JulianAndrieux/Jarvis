@@ -14,6 +14,9 @@ import (
 type TicketsView struct {
 	List    []tickets.Ticket
 	Filters []TicketFilter
+	// KindFilters : les pastilles de filtre par type (ticket « Type de
+	// ticket »).
+	KindFilters []TicketFilter
 	// Total : tickets chargés, tous statuts confondus.
 	Total int
 	// Hold : pourquoi rien n'est mis en service sans validation (audit
@@ -21,12 +24,14 @@ type TicketsView struct {
 	Hold string
 }
 
-// TicketFilter : une pastille de filtre par statut.
+// TicketFilter : une pastille de filtre par statut ou par type.
 type TicketFilter struct {
-	Value  string // "" (non déployés), "all", ou un statut
+	Value  string // statut : "" (non déployés), "all", ou un statut ; type : "" (tous), "none", ou un type
 	Label  string
 	Count  int
 	Active bool
+	// Href : l'adresse de la pastille, qui garde l'autre filtre.
+	Href string
 }
 
 // TicketFilterAll : la valeur de ?status= qui montre tous les tickets.
@@ -54,13 +59,14 @@ func ticketMatches(t tickets.Ticket, value string) bool {
 	return string(t.Status) == value
 }
 
-// FilterTickets : les tickets du filtre value, dans l'ordre d'origine. Par
-// défaut, tous sauf les déployés.
-func FilterTickets(list []tickets.Ticket, value string) []tickets.Ticket {
-	value = normalizeTicketFilter(value)
+// FilterTickets : les tickets du filtre de statut status et du filtre de
+// type kind, dans l'ordre d'origine. Par défaut, tous sauf les déployés,
+// tous types.
+func FilterTickets(list []tickets.Ticket, status, kind string) []tickets.Ticket {
+	status, kind = normalizeTicketFilter(status), normalizeTicketKind(kind)
 	out := []tickets.Ticket{}
 	for _, t := range list {
-		if ticketMatches(t, value) {
+		if ticketMatches(t, status) && ticketKindMatches(t, kind) {
 			out = append(out, t)
 		}
 	}
@@ -68,32 +74,109 @@ func FilterTickets(list []tickets.Ticket, value string) []tickets.Ticket {
 }
 
 // BuildTicketFilters : « Non déployés », « Tous », puis chaque statut qui a
-// au moins un ticket (ou celui demandé), dans l'ordre du cycle de vie.
-func BuildTicketFilters(list []tickets.Ticket, value string) []TicketFilter {
-	value = normalizeTicketFilter(value)
+// au moins un ticket (ou celui demandé), dans l'ordre du cycle de vie. Les
+// comptes et les liens respectent le filtre de type kind.
+func BuildTicketFilters(list []tickets.Ticket, status, kind string) []TicketFilter {
+	status, kind = normalizeTicketFilter(status), normalizeTicketKind(kind)
 	counts := map[tickets.Status]int{}
+	total := 0
 	for _, t := range list {
-		counts[t.Status]++
+		if ticketKindMatches(t, kind) {
+			counts[t.Status]++
+			total++
+		}
 	}
 	out := []TicketFilter{
-		{Value: "", Label: "Non déployés", Count: len(list) - counts[tickets.Deployed], Active: value == ""},
-		{Value: TicketFilterAll, Label: "Tous", Count: len(list), Active: value == TicketFilterAll},
+		{Value: "", Label: "Non déployés", Count: total - counts[tickets.Deployed], Active: status == ""},
+		{Value: TicketFilterAll, Label: "Tous", Count: total, Active: status == TicketFilterAll},
 	}
 	for _, st := range tickets.AllStatuses {
-		if counts[st] == 0 && string(st) != value {
+		if counts[st] == 0 && string(st) != status {
 			continue
 		}
-		out = append(out, TicketFilter{Value: string(st), Label: st.Label(), Count: counts[st], Active: string(st) == value})
+		out = append(out, TicketFilter{Value: string(st), Label: st.Label(), Count: counts[st], Active: string(st) == status})
+	}
+	for i := range out {
+		out[i].Href = ticketFilterURL(out[i].Value, kind)
 	}
 	return out
 }
 
-// ticketFilterURL : l'adresse d'une pastille.
-func ticketFilterURL(value string) string {
-	if value == "" {
+// TicketKindNone : la valeur de ?kind= qui montre les tickets non classés.
+const TicketKindNone = "none"
+
+// normalizeTicketKind : "", "none" ou un type connu ; toute autre valeur
+// retombe sur « tous types » (un vieux favori ne casse pas la page).
+func normalizeTicketKind(value string) string {
+	if value == TicketKindNone {
+		return value
+	}
+	if k, ok := tickets.ParseKind(value); ok {
+		return string(k)
+	}
+	return ""
+}
+
+func ticketKindMatches(t tickets.Ticket, kind string) bool {
+	switch kind {
+	case "":
+		return true
+	case TicketKindNone:
+		return t.EffectiveKind() == ""
+	}
+	return string(t.EffectiveKind()) == kind
+}
+
+// BuildTicketKindFilters : « Tous types », puis chaque type qui a au moins
+// un ticket (ou celui demandé), puis « Non classé ». Les comptes et les
+// liens respectent le filtre de statut status.
+func BuildTicketKindFilters(list []tickets.Ticket, status, kind string) []TicketFilter {
+	status, kind = normalizeTicketFilter(status), normalizeTicketKind(kind)
+	counts := map[tickets.Kind]int{}
+	total := 0
+	for _, t := range list {
+		if ticketMatches(t, status) {
+			counts[t.EffectiveKind()]++
+			total++
+		}
+	}
+	out := []TicketFilter{{Value: "", Label: "Tous types", Count: total, Active: kind == ""}}
+	for _, k := range tickets.AllKinds {
+		if counts[k] == 0 && string(k) != kind {
+			continue
+		}
+		out = append(out, TicketFilter{Value: string(k), Label: k.Label(), Count: counts[k], Active: string(k) == kind})
+	}
+	if counts[""] > 0 || kind == TicketKindNone {
+		out = append(out, TicketFilter{Value: TicketKindNone, Label: tickets.Kind("").Label(), Count: counts[""], Active: kind == TicketKindNone})
+	}
+	for i := range out {
+		out[i].Href = ticketFilterURL(status, out[i].Value)
+	}
+	return out
+}
+
+// ticketFilterURL : l'adresse d'une pastille, qui garde l'autre filtre.
+func ticketFilterURL(status, kind string) string {
+	q := url.Values{}
+	if status != "" {
+		q.Set("status", status)
+	}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if len(q) == 0 {
 		return "/tickets"
 	}
-	return "/tickets?" + url.Values{"status": {value}}.Encode()
+	return "/tickets?" + q.Encode()
+}
+
+// ticketKindChipClass : la pastille d'un type dans la liste.
+func ticketKindChipClass(k tickets.Kind) string {
+	if k == "" {
+		return "chip"
+	}
+	return "chip chip-kind-" + string(k)
 }
 
 // activeTicketFilter : la valeur du filtre actif ("" par défaut).

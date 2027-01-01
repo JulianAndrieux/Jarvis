@@ -15,6 +15,8 @@ type Proposal struct {
 	// Origin : d'où vient la proposition, dans le fil (« l'agent
 	// sécurité ») ; vide = l'audit sécurité et qualité.
 	Origin string
+	// Kind : le type du ticket créé (audit, sécurité…).
+	Kind Kind
 }
 
 // SeedResult : les identifiants des tickets créés, les clés déjà présentes,
@@ -55,7 +57,7 @@ func (m *Manager) Seed(ctx context.Context, props []Proposal) (SeedResult, error
 			// L'ordre de la file suit ResumeAt, gardé à la milliseconde.
 			time.Sleep(2 * time.Millisecond)
 		}
-		t, err := m.CreateFor(ctx, p.Title, p.Need, p.Acceptance, "")
+		t, err := m.CreateWith(ctx, NewTicket{Title: p.Title, Need: p.Need, Acceptance: p.Acceptance, Kind: p.Kind})
 		if err != nil {
 			return res, errors.Join(append(launchErrs, err)...)
 		}

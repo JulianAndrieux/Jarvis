@@ -22,13 +22,25 @@ templ TicketsPage(v TicketsView) {
 					<input type="text" id="title" name="title" required placeholder="Ex. Filtrer les documents par date d'import"/>
 					<label for="need">Ce que je veux</label>
 					<textarea id="need" name="need" rows="8" placeholder="Décris ce que tu veux, avec tes mots…"></textarea>
+					<label for="kind">Type</label>
+					<select id="kind" name="kind">
+						<option value="">{ tickets.Kind("").Label() }</option>
+						for _, k := range tickets.AllKinds {
+							<option value={ string(k) }>{ k.Label() }</option>
+						}
+					</select>
 					<button type="submit" class="button-primary">Créer le ticket</button>
 				</form>
 				<div class="ticket-list">
 					if v.Total > 0 {
+						<div class="type-filters ticket-filters ticket-kind-filters">
+							for _, f := range v.KindFilters {
+								<a class={ "chip", "filter-chip", templ.KV("active", f.Active) } href={ templ.SafeURL(f.Href) }>{ f.Label } <span class="muted">{ strconv.Itoa(f.Count) }</span></a>
+							}
+						</div>
 						<div class="type-filters ticket-filters">
 							for _, f := range v.Filters {
-								<a class={ "chip", "filter-chip", templ.KV("active", f.Active) } href={ templ.SafeURL(ticketFilterURL(f.Value)) }>{ f.Label } <span class="muted">{ strconv.Itoa(f.Count) }</span></a>
+								<a class={ "chip", "filter-chip", templ.KV("active", f.Active) } href={ templ.SafeURL(f.Href) }>{ f.Label } <span class="muted">{ strconv.Itoa(f.Count) }</span></a>
 							}
 						</div>
 					}
@@ -47,6 +59,9 @@ templ TicketsPage(v TicketsView) {
 					for _, t := range v.List {
 						<a class="ticket-row" href={ templ.SafeURL("/tickets/" + t.ID) }>
 							<span class="ticket-title">{ t.Title }</span>
+							if k := t.EffectiveKind(); k != "" {
+								<span class={ ticketKindChipClass(k) }>{ k.Label() }</span>
+							}
 							<span class={ ticketChipClass(t.Status) }>{ t.Status.Label() }</span>
 							<span class="muted">{ t.CreatedAt.Local().Format("02/01/2006 15:04") }</span>
 						</a>
@@ -110,6 +125,7 @@ templ ticketPanelBody(t tickets.Ticket, a TicketActions) {
 		</span>
 		<span class="muted">{ ticketStateLine(t, a) }</span>
 	</p>
+	@ticketKindForm(t)
 	if t.Status == tickets.Deployed && t.Summary() != "" {
 		<div class="card ticket-text">{ t.Summary() }</div>
 	}
@@ -206,4 +222,20 @@ templ ticketReviewDetails(t tickets.Ticket) {
 
 templ ticketButton(t tickets.Ticket, action, label string) {
 	<button class="button-primary" hx-post={ "/tickets/" + t.ID + "/" + action } hx-target="#ticket-panel" hx-swap="outerHTML" hx-disabled-elt="this">{ label }</button>
+}
+
+// ticketKindForm : le type du ticket, changeable à toute étape (ticket
+// « Type de ticket ») — le type déduit du titre est présélectionné, pour
+// le confirmer d'un clic.
+templ ticketKindForm(t tickets.Ticket) {
+	<form class="ticket-kind" hx-post={ "/tickets/" + t.ID + "/kind" } hx-target="#ticket-panel" hx-swap="outerHTML">
+		<label for={ "kind-" + t.ID }>Type</label>
+		<select id={ "kind-" + t.ID } name="kind">
+			<option value="" selected?={ t.EffectiveKind() == "" }>{ tickets.Kind("").Label() }</option>
+			for _, k := range tickets.AllKinds {
+				<option value={ string(k) } selected?={ k == t.EffectiveKind() }>{ k.Label() }</option>
+			}
+		</select>
+		<button type="submit">Changer</button>
+	</form>
 }

@@ -244,6 +244,7 @@ func Proposal(f Finding) tickets.Proposal {
 		Need:       strings.TrimSpace(need.String()),
 		Acceptance: "La faille est corrigée ; un test la reproduit (rouge avant, vert après) ; aucune régression (go test ./...)",
 		Origin:     Origin,
+		Kind:       tickets.KindSecurity,
 	}
 }
 

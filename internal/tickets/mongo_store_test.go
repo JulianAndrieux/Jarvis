@@ -125,3 +125,11 @@ func TestMongoStore_HasTitlePrefixContract(t *testing.T) {
 	s := newTestMongoStore(t)
 	testStoreHasTitlePrefix(t, s, "Test préfixe "+time.Now().Format("150405.000000"))
 }
+
+// Le type de ticket : même contrat que la FakeStore.
+func TestMongoStore_KindContract(t *testing.T) {
+	s := newTestMongoStore(t)
+	id := "test-kind-" + time.Now().Format("150405.000000")
+	defer s.Delete(context.Background(), id)
+	testStoreKind(t, s, id)
+}

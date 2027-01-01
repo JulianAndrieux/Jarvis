@@ -42,6 +42,9 @@ func (s *Server) ticketRoutes(r chi.Router) {
 	r.Post("/tickets/{id}/resume", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Resume(ctx, id)
 	}))
+	r.Post("/tickets/{id}/kind", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
+		return s.Tickets.SetKind(ctx, id, tickets.Kind(r.FormValue("kind")))
+	}))
 	r.Post("/tickets/{id}/resurrect", s.ticketAction(func(ctx context.Context, id string, r *http.Request) error {
 		return s.Tickets.Resurrect(ctx, id)
 	}))
@@ -66,8 +69,15 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	value := r.URL.Query().Get("status")
-	v := templates.TicketsView{List: templates.FilterTickets(all, value), Filters: templates.BuildTicketFilters(all, value), Total: len(all), Hold: s.Tickets.DeployHold}
+	q := r.URL.Query()
+	status, kind := q.Get("status"), q.Get("kind")
+	v := templates.TicketsView{
+		List:        templates.FilterTickets(all, status, kind),
+		Filters:     templates.BuildTicketFilters(all, status, kind),
+		KindFilters: templates.BuildTicketKindFilters(all, status, kind),
+		Total:       len(all),
+		Hold:        s.Tickets.DeployHold,
+	}
 	if err := templates.TicketsPage(v).Render(r.Context(), w); err != nil {
 		fmt.Fprintf(os.Stderr, "jarvisapp: render tickets: %v\n", err)
 	}
@@ -81,7 +91,13 @@ func (s *Server) handleTicketCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "formulaire invalide : "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	t, err := s.Tickets.CreateFor(r.Context(), r.FormValue("title"), r.FormValue("need"), r.FormValue("acceptance"), tickets.AgentKind(r.FormValue("agent")))
+	t, err := s.Tickets.CreateWith(r.Context(), tickets.NewTicket{
+		Title:      r.FormValue("title"),
+		Need:       r.FormValue("need"),
+		Acceptance: r.FormValue("acceptance"),
+		Agent:      tickets.AgentKind(r.FormValue("agent")),
+		Kind:       tickets.Kind(r.FormValue("kind")),
+	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

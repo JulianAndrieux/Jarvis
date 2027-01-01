@@ -3,6 +3,8 @@ package secaudit
 import (
 	"strings"
 	"testing"
+
+	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 )
 
 func TestNormalize(t *testing.T) {
@@ -63,7 +65,7 @@ func TestKeyAndProposal(t *testing.T) {
 		t.Errorf("Key = %q", Key(f))
 	}
 	p := Proposal(f)
-	if p.Key != "Sécu xss-notes" || p.Title != "Sécu xss-notes — XSS dans les notes [haute]" || p.Origin != "l'agent sécurité" {
+	if p.Key != "Sécu xss-notes" || p.Title != "Sécu xss-notes — XSS dans les notes [haute]" || p.Origin != "l'agent sécurité" || p.Kind != tickets.KindSecurity {
 		t.Errorf("proposal = %+v", p)
 	}
 	for _, want := range []string{"Le titre n'est pas échappé.", "cmd/x.go:12", "Échapper.", "haute"} {

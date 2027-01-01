@@ -48,6 +48,9 @@ func TestSeedAuditTickets_RealDoc(t *testing.T) {
 		if len(tk.Title) >= len("Audit 01 —") {
 			titles[tk.Title[:len("Audit 01 —")]] = true
 		}
+		if tk.Kind != tickets.KindAudit {
+			t.Errorf("ticket %q: kind %q, want %q", tk.Title, tk.Kind, tickets.KindAudit)
+		}
 		if !strings.Contains(tk.Need, "plan de remédiation") || tk.Acceptance == "" {
 			t.Errorf("ticket %q: need %q, acceptance %q", tk.Title, tk.Need, tk.Acceptance)
 		}

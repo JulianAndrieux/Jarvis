@@ -162,6 +162,56 @@ func (a AgentKind) Label() string {
 	return "Modèle local"
 }
 
+// Kind : le type d'un ticket (ergonomie, fonctionnalité…), une simple
+// étiquette pour filtrer la liste, sans effet sur le cycle. Vide : non
+// classé. Liste fermée, extensible ici.
+type Kind string
+
+const (
+	KindErgonomics Kind = "ergonomie"
+	KindFeature    Kind = "fonctionnalite"
+	KindBug        Kind = "bug"
+	KindAudit      Kind = "audit"
+	KindSecurity   Kind = "securite"
+	KindOther      Kind = "autre"
+)
+
+// AllKinds : tous les types, dans l'ordre d'affichage (sélecteurs et
+// filtres de la page Tickets).
+var AllKinds = []Kind{KindFeature, KindErgonomics, KindBug, KindAudit, KindSecurity, KindOther}
+
+// ParseKind : le type nommé s, s'il existe (comparaison exacte).
+func ParseKind(s string) (Kind, bool) {
+	for _, k := range AllKinds {
+		if string(k) == s {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// Label est le libellé affiché d'un type.
+func (k Kind) Label() string {
+	switch k {
+	case KindErgonomics:
+		return "Ergonomie"
+	case KindFeature:
+		return "Fonctionnalité"
+	case KindBug:
+		return "Bug"
+	case KindAudit:
+		return "Audit"
+	case KindSecurity:
+		return "Sécurité"
+	case KindOther:
+		return "Autre"
+	case "":
+		return "Non classé"
+	default:
+		return string(k)
+	}
+}
+
 // AgentSet : les agents d'un même moteur. Reviewer nil : pas de relecture.
 type AgentSet struct {
 	Analyst   Analyst
@@ -211,7 +261,11 @@ type Ticket struct {
 	Status     Status `bson:"status"`
 	// Agent : qui analyse, développe et relit ce ticket.
 	Agent AgentKind `bson:"agent,omitempty"`
-	Plan  string    `bson:"plan,omitempty"`
+	// Kind : le type du ticket. Écrit à la création et par Store.SetKind,
+	// jamais par Update (l'agent réécrit le ticket pendant qu'il travaille ;
+	// un type changé entre-temps serait écrasé).
+	Kind Kind   `bson:"kind,omitempty"`
+	Plan string `bson:"plan,omitempty"`
 	// Branch, Diff et Report : la branche git du développement (jalon
 	// 28), le diff par rapport à main soumis à la revue, et le dernier
 	// rapport de vérification (gofmt, vet, tests).
@@ -260,6 +314,23 @@ func (t Ticket) Summary() string {
 	return ""
 }
 
+// EffectiveKind : le type du ticket ; sans type explicite, déduit du
+// titre pour les tickets créés avant l'existence des types — « Audit »
+// suivi d'un espace (seedAuditTickets) : audit ; « Sécu » suivi d'un
+// espace (agent sécurité) : sécurité ; sinon non classé. Règle de préfixe
+// explicite, pas d'extraction.
+func (t Ticket) EffectiveKind() Kind {
+	switch {
+	case t.Kind != "":
+		return t.Kind
+	case strings.HasPrefix(t.Title, "Audit "):
+		return KindAudit
+	case strings.HasPrefix(t.Title, "Sécu "):
+		return KindSecurity
+	}
+	return ""
+}
+
 // PushFailed : le dernier envoi de main vers GitHub depuis ce ticket a
 // échoué.
 func (t Ticket) PushFailed() bool {
@@ -284,8 +355,11 @@ type Store interface {
 	// rapport, relecture, agent et champs de pause. Jamais le fil
 	// (AppendEvent), pour qu'une mise à jour ne perde pas un événement
 	// ajouté entre-temps par l'agent, ni deploy_started_at
-	// (SetDeployStarted).
+	// (SetDeployStarted), ni kind (SetKind).
 	Update(ctx context.Context, t Ticket) error
+	// SetKind : écriture ciblée du type ; k vide l'efface. Erreur si le
+	// ticket n'existe pas.
+	SetKind(ctx context.Context, id string, k Kind) error
 	// List retourne les tickets (du plus récent au plus ancien), filtrés
 	// par statut si status n'est pas vide.
 	List(ctx context.Context, status Status) ([]Ticket, error)

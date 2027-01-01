@@ -156,3 +156,47 @@ func testStoreHasTitlePrefix(t *testing.T, s Store, prefix string) {
 func TestFakeStore_HasTitlePrefixContract(t *testing.T) {
 	testStoreHasTitlePrefix(t, NewFakeStore(), "Contrat")
 }
+
+// testStoreKind : contrat commun Fake/Mongo du type de ticket — écrit à la
+// création et par SetKind, jamais par Update (une copie ancienne ne
+// l'écrase pas), effaçable.
+func testStoreKind(t *testing.T, s Store, id string) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Millisecond)
+	tk := Ticket{ID: id, Title: "Type", Status: Draft, Kind: KindBug, CreatedAt: now, UpdatedAt: now}
+	if err := s.Create(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	old, _, _ := s.Get(ctx, id)
+	if old.Kind != KindBug {
+		t.Fatalf("after Create: Kind = %q, want %q", old.Kind, KindBug)
+	}
+	if err := s.SetKind(ctx, id, KindErgonomics); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.Get(ctx, id); got.Kind != KindErgonomics {
+		t.Fatalf("after SetKind: Kind = %q, want %q", got.Kind, KindErgonomics)
+	}
+	old.Title = "Type modifié"
+	if err := s.Update(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := s.Get(ctx, id)
+	if got.Title != "Type modifié" || got.Kind != KindErgonomics {
+		t.Fatalf("after Update of an old copy: title %q kind %q, want the kind kept", got.Title, got.Kind)
+	}
+	if err := s.SetKind(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.Get(ctx, id); got.Kind != "" {
+		t.Fatalf("after clear: Kind = %q, want empty", got.Kind)
+	}
+	if err := s.SetKind(ctx, id+"-inconnu", KindBug); err == nil {
+		t.Error("SetKind on unknown id: error = nil")
+	}
+}
+
+func TestFakeStore_KindContract(t *testing.T) {
+	testStoreKind(t, NewFakeStore(), "t-kind")
+}

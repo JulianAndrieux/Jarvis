@@ -157,7 +157,7 @@ jetables.
 
 | Paquet | Rôle |
 |--------|------|
-| `internal/tickets` | Tickets : machine à états, file d'un ticket à la fois, pilote automatique, relance, pause, reprise |
+| `internal/tickets` | Tickets : machine à états, file d'un ticket à la fois, pilote automatique, relance, pause, reprise, type de ticket |
 | `internal/workspace` | Copies de travail git par ticket, diff, commit, intégration de main, push ; vérifications dans un environnement vidé |
 | `internal/deploy` | Déploiement : vérification, compilation, essai à blanc, avance de main, remplacement du processus, marqueur |
 | `internal/visual` | Relecture visuelle : captures avant/après (Chrome sans interface) jugées par un modèle de vision |
@@ -258,7 +258,8 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
 - Marchés : `/markets`, `/markets/{slug}` (+ suivre, note).
 - Caméras : `/cameras`, `/cameras/{name}/…`.
 - Tickets : `/tickets`, `/tickets/{id}` et ses actions (analyser,
-  valider, développer, accepter, annuler, reprendre, ressusciter, pousser).
+  valider, développer, accepter, annuler, reprendre, ressusciter, pousser,
+  changer le type : `/tickets/{id}/kind`) ; filtres `?status=` et `?kind=`.
 - Changements : `/changes…` (atteint depuis la barre latérale et
   l'assistant, plus d'onglet) ; barre latérale : `/sidebar` ;
   environnement : `POST /env/switch`.

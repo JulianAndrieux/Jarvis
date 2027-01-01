@@ -124,6 +124,23 @@ func (s *MongoStore) SetDeployStarted(ctx context.Context, id string, at time.Ti
 	return nil
 }
 
+// SetKind : écriture ciblée du type ; Update ne l'écrit jamais (kind est
+// absent de son $set).
+func (s *MongoStore) SetKind(ctx context.Context, id string, k Kind) error {
+	update := bson.M{"$set": bson.M{"kind": k, "updated_at": time.Now()}}
+	if k == "" {
+		update = bson.M{"$unset": bson.M{"kind": ""}, "$set": bson.M{"updated_at": time.Now()}}
+	}
+	res, err := s.Collection.UpdateByID(ctx, id, update)
+	if err != nil {
+		return fmt.Errorf("tickets: set kind %s: %w", id, err)
+	}
+	if res.MatchedCount == 0 {
+		return fmt.Errorf("tickets: set kind %s: not found", id)
+	}
+	return nil
+}
+
 func (s *MongoStore) Delete(ctx context.Context, id string) error {
 	res, err := s.Collection.DeleteOne(ctx, bson.M{"_id": id})
 	if err != nil {

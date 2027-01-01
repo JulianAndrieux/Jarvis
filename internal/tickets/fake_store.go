@@ -41,6 +41,7 @@ func (s *FakeStore) Update(ctx context.Context, t Ticket) error {
 	}
 	t.Events = existing.Events // comme MongoStore : le fil n'est jamais réécrit
 	t.DeployStartedAt = existing.DeployStartedAt
+	t.Kind = existing.Kind // comme MongoStore : écrit par SetKind seulement
 	s.tickets[t.ID] = t
 	return nil
 }
@@ -89,6 +90,19 @@ func (s *FakeStore) SetDeployStarted(ctx context.Context, id string, at time.Tim
 		return fmt.Errorf("tickets: fake store: %s not found", id)
 	}
 	t.DeployStartedAt = at
+	s.tickets[id] = t
+	return nil
+}
+
+func (s *FakeStore) SetKind(ctx context.Context, id string, k Kind) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tickets[id]
+	if !ok {
+		return fmt.Errorf("tickets: fake store: %s not found", id)
+	}
+	t.Kind = k
+	t.UpdatedAt = time.Now()
 	s.tickets[id] = t
 	return nil
 }
