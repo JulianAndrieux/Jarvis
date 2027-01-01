@@ -1,8 +1,14 @@
 package projectinfo
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Section est une section de niveau ## de CLAUDE.md (contraintes,
@@ -166,4 +172,66 @@ func atoi(s string) int {
 
 func trimBlank(lines []string) string {
 	return strings.Trim(strings.Join(lines, "\n"), "\n ")
+}
+
+// MilestonesPath : l'historique des jalons, relatif à la racine du module
+// (déplacé de CLAUDE.md, ticket Audit 18, QUA-06).
+const MilestonesPath = "docs/jalons.md"
+
+// MergeProjectDocs réunit CLAUDE.md (main) et l'historique (history) :
+// sections de main puis celles d'history absentes de main ; jalons
+// d'history puis ceux de main absents (clé numéro + titre : une entrée
+// courte de CLAUDE.md répétée dans l'historique n'apparaît qu'une fois,
+// avec le détail de l'historique) ; références des deux.
+func MergeProjectDocs(main, history ProjectDoc) ProjectDoc {
+	var d ProjectDoc
+	sections := map[string]bool{}
+	for _, s := range append(append([]Section(nil), main.Sections...), history.Sections...) {
+		if !sections[s.Title] {
+			sections[s.Title] = true
+			d.Sections = append(d.Sections, s)
+		}
+	}
+	key := func(m Milestone) string { return m.Number + "\x00" + m.Title }
+	seen := map[string]bool{}
+	for _, m := range append(append([]Milestone(nil), history.Milestones...), main.Milestones...) {
+		if !seen[key(m)] {
+			seen[key(m)] = true
+			d.Milestones = append(d.Milestones, m)
+		}
+	}
+	d.References = append(append(d.References, history.References...), main.References...)
+	return d
+}
+
+// ReadProjectDoc lit CLAUDE.md et docs/jalons.md (facultatif : absent,
+// pas d'erreur) dans dir et les réunit ; modified est la date de
+// modification la plus récente des deux. Un historique illisible rend une
+// erreur, avec quand même le document tiré de CLAUDE.md.
+func ReadProjectDoc(dir string) (ProjectDoc, time.Time, error) {
+	var modified time.Time
+	read := func(rel string) (string, error) {
+		p := filepath.Join(dir, rel)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", err
+		}
+		if info, err := os.Stat(p); err == nil && info.ModTime().After(modified) {
+			modified = info.ModTime()
+		}
+		return string(b), nil
+	}
+	src, err := read("CLAUDE.md")
+	if err != nil {
+		return ProjectDoc{}, time.Time{}, fmt.Errorf("CLAUDE.md : %w", err)
+	}
+	main := ParseProjectDoc(src)
+	hist, err := read(MilestonesPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return main, modified, nil
+	}
+	if err != nil {
+		return main, modified, fmt.Errorf("%s : %w", MilestonesPath, err)
+	}
+	return MergeProjectDocs(main, ParseProjectDoc(hist)), modified, nil
 }

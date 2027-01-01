@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -40,13 +39,9 @@ func (s *Server) handleArchitecture(w http.ResponseWriter, r *http.Request) {
 	if view.Fingerprint, err = projectinfo.Fingerprint(ctx, s.ModuleDir); err != nil {
 		view.Errors = append(view.Errors, err.Error())
 	}
-	if src, err := os.ReadFile(filepath.Join(s.ModuleDir, "CLAUDE.md")); err != nil {
-		view.Errors = append(view.Errors, "CLAUDE.md : "+err.Error())
-	} else {
-		view.Doc = projectinfo.ParseProjectDoc(string(src))
-		if info, err := os.Stat(filepath.Join(s.ModuleDir, "CLAUDE.md")); err == nil {
-			view.DocModified = info.ModTime()
-		}
+	// CLAUDE.md et l'historique des jalons (docs/jalons.md, Audit 18).
+	if view.Doc, view.DocModified, err = projectinfo.ReadProjectDoc(s.ModuleDir); err != nil {
+		view.Errors = append(view.Errors, err.Error())
 	}
 	if view.Commits, err = projectinfo.Commits(ctx, s.ModuleDir, archCommitLimit); err != nil {
 		view.Errors = append(view.Errors, err.Error())

@@ -2,6 +2,7 @@ package projectinfo
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -110,13 +111,33 @@ func TestMilestone_Matches(t *testing.T) {
 // Le vrai CLAUDE.md du dépôt : garde-fou contre un changement de forme
 // qui viderait silencieusement la page.
 func TestParseProjectDoc_RealFile(t *testing.T) {
-	src, err := os.ReadFile("../../CLAUDE.md")
-	if err != nil {
+	if _, err := os.Stat("../../CLAUDE.md"); err != nil {
 		t.Skip("CLAUDE.md absent :", err)
 	}
-	d := ParseProjectDoc(string(src))
+	d, _, err := ReadProjectDoc("../..")
+	if err != nil {
+		t.Fatalf("ReadProjectDoc() error = %v", err)
+	}
 	if len(d.Milestones) < 25 {
-		t.Errorf("seulement %d jalons trouvés dans CLAUDE.md", len(d.Milestones))
+		t.Errorf("seulement %d jalons trouvés dans CLAUDE.md et %s", len(d.Milestones), MilestonesPath)
+	}
+	hist, err := os.ReadFile(filepath.Join("../..", MilestonesPath))
+	if err != nil {
+		t.Fatalf("%s illisible : %v", MilestonesPath, err)
+	}
+	if n := len(ParseProjectDoc(string(hist)).Milestones); n < 25 {
+		t.Errorf("seulement %d jalons dans %s", n, MilestonesPath)
+	}
+	for _, prefix := range []string{"Setup local complet (llama.cpp + olmOCR-2-7B-1025 + Qwen3-8B)", "Application web unifiée (cmd/jarvisapp)"} {
+		found := false
+		for _, r := range d.References {
+			if strings.HasPrefix(r.Title, prefix) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("référence %q introuvable", prefix)
+		}
 	}
 	for _, name := range []string{"Contraintes non négociables", "Décisions tranchées", "Architecture (3 étages strictement séparés, testables isolément)"} {
 		if _, ok := d.Section(name); !ok {

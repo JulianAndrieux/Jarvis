@@ -37,7 +37,7 @@ var (
 var auditFixedCriteria = []string{
 	"Tests écrits d'abord (TDD), suite complète verte (gofmt, vet, go test)",
 	"Dans `docs/audit-securite-qualite.md`, chaque constat traité est marqué « (corrigé) » à la fin de son titre `###` et de sa ligne de synthèse, avec une phrase « **Correction** : … » sous sa recommandation ; ne pas retirer sa section (la norme `internal/projectinfo/docs_norm_test.go` compte les constats, et les tickets d'audit suivants les lisent), ni retirer ou renuméroter la ligne du plan de remédiation",
-	"CLAUDE.md : entrée du ticket dans « État des jalons »",
+	"`docs/jalons.md` : entrée du ticket (détail) dans « État des jalons » ; CLAUDE.md : une entrée courte dans « État des jalons », et « Décisions et règles en vigueur » mise à jour si une règle change",
 }
 
 // ParseAuditPlan lit la section « ## Plan de remédiation » du document

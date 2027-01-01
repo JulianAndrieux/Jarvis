@@ -1,9 +1,31 @@
 package agent
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
+
+// Le vrai CLAUDE.md (ticket Audit 18) : le contexte donné aux agents
+// garde les contraintes, jamais l'historique des jalons.
+func TestProjectBrief_RealClaudeMD(t *testing.T) {
+	src, err := os.ReadFile("../../CLAUDE.md")
+	if err != nil {
+		t.Skip("CLAUDE.md absent :", err)
+	}
+	brief := ProjectBrief(string(src), 0)
+	if !strings.Contains(brief, "Contraintes non négociables") {
+		t.Error("brief lacks the constraints")
+	}
+	for _, bad := range []string{"## État des jalons", "Jalon 1 —"} {
+		if strings.Contains(brief, bad) {
+			t.Errorf("brief contains %q", bad)
+		}
+	}
+	if len(brief) > 60000 {
+		t.Errorf("brief = %d characters, want at most 60000", len(brief))
+	}
+}
 
 // Le contexte donné au modèle : le début de CLAUDE.md (contexte,
 // contraintes, architecture), pas l'historique des jalons — des

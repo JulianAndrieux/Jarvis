@@ -1,7 +1,8 @@
 # Jarvis — architecture et fonctionnalités
 
 Vue d'ensemble de l'application au 29/12/2026 (commit `20e9750`). Le détail
-de chaque décision et son historique sont dans `CLAUDE.md` (jalons) ;
+de chaque décision et son historique sont dans `docs/jalons.md`, les règles
+en vigueur dans `CLAUDE.md` ;
 l'état de la sécurité et de la qualité dans `docs/audit-securite-qualite.md`.
 
 Ce document est gardé par une norme
@@ -164,7 +165,7 @@ jetables.
 | `internal/testrunner` | Exécution de `go test -json` et agrégation |
 | `internal/highlight` | Coloration Go aux couleurs de VS Code |
 | `internal/diagram` | Diagramme du modèle de données (SVG) |
-| `internal/projectinfo` | Page Architecture : CLAUDE.md, commits, sondes de l'infrastructure, Markdown échappé ; normes de la documentation ; lit aussi le plan de remédiation de l'audit |
+| `internal/projectinfo` | Page Architecture : CLAUDE.md et docs/jalons.md, commits, sondes de l'infrastructure, Markdown échappé ; normes de la documentation ; lit aussi le plan de remédiation de l'audit |
 
 **Marchés et actualités**
 
@@ -557,4 +558,4 @@ dans l'ordre de démarrage (audit QUA-02).
   les modèles une vingtaine de minutes.
 - Une seule boîte mail par instance.
 - Plusieurs fonctions ne sont validées qu'avec des fakes (cf. audit
-  QUA-05 et la fin des jalons dans `CLAUDE.md`).
+  QUA-05, `docs/recette.md` et la fin des jalons dans `docs/jalons.md`).

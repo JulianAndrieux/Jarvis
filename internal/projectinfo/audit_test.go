@@ -78,7 +78,8 @@ func TestParseAuditPlan_Sample(t *testing.T) {
 	}
 	lines := strings.Split(first.Acceptance, "\n")
 	if len(lines) != 5 || lines[0] != "tout hôte hors liste → 421" || lines[1] != "norme sur les routes" ||
-		!strings.Contains(lines[2], "TDD") || !strings.Contains(lines[3], "docs_norm_test.go") || !strings.Contains(lines[4], "CLAUDE.md") {
+		!strings.Contains(lines[2], "TDD") || !strings.Contains(lines[3], "docs_norm_test.go") || !strings.Contains(lines[4], "CLAUDE.md") ||
+		!strings.Contains(lines[4], "docs/jalons.md") || !strings.Contains(lines[4], "État des jalons") {
 		t.Errorf("acceptance = %q", lines)
 	}
 	// Retirer une section casserait la norme (nombre minimum de constats)

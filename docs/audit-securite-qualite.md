@@ -97,7 +97,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | QUA-03 | Goroutines de fond sans arrêt coordonné (corrigé) | faible | M | 2 |
 | QUA-04 | Tests écrits en même temps que leur code | faible | M | 3 |
 | QUA-05 | Validations réelles manquantes (corrigé) | moyenne | M | 2 |
-| QUA-06 | CLAUDE.md surdimensionné | faible | M | 3 |
+| QUA-06 | CLAUDE.md surdimensionné (corrigé) | faible | M | 3 |
 | QUA-07 | Pas d'analyse statique au-delà de `go vet` (corrigé) | faible | S | 2 |
 | QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
 | QUA-09 | Journalisation non structurée | faible | L | 3 |
@@ -628,7 +628,7 @@ appareils), gardée par la norme `internal/projectinfo/recette_norm_test.go`
 constat couvert) ; les vérifications elles-mêmes restent à faire sur la
 machine.
 
-### QUA-06 — CLAUDE.md surdimensionné
+### QUA-06 — CLAUDE.md surdimensionné (corrigé)
 **Gravité** : faible
 **Emplacement** : `CLAUDE.md`, `internal/agent/brief.go`
 **Constat** : plus de 4 000 lignes, dont l'essentiel est l'historique des
@@ -640,6 +640,14 @@ humaines remplacées par le pilote automatique).
 dans CLAUDE.md le contexte, les contraintes, les exceptions, les décisions
 en vigueur et un renvoi vers `docs/architecture-et-fonctionnalites.md`.
 Effort M.
+**Correction** : l'historique des jalons est déplacé tel quel dans
+`docs/jalons.md` ; `CLAUDE.md` garde contexte, contraintes, exceptions, une
+section « Décisions et règles en vigueur » et un état des jalons court, avec
+un renvoi vers `docs/architecture-et-fonctionnalites.md`. La page
+Architecture et son empreinte lisent les deux fichiers
+(`projectinfo.ReadProjectDoc`). Les tickets d'audit écrivent leur détail
+dans `docs/jalons.md`. La norme `internal/projectinfo/claudemd_norm_test.go`
+borne `CLAUDE.md` à 700 lignes et chaque entrée de jalon à 12 lignes.
 
 ### QUA-07 — Pas d'analyse statique au-delà de `go vet` (corrigé)
 **Gravité** : faible

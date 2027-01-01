@@ -26,6 +26,37 @@ const archClaudeMD = `# Projet
 - **Moteur : llama.cpp server**.
 `
 
+// archJalonsMD : l'historique des jalons, à part de CLAUDE.md (Audit 18).
+const archJalonsMD = "# Jalons\n\n## État des jalons\n- **Jalon 0 — historique ancien : fait.**\n  - détail historique\n"
+
+// La page réunit l'historique (docs/jalons.md) et les entrées de CLAUDE.md.
+func TestArchitecture_ShowsMilestonesFromHistory(t *testing.T) {
+	s, _ := newArchServer(t)
+	body := get(t, s, "/admin/architecture").Body.String()
+	for _, want := range []string{"historique ancien", "détail historique", "squelette CLI", "ports modèles"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}
+
+// Une modification de l'historique recharge la page, même si git ne la
+// voit pas (dossier ignoré).
+func TestArchitectureVersion_ChangesWithMilestonesHistory(t *testing.T) {
+	s, dir := newArchServer(t)
+	os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("docs/\n"), 0o644)
+	exec.Command("git", "-C", dir, "rm", "-q", "--cached", projectinfo.MilestonesPath).Run()
+	exec.Command("git", "-C", dir, "-c", "user.name=A", "-c", "user.email=a@x", "commit", "-q", "-m", "untrack").Run()
+	v, err := projectinfo.Fingerprint(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, projectinfo.MilestonesPath), []byte(archJalonsMD+"- **Jalon 9 — nouveau : fait.**\n"), 0o644)
+	if rec := get(t, s, "/admin/architecture/version?v="+v); rec.Header().Get("HX-Refresh") != "true" {
+		t.Errorf("history changed: %d %v", rec.Code, rec.Header())
+	}
+}
+
 // newArchServer : un vrai dépôt git avec un CLAUDE.md, deux commits.
 func newArchServer(t *testing.T) (*Server, string) {
 	t.Helper()
@@ -40,6 +71,8 @@ func newArchServer(t *testing.T) (*Server, string) {
 	}
 	git("init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(archClaudeMD), 0o644)
+	os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
+	os.WriteFile(filepath.Join(dir, projectinfo.MilestonesPath), []byte(archJalonsMD), 0o644)
 	git("add", "-A")
 	git("commit", "-q", "-m", "Jalon 1: squelette CLI\n\n- corps <script>x</script>")
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o644)

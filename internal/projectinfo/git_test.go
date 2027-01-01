@@ -124,3 +124,21 @@ func TestFingerprint(t *testing.T) {
 		t.Error("fingerprint ignores further edits of an already modified file")
 	}
 }
+
+// L'historique des jalons (docs/jalons.md, ticket Audit 18) est lu par la
+// page : l'empreinte change quand il change, même hors de git status.
+func TestFingerprint_WatchesMilestonesHistory(t *testing.T) {
+	dir := gitRepo(t)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("docs/\n.gitignore\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
+	os.WriteFile(filepath.Join(dir, MilestonesPath), []byte("# v1\n"), 0o644)
+	ctx := context.Background()
+	f1, err := Fingerprint(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, MilestonesPath), []byte("# version 2\n"), 0o644)
+	if f2, _ := Fingerprint(ctx, dir); f2 == f1 {
+		t.Errorf("fingerprint ignores %s", MilestonesPath)
+	}
+}

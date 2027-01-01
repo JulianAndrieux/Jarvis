@@ -146,8 +146,9 @@ func WorkingChanges(ctx context.Context, dir string) ([]Change, error) {
 }
 
 // Fingerprint résume l'état du projet visible sur la page : commit
-// courant, travail en cours (fichiers et leur date) et CLAUDE.md. Il
-// change dès que l'un d'eux change.
+// courant, travail en cours (fichiers et leur date), CLAUDE.md et
+// l'historique des jalons (docs/jalons.md). Il change dès que l'un d'eux
+// change.
 func Fingerprint(ctx context.Context, dir string) (string, error) {
 	head, err := git(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -159,7 +160,7 @@ func Fingerprint(ctx context.Context, dir string) (string, error) {
 	}
 	h := sha256.New()
 	io.WriteString(h, head)
-	for _, c := range append(changes, Change{Path: "CLAUDE.md"}) {
+	for _, c := range append(changes, Change{Path: "CLAUDE.md"}, Change{Path: MilestonesPath}) {
 		fmt.Fprintf(h, "%s %s", c.Status, c.Path)
 		if info, err := os.Stat(filepath.Join(dir, c.Path)); err == nil {
 			fmt.Fprintf(h, " %d %d", info.Size(), info.ModTime().UnixNano())
