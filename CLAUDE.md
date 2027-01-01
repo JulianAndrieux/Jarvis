@@ -319,6 +319,10 @@ En cas de contradiction avec l'historique, cette section fait foi.
 - Le déploiement compile un export neuf du commit contrôlé, jamais la
   copie où les tests ont tourné ; main avance jusqu'à ce commit exact
   (« Sécu deploy-toctou », 01/01/2027).
+- Aucun lien symbolique versionné n'est jamais déployé, même après un
+  clic : refus à la fin du développement et dans `Deploy` ; `Export`
+  refuse le commit (`ls-tree`, puis l'arbre exporté) (« Sécu
+  deploy-export-lien-symbolique-hors-commi », 01/01/2027).
 - Tickets et agents globaux à l'instance, réservés au propriétaire
   (jalon 50).
 
@@ -469,6 +473,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     retirés, coupé) ; fichiers touchés et sensibles en tête du prompt.
   - Diff relu tronqué ou sensible non vu en entier
     (`ReviewResult.Incomplete`) : jamais déployé seul, attend un clic.
+- **Ticket « Sécu deploy-export-lien-symbolique-hors-commi [haute] » : fait.**
+  - Aucun lien symbolique versionné n'est vérifié, compilé ni déployé :
+    `Export` refuse un commit qui en contient (`ls-tree` mode 120000,
+    puis `Lstat` de l'arbre exporté, `workspace.ErrSymlink`).
+  - Fin du développement : diff renvoyé à l'agent ; `Deploy` refuse
+    (`tickets.ErrSymlinkRefused`), même validé ; liens sensibles en revue.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

@@ -1275,6 +1275,16 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			stop("Liste des fichiers modifiés impossible : "+err.Error(), report)
 			return
 		}
+		// Ticket « Sécu deploy-export-lien-symbolique-hors-commi » : un lien
+		// versionné ferait compiler du code hors du commit relu — jamais
+		// déployé. Le diff de la boucle n'est pas coupé : tous y sont.
+		if links := SymlinkFiles(diff); len(links) > 0 {
+			names := strings.Join(links, ", ")
+			failure = fmt.Sprintf("Un lien symbolique reste versionné après %d tentatives (%s) : Jarvis n'en déploie jamais.", attempts, names)
+			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Lien symbolique versionné : " + names})
+			feedback = "Ton diff ajoute ou modifie au moins un lien symbolique (" + names + "). Jarvis n'en déploie jamais : un lien peut faire compiler du code hors du commit relu. Remplace chaque lien par un vrai fichier, ou supprime-le, relance les tests, puis appelle finish."
+			continue
+		}
 		if hasConflictMarkers(diff) {
 			failure = fmt.Sprintf("Des marqueurs de conflit restent dans les fichiers après %d tentatives.", attempts)
 			m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "Marqueurs de conflit non résolus"})

@@ -108,6 +108,13 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	if strings.TrimSpace(changes) == "" {
 		return fmt.Errorf("rien à déployer : une fois main intégré, la branche du ticket n'apporte aucune modification")
 	}
+	// Ticket « Sécu deploy-export-lien-symbolique-hors-commi » : un lien
+	// versionné ferait compiler du code hors du commit contrôlé. Refus,
+	// pas une attente : aucun clic ne le lève. Le contrôle qui fait foi
+	// reste Export (ls-tree du commit, puis le disque).
+	if links := tickets.SymlinkFiles(changes); len(links) > 0 {
+		return fmt.Errorf("%w : %s", tickets.ErrSymlinkRefused, strings.Join(links, ", "))
+	}
 	// Audit SEC-04 : une dépendance n'entre jamais dans main sans regard
 	// humain. Défense en profondeur : le gestionnaire des tickets retient
 	// déjà ces diffs en revue ; seul le clic de l'utilisateur pose la

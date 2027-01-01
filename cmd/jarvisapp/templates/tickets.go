@@ -229,7 +229,8 @@ func ticketStateLine(t tickets.Ticket, a TicketActions) string {
 // TicketDiffFile : un fichier touché par le diff d'un ticket à valider.
 type TicketDiffFile struct {
 	Path string
-	// Sensitive : à relire en priorité (tickets.IsSensitivePath).
+	// Sensitive : à relire en priorité (Ticket.IsSensitive : fichier
+	// sensible ou lien symbolique versionné).
 	Sensitive bool
 	// Hidden : absent du diff affiché (coupé).
 	Hidden bool
@@ -244,7 +245,7 @@ func ticketDiffFiles(t tickets.Ticket) []TicketDiffFile {
 	}
 	var out []TicketDiffFile
 	for _, p := range t.Files() {
-		out = append(out, TicketDiffFile{Path: p, Sensitive: tickets.IsSensitivePath(p), Hidden: hidden[p]})
+		out = append(out, TicketDiffFile{Path: p, Sensitive: t.IsSensitive(p), Hidden: hidden[p]})
 	}
 	return out
 }
@@ -254,7 +255,7 @@ func ticketDiffFiles(t tickets.Ticket) []TicketDiffFile {
 func ticketSensitiveFiles(t tickets.Ticket) string {
 	var out []string
 	for _, p := range t.Files() {
-		if tickets.IsSensitivePath(p) {
+		if t.IsSensitive(p) {
 			out = append(out, p)
 		}
 	}

@@ -5485,6 +5485,47 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestManager_GeneratedFiles` ; `TestChecker_FreshTempl_*` (workspace) ;
     `TestReviewer_PromptListsGeneratedFiles` (claudecode),
     `TestReviewer_ReportsClippedDiff` (agent).
+- **Ticket « Sécu deploy-export-lien-symbolique-hors-commi — aucun lien symbolique versionné n'est vérifié, compilé ni déployé [haute] » : fait.**
+  - **Faille** : `Export` (`git worktree add --detach`) recréait tels quels
+    les liens versionnés (mode 120000), et `go build` compile un lien vers
+    un fichier comme un source ordinaire. Un ticket pouvait écrire
+    `payload.go` dans un dossier inscriptible depuis le bac à sable et qui
+    survit à la commande (le cache Go du Checker, `GOCACHE`), puis commiter
+    `internal/webapp/zz_templ.go -> <GoCache>/payload.go`. Le diff ne
+    montrait que le chemin cible, le nom en `_templ.go` échappait à la
+    relecture et à la règle TDD, et `WorkClean`, `ChangedPaths` et SEC-04
+    ne voyaient rien (le contenu n'est pas dans git). `GoBuild` compilait
+    l'export hors bac à sable et mettait ce code non relu dans le binaire de
+    production (pilote automatique : mis en service, main poussé) —
+    contournement de « Sécu deploy-toctou ». Même chose avec une cible
+    gitignorée dans la copie du ticket.
+  - **Correctif, tout lien refusé** (le dépôt n'en contenait aucun) :
+    1. fin du développement : un diff qui ajoute ou modifie un lien
+       (`tickets.SymlinkFiles`, en-têtes `new file mode`/`new mode`/`index
+       … 120000`) est renvoyé à l'agent, puis le ticket échoue ; il
+       n'atteint jamais la revue ;
+    2. `Deploy` refuse avant toute vérification
+       (`tickets.ErrSymlinkRefused`), même avec la validation posée : un
+       refus, pas une attente de clic ;
+    3. `Export`, contrôle qui fait foi : `git ls-tree -r -z` du commit dans
+       le dépôt principal avant tout checkout (mode 120000 refusé), puis
+       parcours de l'arbre exporté (`WalkDir`, aucun lien ; racine résolue)
+       — l'export est supprimé et `workspace.ErrSymlink` rendu ;
+    4. revue : un lien est sensible (`SensitiveFiles`,
+       `Ticket.IsSensitive`), placé en tête par `OrderForReview`, compté
+       parmi les sensibles que le relecteur doit voir en entier.
+  - **Limites** : un lien absent d'un diff gardé coupé n'est pas marqué sur
+    la page (il est refusé par les couches 1 à 3) ; un lien légitime futur
+    demandera une liste blanche explicite.
+  - Tests : `TestManager_ExportRefusesSymlinkToOutsidePayload` (faille
+    reproduite), `…RelativeSymlinkInsideTree`, `…SymlinkInSubdir`,
+    `…SymlinkToIgnoredFileInCopy`, `TestManager_CommitSymlinks`,
+    `TestCheckNoSymlinks` (workspace) ; `TestSymlinkFiles`,
+    `TestSensitiveFiles_IncludesSymlinks`, `TestOrderForReview_SymlinkFirst`,
+    `TestReviewDiff_SymlinkIsUnseenWhenClipped`, `TestTicket_IsSensitive`,
+    `TestManager_SymlinkIsSentBackThenFails` (tickets) ;
+    `TestDeploy_RefusesSymlink` (deploy) ;
+    `TestTicketSensitiveFiles_Symlink` (templates).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

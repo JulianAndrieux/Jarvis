@@ -7,6 +7,7 @@ package tickets
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -326,6 +327,15 @@ func (t Ticket) Files() []string {
 		return t.ChangedFiles
 	}
 	return ChangedFiles(t.Diff)
+}
+
+// IsSensitive : p est un fichier sensible (IsSensitivePath), ou un lien
+// symbolique que le diff gardé ajoute ou modifie (ticket « Sécu
+// deploy-export-lien-symbolique-hors-commi »). Limite : un lien absent
+// d'un diff coupé n'est pas marqué ici — il est de toute façon refusé à la
+// fin du développement et au déploiement (workspace.Manager.Export).
+func (t Ticket) IsSensitive(p string) bool {
+	return IsSensitivePath(p) || slices.Contains(SymlinkFiles(t.Diff), p)
 }
 
 // DiffClipped : le diff gardé a été coupé (clip), des fichiers peuvent

@@ -71,11 +71,14 @@ func IsSensitivePath(p string) bool {
 	return false
 }
 
-// SensitiveFiles : les fichiers sensibles touchés par un diff, dans l'ordre.
+// SensitiveFiles : les fichiers sensibles touchés par un diff, dans l'ordre
+// — liens symboliques ajoutés ou modifiés compris (ticket « Sécu
+// deploy-export-lien-symbolique-hors-commi »).
 func SensitiveFiles(diff string) []string {
 	var out []string
+	links := SymlinkFiles(diff)
 	for _, p := range ChangedFiles(diff) {
-		if IsSensitivePath(p) {
+		if IsSensitivePath(p) || slices.Contains(links, p) {
 			out = append(out, p)
 		}
 	}
@@ -140,7 +143,11 @@ func OrderForReview(diff string) string {
 	cur, group := (*strings.Builder)(nil), 0
 	flush := func() {
 		if cur != nil {
-			groups[group] = append(groups[group], cur.String())
+			g := group
+			if isSymlinkSection(cur.String()) {
+				g = 0 // un lien est toujours sensible, même nommé *_templ.go
+			}
+			groups[g] = append(groups[g], cur.String())
 		}
 	}
 	for _, line := range strings.SplitAfter(diff, "\n") {

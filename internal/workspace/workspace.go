@@ -219,15 +219,39 @@ var fullCommitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // contrôlé, jamais une copie que le code d'un ticket a pu réécrire (ticket
 // « Sécu deploy-toctou-copie-modifiee-apres-controle »). release la
 // supprime sans relancer git dessus : le code testé a pu y écrire.
+//
+// Export ne rend jamais un arbre qui contient un lien symbolique (ticket
+// « Sécu deploy-export-lien-symbolique-hors-commi ») : go build compile un
+// lien vers un fichier comme un source ordinaire, et sa cible (cache Go,
+// fichier ignoré de la copie…) est hors du commit relu. Le commit est
+// refusé d'après git (ls-tree, dépôt principal) avant tout checkout, puis
+// l'arbre exporté est contrôlé sur disque.
 func (m Manager) Export(ctx context.Context, commit string) (dir string, release func(), err error) {
 	if !fullCommitHash.MatchString(commit) {
 		return "", nil, fmt.Errorf("workspace: commit refusé : %q", commit)
+	}
+	links, err := m.commitSymlinks(ctx, commit)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(links) > 0 {
+		return "", nil, fmt.Errorf("%w : %s", ErrSymlink, strings.Join(links, ", "))
 	}
 	dir, err = m.addDetached(ctx, "deploy-", commit)
 	if err != nil {
 		return "", nil, err
 	}
-	return dir, func() {
+	release = m.releaseExport(dir)
+	if err := checkNoSymlinks(dir); err != nil {
+		release()
+		return "", nil, err
+	}
+	return dir, release, nil
+}
+
+// releaseExport supprime un export sans relancer git dedans.
+func (m Manager) releaseExport(dir string) func() {
+	return func() {
 		// Un test a pu rendre des dossiers non inscriptibles.
 		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
@@ -237,7 +261,67 @@ func (m Manager) Export(ctx context.Context, commit string) (dir string, release
 		})
 		os.RemoveAll(dir)
 		m.git(context.Background(), m.Repo, "worktree", "prune")
-	}, nil
+	}
+}
+
+// ErrSymlink : le commit (ou l'arbre exporté) contient un lien symbolique.
+var ErrSymlink = errors.New("workspace: lien symbolique versionné — jamais vérifié ni compilé : il peut faire entrer du code hors du commit contrôlé (ticket « Sécu deploy-export-lien-symbolique-hors-commi »)")
+
+// commitSymlinks : les chemins des liens symboliques (mode 120000) du
+// commit, lus par git dans le dépôt principal, dans l'ordre de ls-tree.
+// Une entrée illisible est une erreur (refus par défaut).
+func (m Manager) commitSymlinks(ctx context.Context, commit string) ([]string, error) {
+	args := []string{"-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--full-tree", commit}
+	out, err := m.run(m.repoCmd(ctx, args...), args)
+	if err != nil {
+		return nil, err
+	}
+	var links []string
+	for _, e := range strings.Split(out, "\x00") {
+		if e == "" {
+			continue
+		}
+		meta, p, ok := strings.Cut(e, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) == 0 {
+			return nil, fmt.Errorf("workspace: sortie de ls-tree illisible : %q", e)
+		}
+		if f[0] == "120000" {
+			links = append(links, p)
+		}
+	}
+	return links, nil
+}
+
+// checkNoSymlinks : aucune entrée sous dir n'est un lien symbolique. La
+// racine elle-même peut en être un : elle est résolue, pas comptée.
+// WalkDir ne suit pas les liens ; une erreur de parcours est un refus.
+func checkNoSymlinks(dir string) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("%w (%s : %v)", ErrSymlink, dir, err)
+	}
+	var links []string
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("%w (%s : %v)", ErrSymlink, dir, err)
+		}
+		if p == root {
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			rel, _ := filepath.Rel(root, p)
+			links = append(links, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(links) > 0 {
+		return fmt.Errorf("%w : %s", ErrSymlink, strings.Join(links, ", "))
+	}
+	return nil
 }
 
 // ErrTampered : le .git d'une copie de travail ne désigne plus le gitdir
