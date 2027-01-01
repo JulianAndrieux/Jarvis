@@ -245,6 +245,12 @@ Tests : `TestManager_DiffAndChangedPathsIgnoreGitPrefixConfig`,
 `TestDeploy_ModuleChangeRefusedWithoutGitPrefixes`,
 `TestDeploy_ChangedPathsErrorRefuses`,
 `TestManager_ChangedPathsErrorStopsBeforeDeployment`.
+**Complément (01/01/2027, ticket « Sécu deploy-toctou-copie-modifiee-apres-controle »)** :
+les tests du ticket pouvaient réécrire `go.mod` dans la copie entre ce
+contrôle et la compilation ; le déploiement compile désormais un export
+neuf du commit contrôlé (`GOTOOLCHAIN=local`, `-mod=readonly`,
+`GOPROXY=off`) et main avance jusqu'à ce commit exact — détail dans
+`docs/jalons.md`.
 
 ### SEC-05 — Pilote automatique actif sans authentification (corrigé)
 **Gravité** : haute

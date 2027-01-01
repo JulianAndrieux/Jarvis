@@ -14,7 +14,12 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
+	"github.com/JulianAndrieux/Jarvis/internal/workspace"
 )
+
+// Le déployeur utilise les opérations git de workspace.Manager, commit
+// contrôlé et exports compris (ticket « Sécu deploy-toctou »).
+var _ deploy.Git = workspace.Manager{}
 
 // ticketTestDeps : des dépendances sans modèle ni Claude (ClaudeBin
 // inexistant) ; le test règle ensuite les options.

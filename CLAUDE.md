@@ -314,6 +314,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
 - Un diff qui touche `go.mod`/`go.sum`/`go.work` n'est jamais déployé
   seul : il attend un clic (SEC-04, Audit 06). Aucune dépendance nouvelle
   sans validation humaine.
+- Le déploiement compile un export neuf du commit contrôlé, jamais la
+  copie où les tests ont tourné ; main avance jusqu'à ce commit exact
+  (« Sécu deploy-toctou », 01/01/2027).
 - Tickets et agents globaux à l'instance, réservés au propriétaire
   (jalon 50).
 
@@ -439,6 +442,13 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     générés, puis coupé ; fichiers hors diff signalés.
   - `AcceptReviewed` refuse un diff vide (`ErrNoDiff`) et un diff tronqué
     sans confirmation (`?clipped=1`, `ErrClippedDiffNotConfirmed`).
+- **Ticket « Sécu deploy-toctou-copie-modifiee-apres-controle [haute] » : fait.**
+  - Copie propre exigée et commit noté après `SyncWithBase` ; vérification
+    dans un export jetable de ce commit, compilation dans un export neuf
+    (`workspace.Manager.Export`), `GoBuild` sans secret avec
+    `GOTOOLCHAIN=local`, `-mod=readonly`, `GOPROXY=off`.
+  - `Promote(id, commit)` : main avance jusqu'à ce commit exact, sinon
+    retour arrière.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

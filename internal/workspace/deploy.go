@@ -75,17 +75,55 @@ func (m Manager) BaseHead(ctx context.Context) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// Promote fait avancer main jusqu'à la branche du ticket, par avance
-// rapide uniquement (la branche doit avoir intégré main : SyncWithBase),
-// et retourne le nouveau commit de main.
-func (m Manager) Promote(ctx context.Context, id string) (string, error) {
+// Head est le commit courant de la copie dir.
+func (m Manager) Head(ctx context.Context, dir string) (string, error) {
+	out, err := m.git(ctx, dir, "rev-parse", "--verify", "HEAD^{commit}")
+	return strings.TrimSpace(out), err
+}
+
+// WorkClean vérifie que la copie dir n'a rien de non commité, fichiers
+// non suivis compris : ce qui n'est pas dans le commit ne serait pas
+// déployé (ticket « Sécu deploy-toctou »).
+func (m Manager) WorkClean(ctx context.Context, dir string) error {
+	out, err := m.git(ctx, dir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	if s := strings.TrimRight(out, "\n"); strings.TrimSpace(s) != "" {
+		var files []string
+		for _, l := range strings.Split(s, "\n") {
+			if len(l) > 3 {
+				files = append(files, l[3:])
+			}
+		}
+		return fmt.Errorf("workspace: la copie du ticket a des modifications non commitées (%s) : elles ne seraient pas déployées", strings.Join(files, ", "))
+	}
+	return nil
+}
+
+// Promote fait avancer main jusqu'au commit contrôlé du ticket, par
+// avance rapide uniquement (la branche doit avoir intégré main :
+// SyncWithBase), et retourne le nouveau commit de main. La branche du
+// ticket doit toujours valoir commit : main n'avance jamais au-delà de ce
+// qui a été vérifié (ticket « Sécu deploy-toctou »).
+func (m Manager) Promote(ctx context.Context, id, commit string) (string, error) {
 	if !safeID.MatchString(id) {
 		return "", fmt.Errorf("workspace: identifiant de ticket refusé : %q", id)
+	}
+	if !fullCommitHash.MatchString(commit) {
+		return "", fmt.Errorf("workspace: commit refusé : %q", commit)
 	}
 	if err := m.onBase(ctx); err != nil {
 		return "", err
 	}
-	if _, err := m.git(ctx, m.Repo, "merge", "--ff-only", "-q", branchName(id)); err != nil {
+	out, err := m.git(ctx, m.Repo, "rev-parse", "--verify", branchName(id)+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	if tip := strings.TrimSpace(out); tip != commit {
+		return "", fmt.Errorf("workspace: la branche du ticket a bougé depuis le contrôle (%s ≠ %s)", tip, commit)
+	}
+	if _, err := m.git(ctx, m.Repo, "merge", "--ff-only", "-q", commit); err != nil {
 		return "", fmt.Errorf("workspace: %s ne peut pas avancer jusqu'au ticket (a-t-il avancé entre-temps ?) : %w", m.base(), err)
 	}
 	return m.BaseHead(ctx)

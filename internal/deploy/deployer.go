@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/JulianAndrieux/Jarvis/internal/safecmd"
 	"github.com/JulianAndrieux/Jarvis/internal/tickets"
 )
 
@@ -22,8 +23,18 @@ type Git interface {
 	// ChangedPaths : les fichiers modifiés depuis cette base, au format
 	// stable, indépendant de la configuration git (SEC-04).
 	ChangedPaths(ctx context.Context, dir string) ([]string, error)
+	// WorkClean : la copie n'a rien de non commité (non suivis compris) —
+	// seul le commit est déployé.
+	WorkClean(ctx context.Context, dir string) error
+	// Head : le commit courant de la copie, celui qui est contrôlé.
+	Head(ctx context.Context, dir string) (string, error)
+	// Export : une copie jetable des seuls fichiers versionnés de commit ;
+	// release la supprime.
+	Export(ctx context.Context, commit string) (dir string, release func(), err error)
 	BaseHead(ctx context.Context) (string, error)
-	Promote(ctx context.Context, id string) (string, error)
+	// Promote avance main jusqu'à commit exactement, si la branche du
+	// ticket le vaut toujours, et rend le nouveau commit de main.
+	Promote(ctx context.Context, id, commit string) (string, error)
 	RestoreBase(ctx context.Context, prev, message string) (string, error)
 }
 
@@ -50,7 +61,11 @@ type Deployer struct {
 }
 
 // Deploy mène le déploiement du ticket id. main n'avance qu'une fois la
-// branche fusionnée avec main, vérifiée, compilée et essayée à blanc ;
+// branche fusionnée avec main, vérifiée, compilée et essayée à blanc.
+// Ce qui est déployé est exactement le commit contrôlé (SEC-04, diff) :
+// vérification dans un export jetable de ce commit, compilation dans un
+// export neuf, main avancé jusqu'à ce commit précis (ticket « Sécu
+// deploy-toctou-copie-modifiee-apres-controle ») ;
 // tout échec avant laisse main, le binaire et le marqueur intacts. En cas
 // de succès, Restart remplace le processus et Deploy ne revient pas (sauf
 // avec un Restart factice). onStep reçoit chaque étape (texte, détail).
@@ -71,6 +86,17 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 		return err
 	}
 	step("Branche à jour avec main", "")
+
+	// Ticket « Sécu deploy-toctou-copie-modifiee-apres-controle » : ce qui
+	// est contrôlé, vérifié, compilé et promu est ce commit, et lui seul.
+	// Une copie non commitée ne correspondrait pas à ce que main recevrait.
+	if err := d.Git.WorkClean(ctx, dir); err != nil {
+		return err
+	}
+	commit, err := d.Git.Head(ctx, dir)
+	if err != nil {
+		return err
+	}
 
 	// Vu en réel : une branche identique à main une fois main intégré
 	// "avançait" main sur place et le ticket passait à « Déployé » sans
@@ -100,15 +126,28 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
 	}
 
-	checks, ok := d.Verifier.Checks(ctx, dir)
-	if !ok {
-		return fmt.Errorf("vérification en échec après intégration de main :\n%s", checks)
+	// Vérification et tests exécutent le code du ticket, qui peut écrire
+	// dans leur dossier : un export jetable du commit, jamais la copie.
+	verify := func() error {
+		vdir, release, err := d.Git.Export(ctx, commit)
+		if err != nil {
+			return fmt.Errorf("copie de vérification impossible : %w", err)
+		}
+		defer release()
+		checks, ok := d.Verifier.Checks(ctx, vdir)
+		if !ok {
+			return fmt.Errorf("vérification en échec après intégration de main :\n%s", checks)
+		}
+		tests, ok := d.Verifier.Tests(ctx, vdir, "./...")
+		if !ok {
+			return fmt.Errorf("tests en échec après intégration de main :\n%s", tests)
+		}
+		step("Vérification complète réussie", checks+"\n"+tests)
+		return nil
 	}
-	tests, ok := d.Verifier.Tests(ctx, dir, "./...")
-	if !ok {
-		return fmt.Errorf("tests en échec après intégration de main :\n%s", tests)
+	if err := verify(); err != nil {
+		return err
 	}
-	step("Vérification complète réussie", checks+"\n"+tests)
 
 	next := d.Binary + ".next"
 	defer os.Remove(next) // sans effet une fois renommé
@@ -116,10 +155,23 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	if build == nil {
 		build = GoBuild
 	}
-	if out, err := build(ctx, dir, next); err != nil {
-		return fmt.Errorf("compilation impossible : %v\n%s", err, out)
+	// La compilation part d'un export neuf, créé après les tests : aucun
+	// code du ticket n'a pu y écrire.
+	compile := func() error {
+		bdir, release, err := d.Git.Export(ctx, commit)
+		if err != nil {
+			return fmt.Errorf("copie de compilation impossible : %w", err)
+		}
+		defer release()
+		if out, err := build(ctx, bdir, next); err != nil {
+			return fmt.Errorf("compilation impossible : %v\n%s", err, out)
+		}
+		return nil
 	}
-	step("Nouvelle version compilée", "")
+	if err := compile(); err != nil {
+		return err
+	}
+	step("Nouvelle version compilée ("+short(commit)+")", "")
 	if out, err := d.Smoke(ctx, next); err != nil {
 		return fmt.Errorf("%v\n%s", err, tail(out, 3000))
 	}
@@ -129,9 +181,19 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 	if err != nil {
 		return err
 	}
-	commit, err := d.Git.Promote(ctx, id)
+	got, err := d.Git.Promote(ctx, id, commit)
 	if err != nil {
 		return err
+	}
+	if got != commit {
+		// Le binaire n'a pas encore été échangé : ni restoreBinary (un
+		// ancien .prev serait remis à tort), ni redémarrage.
+		cause := fmt.Errorf("main a avancé jusqu'à %s au lieu du commit contrôlé %s : déploiement défait", short(got), short(commit))
+		if _, err := d.Git.RestoreBase(ctx, prev, fmt.Sprintf("Retour arrière du déploiement du ticket %s\n\n%v", id, cause)); err != nil {
+			cause = fmt.Errorf("%v ; retour arrière de main impossible : %v", cause, err)
+		}
+		RemoveMarker(d.MarkerPath)
+		return cause
 	}
 	step("main avance jusqu'au ticket ("+short(prev)+" → "+short(commit)+")", "")
 
@@ -176,11 +238,38 @@ func (d Deployer) restoreBinary() {
 	os.Rename(prev, d.Binary)
 }
 
-// GoBuild compile cmd/jarvisapp de src dans out.
+// buildEnvPinned : ce que la compilation de production impose, quoi que
+// dise l'hôte ou le go.mod — pas d'autre chaîne Go (toolchain), pas de
+// téléchargement ni de réécriture de go.mod/go.sum, pas de git lancé pour
+// estampiller la version.
+var buildEnvPinned = []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=readonly -buildvcs=false", "GOPROXY=off"}
+
+// buildEnv : l'environnement de go build — la base de safecmd, les
+// réglages Go et C de l'hôte (caches, compilateur), aucun secret
+// (MONGO_URI…), puis buildEnvPinned à la place des valeurs de l'hôte
+// (ticket « Sécu deploy-toctou »). Les tests tournent déjà sans proxy :
+// les modules nécessaires sont dans le cache.
+func buildEnv(environ []string) []string {
+	var env []string
+	for _, kv := range safecmd.Env(environ, &safecmd.Allow{Prefixes: []string{"GO", "CGO_"}, Keys: []string{"CC", "CXX"}}) {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "GOTOOLCHAIN" || k == "GOFLAGS" || k == "GOPROXY" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, buildEnvPinned...)
+}
+
+// GoBuild compile cmd/jarvisapp de src dans out, sans secret, sans
+// réseau de modules ni changement de chaîne Go (buildEnv), groupe de
+// processus tué au délai.
 func GoBuild(ctx context.Context, src, out string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./cmd/jarvisapp")
+	safecmd.Prepare(cmd)
+	cmd.Env = buildEnv(os.Environ())
 	cmd.Dir = src
 	b, err := cmd.CombinedOutput()
 	return string(b), err

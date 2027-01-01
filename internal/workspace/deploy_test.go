@@ -45,11 +45,15 @@ func TestManager_SyncThenPromote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := m.Promote(ctx, "t1")
+	c, err := m.Head(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := m.Promote(ctx, "t1", c)
 	if err != nil {
 		t.Fatalf("Promote() = %v", err)
 	}
-	if head == prev || head != gitIn(t, repo, "rev-parse", "HEAD") {
+	if head == prev || head != c || head != gitIn(t, repo, "rev-parse", "HEAD") {
 		t.Errorf("main = %s (avant %s), want advanced to the ticket branch", head, prev)
 	}
 	for _, f := range []string{"ticket.go", "main.go"} {
@@ -96,7 +100,7 @@ func TestManager_PromoteRefusals(t *testing.T) {
 	}
 
 	commitFile(t, repo, "main.go", "package a\n", "main avance sans que le ticket l'intègre")
-	if _, err := m.Promote(ctx, "t1"); err == nil {
+	if _, err := m.Promote(ctx, "t1", gitIn(t, dir, "rev-parse", "HEAD")); err == nil {
 		t.Error("Promote() must refuse anything but a fast-forward")
 	}
 }

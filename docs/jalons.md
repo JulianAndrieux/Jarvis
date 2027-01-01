@@ -5297,6 +5297,50 @@ décisions : `docs/plan-multi-environnement.md`.
   - Tests : `clipped_diff_test.go` (faille reproduite en développement,
     ordre, refus, reprise, contrat Fake/Mongo), `deploy_hold_test.go`
     (page et route), `tickets_review_test.go`.
+- **Ticket « Sécu deploy-toctou-copie-modifiee-apres-controle — le déploiement compile le commit contrôlé, pas la copie touchée par les tests [haute] » : fait.**
+  - **Faille** : `Deployer.Deploy` contrôlait le diff et `go.mod` (SEC-04)
+    sur la copie du ticket, puis y lançait vérification et tests (code du
+    ticket, copie en écriture dans le bac à sable), puis y compilait le
+    binaire de production hors bac à sable, avec l'environnement de l'hôte
+    (`MONGO_URI` compris), `GOTOOLCHAIN=auto` et le réseau. Un test ou un
+    `init()` pouvait réécrire `go.mod` (`require`, `replace`, `toolchain`)
+    ou un `.go` : dépendance ou code mis en service sans validation ni
+    relecture, et code exécuté hors bac à sable à la compilation. `Promote`
+    avançait main jusqu'à la pointe de branche du moment.
+  - **Correctif** : après `SyncWithBase`, copie propre exigée
+    (`Manager.WorkClean`, non suivis compris) et commit noté
+    (`Manager.Head`) ; diff et `ChangedPaths` portent sur ce commit.
+    Vérification et tests dans un export jetable de ce commit
+    (`Manager.Export` : `git worktree add --detach <empreinte complète>`,
+    supprimé puis `worktree prune`, sans relancer git dessus) ; compilation
+    dans un **second export, neuf**, créé après les tests. `GoBuild` :
+    environnement `safecmd` (base + `GO*`, `CGO_*`, `CC`, `CXX`, aucun
+    secret), `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly -buildvcs=false`,
+    `GOPROXY=off`, groupe tué au délai — la relecture visuelle, qui
+    utilise aussi `GoBuild`, en hérite. `Promote(id, commit)` refuse si
+    `ticket/<id>` ne vaut plus ce commit et avance main jusqu'à lui ; si
+    main ne vaut pas le commit contrôlé ensuite, retour arrière, binaire
+    en service intact.
+  - **Décision assumée** : la compilation de production reste hors bac à
+    sable. Le cache Go dédié du bac à sable est inscriptible par le code
+    des tickets (empoisonnable) ; la garantie vient de l'arbre compilé
+    (le commit contrôlé, export neuf), de `go build` qui n'exécute pas le
+    code du module, et de l'interdiction de changer de chaîne ou de
+    télécharger.
+  - **Pas de refus si un test modifie sa copie** : `templ generate`
+    régénère légitimement des `_templ.go` versionnés ; l'export des tests
+    est jeté, le binaire ne le lit jamais.
+  - **Piste hors périmètre (agent sécurité)** : pendant le développement,
+    `Workspace.Commit` fait `add -A` après `Diff` et la relecture (la
+    relecture visuelle compile et lance la copie) ; un écart diff/commit y
+    reste théoriquement possible. Le déploiement, lui, recalcule le diff et
+    déploie exactement le commit contrôlé.
+  - Tests : `TestDeploy_BuildsTheCheckedCommitNotWhatTestsRewrote` (faille
+    reproduite, rouge avant), `TestDeploy_VerifiesInDisposableExport`,
+    `TestDeploy_DirtyCopyRefused`, `TestDeploy_PromoteToAnotherCommitIsUndone`,
+    `TestBuildEnv_PinsToolchainModulesAndDropsSecrets`,
+    `TestGoBuild_NeverSwitchesToolchain` ; `export_test.go` (workspace :
+    `Head`, `WorkClean`, `Export`, `Promote` exact).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

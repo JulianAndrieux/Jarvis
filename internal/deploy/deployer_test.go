@@ -20,11 +20,45 @@ type fakeGit struct {
 	pathsErr               error
 	head                   string
 	restoredTo, restoreMsg string
+	// Ticket « Sécu deploy-toctou » : vrais dossiers, commit noté, exports.
+	root      string // dossiers de la copie et des exports
+	commit    string // rendu par Head
+	dirtyCopy error  // rendu par WorkClean
+	exportErr error
+	promoted  string   // commit demandé à Promote
+	promoteTo string   // commit où main avance ("" : celui demandé)
+	exports   []string // commits exportés
+	released  int
 }
+
+const moduleX = "module x\n"
 
 func (g *fakeGit) Prepare(ctx context.Context, id string) (string, error) {
 	g.calls = append(g.calls, "prepare")
-	return "/wt/" + id, nil
+	dir := filepath.Join(g.root, "wt", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, os.WriteFile(filepath.Join(dir, "go.mod"), []byte(moduleX), 0o644)
+}
+func (g *fakeGit) WorkClean(ctx context.Context, dir string) error { return g.dirtyCopy }
+func (g *fakeGit) Head(ctx context.Context, dir string) (string, error) {
+	return g.commit, nil
+}
+func (g *fakeGit) Export(ctx context.Context, commit string) (string, func(), error) {
+	g.calls = append(g.calls, "export")
+	if g.exportErr != nil {
+		return "", nil, g.exportErr
+	}
+	dir, err := os.MkdirTemp(g.root, "export-")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(moduleX), 0o644); err != nil {
+		return "", nil, err
+	}
+	g.exports = append(g.exports, commit)
+	return dir, func() { os.RemoveAll(dir); g.released++ }, nil
 }
 func (g *fakeGit) BaseClean(ctx context.Context) error {
 	g.calls = append(g.calls, "clean")
@@ -54,12 +88,16 @@ func (g *fakeGit) ChangedPaths(ctx context.Context, dir string) ([]string, error
 	return tickets.ChangedFiles(d), nil
 }
 func (g *fakeGit) BaseHead(ctx context.Context) (string, error) { return g.head, nil }
-func (g *fakeGit) Promote(ctx context.Context, id string) (string, error) {
+func (g *fakeGit) Promote(ctx context.Context, id, commit string) (string, error) {
 	g.calls = append(g.calls, "promote")
+	g.promoted = commit
 	if g.noFF != nil {
 		return "", g.noFF
 	}
-	g.head = "new123"
+	g.head = commit
+	if g.promoteTo != "" {
+		g.head = g.promoteTo
+	}
 	return g.head, nil
 }
 func (g *fakeGit) RestoreBase(ctx context.Context, prev, msg string) (string, error) {
@@ -91,7 +129,7 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	dir := t.TempDir()
-	h := &harness{git: &fakeGit{head: "old000"}, bin: filepath.Join(dir, "jarvisapp"), marker: filepath.Join(dir, "deploy.json")}
+	h := &harness{git: &fakeGit{head: "old000", root: t.TempDir(), commit: strings.Repeat("c", 40)}, bin: filepath.Join(dir, "jarvisapp"), marker: filepath.Join(dir, "deploy.json")}
 	os.WriteFile(h.bin, []byte("ancienne"), 0o755)
 	h.d = &Deployer{
 		Git:        h.git,
@@ -128,14 +166,24 @@ func TestDeploy_VerifiesTriesThenPromotesSwapsAndRestarts(t *testing.T) {
 	if err := h.deploy(); err != nil {
 		t.Fatalf("Deploy() = %v", err)
 	}
-	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync,build,smoke,promote" {
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync,export,export,build,smoke,promote" {
 		t.Errorf("order = %s (main must only move after verification, build and smoke test)", got)
+	}
+	c := h.git.commit
+	if h.git.promoted != c {
+		t.Errorf("Promote asked for %q, want the checked commit %q", h.git.promoted, c)
+	}
+	if len(h.git.exports) != 2 || h.git.exports[0] != c || h.git.exports[1] != c {
+		t.Errorf("exports = %v, want two exports of %s", h.git.exports, c)
+	}
+	if h.git.released != 2 {
+		t.Errorf("exports released = %d, want 2", h.git.released)
 	}
 	if read(h.bin) != "nouvelle" || read(h.bin+".prev") != "ancienne" {
 		t.Errorf("binaries: current=%q prev=%q", read(h.bin), read(h.bin+".prev"))
 	}
 	m, ok, _ := ReadMarker(h.marker)
-	if !ok || m.TicketID != "t1" || m.Commit != "new123" || m.PrevCommit != "old000" || m.Binary != h.bin || m.PrevBinary != h.bin+".prev" {
+	if !ok || m.TicketID != "t1" || m.Commit != c || m.PrevCommit != "old000" || m.Binary != h.bin || m.PrevBinary != h.bin+".prev" {
 		t.Errorf("marker = %+v, %v", m, ok)
 	}
 	if len(h.restarts) != 1 || h.restarts[0] != h.bin {
@@ -163,8 +211,10 @@ func TestDeploy_FailuresBeforePromotionTouchNothing(t *testing.T) {
 				return "panic", errors.New("/documents répond 500")
 			}
 		},
-		"main a avancé":   func(h *harness) { h.git.noFF = errors.New("pas d'avance rapide") },
-		"rien à déployer": func(h *harness) { h.git.unchanged = true },
+		"main a avancé":      func(h *harness) { h.git.noFF = errors.New("pas d'avance rapide") },
+		"rien à déployer":    func(h *harness) { h.git.unchanged = true },
+		"copie non commitée": func(h *harness) { h.git.dirtyCopy = errors.New("non commitées (a.go)") },
+		"export impossible":  func(h *harness) { h.git.exportErr = errors.New("worktree add: échec") },
 	}
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -306,5 +356,115 @@ func TestDeploy_NothingToDeployIsRefusedEarly(t *testing.T) {
 	}
 	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
 		t.Errorf("calls = %s, want a stop right after syncing with main", got)
+	}
+}
+
+// tamperVerifier : un test du ticket qui réécrit go.mod dans le dossier
+// où il tourne (ticket « Sécu deploy-toctou-copie-modifiee-apres-controle »).
+type tamperVerifier struct{ dirs *[]string }
+
+func (v tamperVerifier) Checks(ctx context.Context, dir string) (string, bool) {
+	*v.dirs = append(*v.dirs, dir)
+	return "ok", true
+}
+func (v tamperVerifier) Tests(ctx context.Context, dir, pkg string) (string, bool) {
+	*v.dirs = append(*v.dirs, dir)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\nrequire evil.example/x v1.0.0\ntoolchain go1.99.0\n"), 0o644)
+	return "ok", true
+}
+
+// La faille : les tests réécrivaient go.mod dans la copie, puis la
+// compilation de production lisait cette copie. Le build doit compiler le
+// commit contrôlé, jamais ce qu'un test a réécrit.
+func TestDeploy_BuildsTheCheckedCommitNotWhatTestsRewrote(t *testing.T) {
+	h := newHarness(t)
+	var verified []string
+	h.d.Verifier = tamperVerifier{dirs: &verified}
+	var builtMod, builtFrom string
+	build := h.d.Build
+	h.d.Build = func(ctx context.Context, src, out string) (string, error) {
+		builtMod, builtFrom = read(filepath.Join(src, "go.mod")), src
+		return build(ctx, src, out)
+	}
+	if err := h.deploy(); err != nil {
+		t.Fatalf("Deploy() = %v", err)
+	}
+	if builtMod != moduleX {
+		t.Errorf("go.mod compiled = %q, want the checked %q", builtMod, moduleX)
+	}
+	copyDir := filepath.Join(h.git.root, "wt", "t1")
+	if builtFrom == copyDir || (len(verified) > 0 && builtFrom == verified[0]) {
+		t.Errorf("built from %q: neither the ticket copy nor the tested dir %v", builtFrom, verified)
+	}
+	if read(filepath.Join(copyDir, "go.mod")) != moduleX {
+		t.Error("the ticket copy was touched by the tests")
+	}
+	if h.git.promoted != h.git.commit {
+		t.Errorf("promoted %q, want %q", h.git.promoted, h.git.commit)
+	}
+}
+
+// La vérification tourne dans un export jetable, pas dans la copie du
+// ticket ; la compilation dans un autre export, neuf.
+func TestDeploy_VerifiesInDisposableExport(t *testing.T) {
+	h := newHarness(t)
+	var verified []string
+	h.d.Verifier = tamperVerifier{dirs: &verified}
+	var builtFrom string
+	build := h.d.Build
+	h.d.Build = func(ctx context.Context, src, out string) (string, error) {
+		builtFrom = src
+		return build(ctx, src, out)
+	}
+	if err := h.deploy(); err != nil {
+		t.Fatalf("Deploy() = %v", err)
+	}
+	copyDir := filepath.Join(h.git.root, "wt", "t1")
+	if len(verified) != 2 || verified[0] != verified[1] || verified[0] == copyDir {
+		t.Errorf("verified in %v, want one export, not the copy %s", verified, copyDir)
+	}
+	if len(verified) > 0 && (builtFrom == verified[0] || builtFrom == copyDir) {
+		t.Errorf("built from %q, want a fresh export", builtFrom)
+	}
+}
+
+func TestDeploy_DirtyCopyRefused(t *testing.T) {
+	h := newHarness(t)
+	h.git.dirtyCopy = errors.New("non commitées (a.go)")
+	if err := h.deploy(); err == nil || !strings.Contains(err.Error(), "a.go") {
+		t.Fatalf("Deploy() = %v, want the uncommitted file named", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want a stop before any check", got)
+	}
+	if read(h.bin) != "ancienne" || len(h.restarts) != 0 {
+		t.Error("binary replaced or restarted")
+	}
+	if _, ok, _ := ReadMarker(h.marker); ok {
+		t.Error("marker written")
+	}
+}
+
+// main doit valoir exactement le commit contrôlé ; sinon, retour arrière,
+// binaire en service intact (il n'a pas encore été échangé).
+func TestDeploy_PromoteToAnotherCommitIsUndone(t *testing.T) {
+	h := newHarness(t)
+	h.git.promoteTo = strings.Repeat("d", 40)
+	os.WriteFile(h.bin+".prev", []byte("très ancienne"), 0o755)
+	err := h.deploy()
+	if err == nil || !strings.Contains(err.Error(), "ddddddd") || !strings.Contains(err.Error(), "ccccccc") {
+		t.Fatalf("Deploy() = %v, want both commits named", err)
+	}
+	if h.git.restoredTo != "old000" {
+		t.Errorf("main restored to %q, want old000", h.git.restoredTo)
+	}
+	if read(h.bin) != "ancienne" {
+		t.Errorf("binary = %q, want the running version untouched", read(h.bin))
+	}
+	if _, ok, _ := ReadMarker(h.marker); ok {
+		t.Error("marker written")
+	}
+	if len(h.restarts) != 0 {
+		t.Error("restarted")
 	}
 }

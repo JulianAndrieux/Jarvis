@@ -182,20 +182,61 @@ func (m Manager) Discard(ctx context.Context, id string) error {
 // sans jamais voir les données locales du dépôt (data/…). release la
 // supprime.
 func (m Manager) Snapshot(ctx context.Context) (dir string, release func(), err error) {
-	if err := os.MkdirAll(m.Root, 0o700); err != nil {
-		return "", nil, fmt.Errorf("workspace: %w", err)
-	}
-	dir, err = os.MkdirTemp(m.Root, "snapshot-")
+	dir, err = m.addDetached(ctx, "snapshot-", m.base())
 	if err != nil {
-		return "", nil, fmt.Errorf("workspace: %w", err)
-	}
-	os.Remove(dir) // git worktree add veut créer le dossier lui-même
-	if _, err := m.git(ctx, m.Repo, "worktree", "add", "-q", "--detach", dir, m.base()); err != nil {
 		return "", nil, err
 	}
 	return dir, func() {
 		m.git(context.Background(), m.Repo, "worktree", "remove", "--force", dir)
 		os.RemoveAll(dir)
+	}, nil
+}
+
+// addDetached crée sous Root une copie détachée de rev (commande lancée
+// dans le dépôt principal, de confiance).
+func (m Manager) addDetached(ctx context.Context, prefix, rev string) (string, error) {
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
+		return "", fmt.Errorf("workspace: %w", err)
+	}
+	dir, err := os.MkdirTemp(m.Root, prefix)
+	if err != nil {
+		return "", fmt.Errorf("workspace: %w", err)
+	}
+	os.Remove(dir) // git worktree add veut créer le dossier lui-même
+	if _, err := m.git(ctx, m.Repo, "worktree", "add", "-q", "--detach", dir, rev); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// fullCommitHash : un commit désigné par son empreinte complète (SHA-1 ou
+// SHA-256), jamais un nom de branche, une option ni une abréviation.
+var fullCommitHash = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// Export crée une copie jetable, détachée, des seuls fichiers versionnés
+// du commit donné — pour vérifier ou compiler exactement un commit
+// contrôlé, jamais une copie que le code d'un ticket a pu réécrire (ticket
+// « Sécu deploy-toctou-copie-modifiee-apres-controle »). release la
+// supprime sans relancer git dessus : le code testé a pu y écrire.
+func (m Manager) Export(ctx context.Context, commit string) (dir string, release func(), err error) {
+	if !fullCommitHash.MatchString(commit) {
+		return "", nil, fmt.Errorf("workspace: commit refusé : %q", commit)
+	}
+	dir, err = m.addDetached(ctx, "deploy-", commit)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() {
+		// Un test a pu rendre des dossiers non inscriptibles.
+		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				os.Chmod(p, 0o700)
+			}
+			return nil
+		})
+		os.RemoveAll(dir)
+		m.git(context.Background(), m.Repo, "worktree", "prune")
 	}, nil
 }
 
