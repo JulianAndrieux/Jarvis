@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -258,6 +259,9 @@ type JobManager struct {
 	// le jalon 45 (authentification) la remplacera par la portée de la
 	// session, résolue par le middleware.
 	DefaultScope tenancy.Scope
+
+	// Log est le journal structuré (audit QUA-09) ; nil : slog.Default().
+	Log *slog.Logger
 
 	// Folders, s'il est donné, porte les dossiers de la bibliothèque ; nil :
 	// pas de dossiers (tout est à la racine, ErrFoldersDisabled).

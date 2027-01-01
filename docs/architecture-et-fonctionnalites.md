@@ -125,6 +125,7 @@ jetables.
 | `internal/calendar` | Agendas ICS en lecture seule (RFC 5545, récurrences, fuseaux), adresses chiffrées, événements gardés en mémoire, visibles du seul propriétaire | `http.Client` (GET https) ; configuration `~/.jarvis/calendar.json` |
 | `internal/changes` | Journal des modifications, changeset, commit et conflits par champ | journal et changeset : fake, Mongo |
 | `internal/tenancy` | Portée (environnement, user, session, rôle) transportée par le contexte | — |
+| `internal/logging` | Journal structuré (log/slog) : attributs job, ticket, env, user tirés du contexte, sortie texte ou JSON (QUA-09) | `tenancy` |
 | `internal/accounts` | Users, environnements, appartenances, sessions | `Store` : fake, Mongo |
 | `internal/googleauth` | Connexion Google (code + PKCE) | `Provider` : fake, Google |
 | `internal/webguard` | Contrôle d'origine des requêtes modifiantes et de l'hôte demandé | — |

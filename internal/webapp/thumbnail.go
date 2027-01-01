@@ -5,7 +5,6 @@ package webapp
 import (
 	"context"
 	"fmt"
-	"os"
 )
 
 // ThumbnailDPI est la résolution de rendu des miniatures : ~330x470 px
@@ -61,7 +60,7 @@ func (m *JobManager) Thumbnail(ctx context.Context, id string) ([]byte, bool, er
 	if err := m.db(ctx).SetThumbnail(ctx, id, png); err != nil {
 		// La miniature est valide, seule sa mise en cache a échoué : on
 		// la sert quand même, elle sera regénérée au prochain appel.
-		fmt.Fprintf(os.Stderr, "webapp: store thumbnail %s: %v\n", id, err)
+		m.logErr(ctx, id, "webapp: miniature non mise en cache", err)
 	}
 	return png, true, nil
 }

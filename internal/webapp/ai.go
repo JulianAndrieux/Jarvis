@@ -6,7 +6,6 @@ package webapp
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
@@ -52,7 +51,7 @@ func (m *JobManager) processWithAI(ctx context.Context, id string, notify bool) 
 		return fmt.Errorf("webapp: traitement IA %s : %w", id, err)
 	}
 	if err := m.db(ctx).SetProgress(ctx, job.ID, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: clear progress %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: avancement non effacé", err)
 	}
 	// Demander le traitement IA est une décision de l'humain.
 	m.recordSet(ctx, job, "traitement_ia", wasIndexOnly, false)

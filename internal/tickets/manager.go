@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
+	"github.com/JulianAndrieux/Jarvis/internal/logging"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
@@ -22,6 +23,8 @@ import (
 type Manager struct {
 	Store   Store
 	Analyst Analyst
+	// Log est le journal structuré (audit QUA-09) ; nil : slog.Default().
+	Log *slog.Logger
 	// Gate, si non-nil, est la file partagée avec le traitement des
 	// documents : l'agent et le pipeline n'appellent jamais les modèles
 	// en même temps.
@@ -305,9 +308,9 @@ func (m *Manager) RunResumes(ctx context.Context, interval time.Duration) {
 func (m *Manager) runLoop(ctx context.Context, interval time.Duration, drafts bool) {
 	for {
 		if id, err := m.pickUp(ctx, drafts); err != nil {
-			fmt.Fprintf(os.Stderr, "tickets: relève : %v\n", err)
+			m.log().ErrorContext(ctx, "tickets: relève", "err", err)
 		} else if id != "" {
-			fmt.Fprintf(os.Stderr, "tickets: relève : ticket %s lancé (ou relancé)\n", id)
+			m.log().InfoContext(logging.WithTicket(ctx, id), "tickets: relève : ticket lancé (ou relancé)")
 		}
 		wait := interval
 		if paused, err := m.Store.List(ctx, Paused); err == nil {
@@ -335,7 +338,7 @@ func (m *Manager) pauseForLimit(ctx context.Context, t Ticket, stage Status, fee
 	at := usagelimit.ResumeAt(le, m.now())
 	t.Status, t.PausedStage, t.ResumeAt, t.PausedFeedback = Paused, stage, at, feedback
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.logErr(ctx, t.ID, "tickets: mise en pause non enregistrée", err)
 	}
 	m.Limits.Pause(at)
 	text := "Limite d'usage de Claude atteinte — reprise vers " + usagelimit.Clock(at)
@@ -507,7 +510,7 @@ func (m *Manager) resumeFailed(ctx context.Context, id string, cause error) {
 	}
 	t.ResumeAt = m.now().Add(usagelimit.RetryUnknown)
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.logErr(ctx, t.ID, "tickets: report de la reprise non enregistré", err)
 		return
 	}
 	m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: "Reprise impossible — nouvel essai vers " + usagelimit.Clock(t.ResumeAt), Detail: cause.Error()})
@@ -694,7 +697,7 @@ func (m *Manager) startDeployment(ctx context.Context, id, label string, approve
 	// d'une tentative précédente ramènerait seulement au comportement
 	// prudent (retour en revue au redémarrage) : pas une raison d'échouer.
 	if err := m.Store.SetDeployStarted(ctx, id, time.Time{}); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: %s : marque de déploiement non effacée : %v\n", id, err)
+		m.logErr(ctx, id, "tickets: marque de déploiement non effacée", err)
 	}
 	go m.deploy(t, approved)
 	return nil
@@ -703,7 +706,7 @@ func (m *Manager) startDeployment(ctx context.Context, id, label string, approve
 // deploy attend que l'application puisse redémarrer, prend la file des
 // modèles (plus aucun document ni agent ne démarre), puis déploie.
 func (m *Manager) deploy(t Ticket, approved bool) {
-	ctx := context.Background()
+	ctx := logging.WithTicket(context.Background(), t.ID)
 	if approved {
 		ctx = WithModuleChangesApproved(ctx)
 	}
@@ -790,7 +793,7 @@ func (m *Manager) holdForApproval(ctx context.Context, id, msg string) {
 func (m *Manager) toReview(ctx context.Context, id, msg, detail string, failUnattended bool) {
 	t, ok, err := m.Store.Get(ctx, id)
 	if err != nil || !ok {
-		fmt.Fprintf(os.Stderr, "tickets: %s introuvable après déploiement : %v\n", id, err)
+		m.logErr(ctx, id, "tickets: ticket introuvable après déploiement", err)
 		return
 	}
 	t.Status = Review
@@ -798,7 +801,7 @@ func (m *Manager) toReview(ctx context.Context, id, msg, detail string, failUnat
 		t.Status = Failed
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", id, err)
+		m.logErr(ctx, id, "tickets: retour en revue non enregistré", err)
 		m.event(ctx, id, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(detail, m.detailChars())})
 		return
 	}
@@ -829,8 +832,9 @@ func (m *Manager) ConfirmDeployment(ctx context.Context, id, commit string) erro
 	default:
 		// En arrière-plan : le réseau ne retarde pas le démarrage.
 		go func() {
-			if err := m.Push(context.Background(), id); err != nil {
-				fmt.Fprintf(os.Stderr, "tickets: push après %s : %v\n", id, err)
+			pctx := logging.WithTicket(context.Background(), id)
+			if err := m.Push(pctx, id); err != nil {
+				m.log().ErrorContext(pctx, "tickets: push après déploiement", "err", err)
 			}
 		}()
 	}
@@ -1023,7 +1027,7 @@ func (m *Manager) transition(ctx context.Context, id string, to Status, label st
 // analyze mène l'analyse à son tour dans la file partagée, et consigne
 // chaque étape de l'agent dans le fil.
 func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
-	ctx := context.Background()
+	ctx := logging.WithTicket(context.Background(), t.ID)
 	analyst := m.agents(t).Analyst
 	if analyst == nil {
 		m.fail(ctx, t, "Aucun agent d'analyse pour « "+t.Agent.Label()+" » sur cette instance.", "")
@@ -1050,7 +1054,7 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 		t.Status = Failed
 		uerr := m.Store.Update(ctx, t)
 		if uerr != nil {
-			fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, uerr)
+			m.logErr(ctx, t.ID, "tickets: échec de l'analyse non enregistré", uerr)
 		}
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: "L'analyse a échoué : " + err.Error()})
 		if uerr == nil {
@@ -1060,7 +1064,7 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 	}
 	t.Status, t.Plan = PlanReady, plan
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.logErr(ctx, t.ID, "tickets: plan non enregistré", err)
 		return
 	}
 	if !m.Autopilot {
@@ -1079,7 +1083,7 @@ func (m *Manager) analyze(t Ticket, req AnalysisRequest) {
 // modèle ne se juge pas lui-même). Une vérification en échec relance
 // l'agent avec le rapport, dans la limite de MaxAttempts.
 func (m *Manager) develop(t Ticket, feedback string) {
-	ctx := context.Background()
+	ctx := logging.WithTicket(context.Background(), t.ID)
 	set := m.agents(t)
 	if m.Gate != nil && t.Agent != AgentClaude {
 		release, err := m.Gate.AcquireFair(ctx, gate.Code, tenancy.Local)
@@ -1096,7 +1100,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 	}
 	t.Branch = "ticket/" + t.ID
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.logErr(ctx, t.ID, "tickets: branche non enregistrée", err)
 	}
 	// Rien ne reste non commité : un travail interrompu (arrêt brutal
 	// compris) est enregistré sur la branche du ticket, puis main est
@@ -1221,7 +1225,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 		}
 		t.Status = Review
 		if err := m.Store.Update(ctx, t); err != nil {
-			fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+			m.logErr(ctx, t.ID, "tickets: passage en revue non enregistré", err)
 			return
 		}
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
@@ -1405,7 +1409,7 @@ func (m *Manager) fail(ctx context.Context, t Ticket, msg, report string) {
 		t.Report = report
 	}
 	if err := m.Store.Update(ctx, t); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: update %s: %v\n", t.ID, err)
+		m.logErr(ctx, t.ID, "tickets: échec non enregistré", err)
 		m.event(ctx, t.ID, Event{Kind: EventError, Author: AuthorAgent, Text: msg, Detail: clip(report, m.detailChars())})
 		return
 	}
@@ -1421,7 +1425,7 @@ func (m *Manager) notify(t Ticket) {
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "tickets: notification %s : %v\n", t.ID, r)
+			m.log().ErrorContext(logging.WithTicket(context.Background(), t.ID), "tickets: notification en panique", "panic", fmt.Sprint(r))
 		}
 	}()
 	m.OnStatus(t)
@@ -1432,7 +1436,7 @@ func (m *Manager) event(ctx context.Context, id string, e Event) {
 		e.At = time.Now()
 	}
 	if err := m.Store.AppendEvent(ctx, id, e); err != nil {
-		fmt.Fprintf(os.Stderr, "tickets: append event %s: %v\n", id, err)
+		m.logErr(ctx, id, "tickets: événement non enregistré", err)
 	}
 }
 

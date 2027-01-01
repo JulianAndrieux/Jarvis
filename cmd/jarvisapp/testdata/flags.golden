@@ -132,6 +132,8 @@
     	Timeout par appel LLM (default 3m0s)
   -llm-url string
     	URL de base du serveur LLM compatible OpenAI
+  -log-format string
+    	Format du journal : text (défaut) ou json — attributs job, ticket, env, user (audit QUA-09) (default "text")
   -mail-collection string
     	Collection MongoDB des emails relevés (onglet Emails) (default "emails")
   -mail-config string

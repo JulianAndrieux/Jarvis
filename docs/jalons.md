@@ -5024,6 +5024,36 @@ décisions : `docs/plan-multi-environnement.md`.
     l'ancien critère, écriront dans CLAUDE.md, que la norme garde court ;
     les entrées des tickets Audit 01 à 17 ne sont détaillées qu'ici.
 
+- **Ticket « Audit 19 — `log/slog` avec job, ticket et environnement [QUA-09] » : fait.**
+  Le journal était du texte libre (`log.Printf`, `fmt.Fprintf(os.Stderr…)`)
+  sans identifiant systématique : rejouer un document demandait de chercher
+  à la main.
+  - **Paquet `internal/logging`** : `Handler` enveloppe un `slog.Handler`
+    et ajoute à chaque ligne `env` et `user` (portée `tenancy` du
+    contexte), `job` et `ticket` (`logging.WithJob`/`WithTicket`) ; seuls
+    les attributs non vides sortent. `New(w, "text"|"json")` ;
+    `Printf(l)` adapte les champs `Logf` existants (lifecycle,
+    `tightenJarvisDir`). Règle : un attribut est dans le contexte **ou**
+    explicite, jamais les deux (sinon il sort en double).
+  - **Option `--log-format`** (`text` par défaut, `json`). `main` appelle
+    `slog.SetDefault` dès la lecture des options : les `log.Printf` des
+    paquets non migrés passent par le même handler (même format, sans
+    attributs de portée). Un format inconnu arrête le démarrage (code 2).
+  - **Migrés** : `cmd/jarvisapp/main.go` (messages en attributs : `dir`,
+    `interval`, `err`…), `internal/webapp` (le contexte de `process` et
+    `index` porte le job et l'environnement ; `JobManager.Log`, nil =
+    `slog.Default()`), `internal/tickets` (le contexte d'`analyze`,
+    `develop`, `deploy` et du push après déploiement porte le ticket ;
+    `Manager.Log`).
+  - **Norme** `internal/projectinfo/slog_norm_test.go` : dans la liste
+    `slogMigrated`, ni `fmt.Fprintf(os.Stderr` ni `log.Print*`/`log.Fatal*`
+    ; chaque entrée doit exister (un renommage ne vide pas la norme).
+  - **Format changé** : le texte de `slog` (`time=… level=INFO msg="…"`)
+    remplace le préfixe date de `log` ; rien ne lit le journal
+    (launcher et deploy vérifiés), le lien de secours est toujours écrit.
+  - **Reste à migrer** (en les ajoutant à `slogMigrated`) : les
+    `wire_*.go`, assistant, dbsync, watch, sysmon, mail, backup…
+
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par
 Audit 13 mais à repasser (REC-01).

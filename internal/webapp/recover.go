@@ -6,7 +6,6 @@ package webapp
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 )
 
@@ -28,7 +27,7 @@ func (m *JobManager) RecoverOrphaned(ctx context.Context) (int, error) {
 	n, requeued := 0, 0
 	defer func() {
 		if requeued > 0 {
-			fmt.Fprintf(os.Stderr, "webapp: %d indexation(s) de l'import en masse relancée(s) après redémarrage\n", requeued)
+			m.log().InfoContext(ctx, "webapp: indexation(s) de l'import en masse relancée(s) après redémarrage", "count", requeued)
 		}
 	}()
 	// Les deux listes d'abord : un job relancé repasse en attente et serait
@@ -58,7 +57,7 @@ func (m *JobManager) RecoverOrphaned(ctx context.Context) (int, error) {
 				job.Status = StatusPending
 				job.StartedAt = time.Time{}
 				if err := m.db(ctx).Update(ctx, job); err != nil {
-					fmt.Fprintf(os.Stderr, "webapp: requeue index job %s: %v\n", job.ID, err)
+					m.logErr(ctx, job.ID, "webapp: indexation non remise en attente", err)
 					continue
 				}
 			}
@@ -77,7 +76,7 @@ func (m *JobManager) RecoverOrphaned(ctx context.Context) (int, error) {
 		job.Err = "traitement interrompu par un redémarrage du serveur — relance-le (changer le type relance l'extraction)"
 		job.FinishedAt = time.Now()
 		if err := m.db(ctx).Update(ctx, job); err != nil {
-			fmt.Fprintf(os.Stderr, "webapp: recover orphaned job %s: %v\n", job.ID, err)
+			m.logErr(ctx, job.ID, "webapp: job orphelin non marqué en échec", err)
 			continue
 		}
 		n++

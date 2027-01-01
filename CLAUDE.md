@@ -343,6 +343,10 @@ En cas de contradiction avec l'historique, cette section fait foi.
   collections `*_check` (test de garde pour chacune).
 - Un morceau inachevé se gère par une option d'activation, pas par une
   branche (une seule branche : `main`).
+- Journal : `log/slog` avec la portée dans le contexte
+  (`logging.WithJob`/`WithTicket`) ; un paquet migré entre dans
+  `slogMigrated` (norme), jamais de `fmt.Fprintf(os.Stderr` ni de
+  `log.Printf` (Audit 19).
 
 **Documents**
 - Un nouveau paquet de `cmd/` ou `internal/` est décrit dans
@@ -383,6 +387,11 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     contexte, contraintes, exceptions et règles en vigueur ; la page
     Architecture et son empreinte lisent les deux fichiers ; norme de
     taille.
+- **Ticket « Audit 19 — `log/slog` avec job, ticket et environnement [QUA-09] » : fait.**
+  - `internal/logging` : handler `slog` qui ajoute `env`/`user` (portée)
+    et `job`/`ticket` (`WithJob`/`WithTicket`) ; `--log-format text|json`.
+  - `main.go`, `internal/webapp`, `internal/tickets` migrés ; les autres
+    passent par `slog.SetDefault`, sans attributs de portée.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

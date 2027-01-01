@@ -16,6 +16,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
+	"github.com/JulianAndrieux/Jarvis/internal/logging"
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
@@ -185,7 +186,7 @@ func (m *JobManager) process(job Job, run runFunc, prio gate.Priority) {
 	// Le traitement tourne hors de toute requête : il se scope lui-même
 	// sur l'environnement du job, sans session — ses écritures sont celles
 	// de la machine, elles ne passeront jamais par un changeset.
-	ctx := tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job)))
+	ctx := logging.WithJob(tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job))), job.ID)
 	release, err := m.acquire(ctx, prio)
 	if err != nil {
 		// Bascule vers les modèles de documents impossible (jalon 37) :
@@ -199,7 +200,7 @@ func (m *JobManager) process(job Job, run runFunc, prio gate.Priority) {
 	job.Status = StatusRunning
 	job.StartedAt = time.Now()
 	if err := m.save(ctx, job); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: update job %s to running: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: passage du job en cours non enregistré", err)
 	}
 
 	fam := familyOf(job)
@@ -278,7 +279,7 @@ func (m *JobManager) pipelineInput(ctx context.Context, job Job, fam formats.Fam
 		return nil, err
 	}
 	if err := m.db(ctx).SetProgress(ctx, job.ID, &pipeline.Progress{Stage: pipeline.StageConverting}); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: store progress %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: avancement non enregistré", err)
 	}
 	src, cleanup, err := m.materialize(original, sourceExt(job, fam))
 	if err != nil {
@@ -295,7 +296,7 @@ func (m *JobManager) pipelineInput(ctx context.Context, job Job, fam formats.Fam
 	}
 	if r.Preview != nil {
 		if err := m.db(ctx).WriteFile(ctx, job.ID, FilePreview, r.Preview); err != nil {
-			fmt.Fprintf(os.Stderr, "webapp: store preview %s: %v\n", job.ID, err)
+			m.logErr(ctx, job.ID, "webapp: aperçu non enregistré", err)
 		}
 	}
 	return r.PDF, nil
@@ -354,7 +355,7 @@ func (m *JobManager) finishStored(ctx context.Context, job Job) {
 	job.Status = StatusDone
 	job.Result = nil
 	if err := m.save(ctx, job); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: état du job non enregistré", err)
 	}
 	// Seulement stocké : rien d'un long travail à annoncer.
 	m.forgetRequester(job.ID)
@@ -377,7 +378,7 @@ func (m *JobManager) save(ctx context.Context, job Job) error {
 func (m *JobManager) progressRecorder(ctx context.Context, id string) pipeline.ProgressFunc {
 	return func(p pipeline.Progress) {
 		if err := m.db(ctx).SetProgress(ctx, id, &p); err != nil {
-			fmt.Fprintf(os.Stderr, "webapp: store progress %s: %v\n", id, err)
+			m.logErr(ctx, id, "webapp: avancement non enregistré", err)
 		}
 	}
 }
@@ -402,7 +403,7 @@ func (m *JobManager) finish(ctx context.Context, job Job, result pipeline.Result
 	}
 
 	if err := m.save(ctx, job); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: état du job non enregistré", err)
 	}
 
 	if m.OnFinish != nil {
@@ -457,10 +458,10 @@ func (m *JobManager) Reprocess(ctx context.Context, id, docType string) error {
 	job.StartedAt = time.Time{}
 	job.Err = ""
 	if err := m.db(ctx).Update(ctx, job); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: update job %s to pending: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: remise en attente du job non enregistrée", err)
 	}
 	if err := m.db(ctx).SetProgress(ctx, job.ID, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: clear progress %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: avancement non effacé", err)
 	}
 
 	// Réattribuer le type est une décision de l'humain, pas une

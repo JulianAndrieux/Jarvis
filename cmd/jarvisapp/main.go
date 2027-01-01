@@ -22,7 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -30,6 +30,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/internal/agents"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
+	"github.com/JulianAndrieux/Jarvis/internal/logging"
 	"github.com/JulianAndrieux/Jarvis/internal/secretbox"
 	"github.com/JulianAndrieux/Jarvis/internal/usagelimit"
 )
@@ -40,8 +41,16 @@ var staticFS embed.FS
 func main() {
 	f := registerFlags(flag.CommandLine)
 	flag.Parse()
+	lg, err := setupLogging(os.Stderr, f.Log)
+	if err != nil {
+		slog.Error("jarvisapp: option --log-format", "err", err) // journal par défaut
+		os.Exit(2)
+	}
+	// Journal structuré (QUA-09) : les log.Printf restants passent par lui.
+	slog.SetDefault(lg)
 	if err := run(f); err != nil {
-		log.Fatalf("jarvisapp: %v", err)
+		slog.Error("jarvisapp: arrêt sur erreur", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -54,17 +63,17 @@ func run(f *appFlags) error {
 	// Arrêt propre (audit SEC-07, QUA-03) : contexte racine annulé sur
 	// SIGTERM/SIGINT et avant le redémarrage d'un déploiement ; les boucles
 	// de fond passent par lc.Go et sont attendues 10 s au plus.
-	lc := newLifecycle(context.Background(), lifecycleConfig{Logf: log.Printf})
+	lc := newLifecycle(context.Background(), lifecycleConfig{Logf: logging.Printf(nil)})
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	lc.HandleSignals(sigCh)
 	home, _ := os.UserHomeDir()
-	tightenJarvisDir(home, log.Printf) // SEC-11, avant le lien de secours
+	tightenJarvisDir(home, logging.Printf(nil)) // SEC-11, avant le lien de secours
 	sb, err := setupSandbox(lc.Context(), f.Sandbox, home)
 	if err != nil {
 		return err
 	}
-	log.Printf("jarvisapp: %s", sb.Message)
+	slog.Info("jarvisapp: " + sb.Message)
 	f.resolve(home)
 
 	// Base locale prioritaire, Atlas en réplique, sauvegarde du soir
@@ -103,18 +112,18 @@ func run(f *appFlags) error {
 	// l'import en masse, elles, sont relancées (sans modèle : la Gate, posée
 	// plus loin, ne les concerne pas).
 	if n, err := jobs.RecoverOrphaned(context.Background()); err != nil {
-		log.Printf("jarvisapp: récupération des jobs orphelins : %v", err)
+		slog.Error("jarvisapp: récupération des jobs orphelins", "err", err)
 	} else if n > 0 {
-		log.Printf("jarvisapp: %d job(s) laissé(s) en cours par un précédent démarrage, marqué(s) en échec", n)
+		slog.Warn("jarvisapp: job(s) laissé(s) en cours par un précédent démarrage, marqué(s) en échec", "count", n)
 	}
 	if f.Docs.WatchDir != "" {
 		w := newWatcher(f.Docs, jobs)
 		lc.Go("dossier surveillé", func(ctx context.Context) {
 			if err := w.Run(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("jarvisapp: watcher arrêté: %v", err)
+				slog.Error("jarvisapp: watcher arrêté", "err", err)
 			}
 		})
-		log.Printf("jarvisapp: ingestion automatique depuis %s (toutes les %s)", f.Docs.WatchDir, f.Docs.WatchInterval)
+		slog.Info("jarvisapp: ingestion automatique", "dir", f.Docs.WatchDir, "interval", f.Docs.WatchInterval)
 	}
 
 	dir, err := moduleRoot(f.HTTP.ModuleDir)
@@ -130,7 +139,7 @@ func run(f *appFlags) error {
 	}
 	if f.Models.ModelsFile != "" {
 		lc.Go("modèles de documents", warmDocumentModels(modelGate))
-		log.Printf("jarvisapp: bascule des modèles activée (%s)", f.Models.ModelsFile)
+		slog.Info("jarvisapp: bascule des modèles activée", "file", f.Models.ModelsFile)
 	}
 	jobs.Gate = modelGate
 
@@ -146,17 +155,17 @@ func run(f *appFlags) error {
 	})
 	if f.Mail.Config != "" {
 		lc.Go("emails", mailService.Run)
-		log.Printf("jarvisapp: emails : relève toutes les %s (configuration %s)", f.Mail.Interval, f.Mail.Config)
+		slog.Info("jarvisapp: emails : relève périodique", "interval", f.Mail.Interval, "config", f.Mail.Config)
 	} else {
-		log.Printf("jarvisapp: emails : relève désactivée (--mail-config vide)")
+		slog.Info("jarvisapp: emails : relève désactivée (--mail-config vide)")
 	}
 	// Agendas ICS : téléchargés (GET https) et gardés en mémoire seulement.
 	calendarService := newCalendarService(f.Mail, secretKey)
 	if calendarService != nil {
 		lc.Go("agenda", calendarService.Run)
-		log.Printf("jarvisapp: agenda : rafraîchi toutes les %s (configuration %s)", f.Mail.CalendarInterval, f.Mail.CalendarConfig)
+		slog.Info("jarvisapp: agenda : rafraîchissement périodique", "interval", f.Mail.CalendarInterval, "config", f.Mail.CalendarConfig)
 	} else {
-		log.Printf("jarvisapp: agenda : désactivé (--calendar-config vide)")
+		slog.Info("jarvisapp: agenda : désactivé (--calendar-config vide)")
 	}
 
 	// Tickets : analyse, développement, relecture, déploiement, Claude Code.
@@ -207,7 +216,7 @@ func run(f *appFlags) error {
 	// Audit SEC-05 : posé avant le règlement d'un déploiement, la reprise
 	// des orphelins et la relève (plus bas).
 	for _, line := range applyDeployHold(tw.Manager, hasAuth, home, f.Tickets.Autopilot, f.Tickets.AutoPush) {
-		log.Printf("jarvisapp: %s", line)
+		slog.Info("jarvisapp: " + line)
 	}
 	// Consignes planifiées de l'assistant : construites après les comptes
 	// (la portée d'un propriétaire en dépend), démarrées après le règlement
@@ -218,7 +227,7 @@ func run(f *appFlags) error {
 	}
 	// Supervision : la session de disponibilité s'ouvre avant l'écoute.
 	attachInfra(lc, srv, infraDeps{F: f, Home: home, ModuleDir: dir, DB: db, Tickets: tw})
-	log.Printf("jarvisapp: analyse de %s...", dir)
+	slog.Info("jarvisapp: analyse du code", "dir", dir)
 	if err := srv.Refresh(); err != nil {
 		return err
 	}
@@ -230,10 +239,10 @@ func run(f *appFlags) error {
 	mux := srv.Routes()
 	mountStatic(mux, staticContent)
 
-	log.Printf("jarvisapp: listening on http://%s (doc types: %v)", f.HTTP.Addr, registry.Names())
-	log.Printf("jarvisapp: jobs -> mongodb %s/%s", f.Mongo.DB, f.Mongo.Jobs)
+	slog.Info("jarvisapp: écoute", "url", "http://"+f.HTTP.Addr, "doc_types", registry.Names())
+	slog.Info("jarvisapp: jobs dans mongodb", "db", f.Mongo.DB, "collection", f.Mongo.Jobs)
 	if f.Docs.OutDir != "" {
-		log.Printf("jarvisapp: copie locale des résultats -> %s", f.Docs.OutDir)
+		slog.Info("jarvisapp: copie locale des résultats", "dir", f.Docs.OutDir)
 	}
 	// Écouter d'abord : un déploiement en attente ne se confirme qu'une fois
 	// la nouvelle version capable de répondre.
@@ -243,13 +252,13 @@ func run(f *appFlags) error {
 	}
 	startAfterListen(lc, startDeps{F: f, ModuleDir: dir, Tickets: tw, Scheduler: scheduler})
 	if !f.HTTP.TailnetOnly {
-		log.Printf("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
+		slog.Warn("jarvisapp: ATTENTION, ouvert à tout le réseau local (--tailnet-only=false)")
 	}
 	handler := srv.frontHandler(mux, hosts, f.HTTP.TailnetOnly)
 	if err := lc.Serve(ln, handler); err != nil {
 		return err
 	}
 	lc.Wait()
-	log.Printf("jarvisapp: arrêt propre terminé")
+	slog.Info("jarvisapp: arrêt propre terminé")
 	return nil
 }

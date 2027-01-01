@@ -100,7 +100,7 @@ Priorité : 1 (immédiat), 2 (court terme), 3 (fond).
 | QUA-06 | CLAUDE.md surdimensionné (corrigé) | faible | M | 3 |
 | QUA-07 | Pas d'analyse statique au-delà de `go vet` (corrigé) | faible | S | 2 |
 | QUA-08 | Couverture faible de quelques paquets | faible | M | 3 |
-| QUA-09 | Journalisation non structurée | faible | L | 3 |
+| QUA-09 | Journalisation non structurée (corrigé) | faible | L | 3 |
 | QUA-10 | Stores sans contrat Fake/Mongo partagé | faible | M | 3 |
 | QUA-11 | Test intermittent dans `internal/notes` (corrigé) | info | S | 1 |
 
@@ -678,7 +678,7 @@ la machine qui a les secrets ; ajouter des tests unitaires là où la
 logique n'est pas liée à un outil externe (`accounts`, `trading`).
 Effort M.
 
-### QUA-09 — Journalisation non structurée
+### QUA-09 — Journalisation non structurée (corrigé)
 **Gravité** : faible
 **Emplacement** : `cmd/jarvisapp/main.go`, `internal/webapp/jobs.go`
 **Constat** : `log.Printf` partout, sans identifiant de job, de ticket ni
@@ -687,6 +687,14 @@ CLAUDE.md) suppose de chercher à la main dans un journal texte.
 **Recommandation** : `log/slog` (bibliothèque standard), avec des
 attributs `job`, `ticket`, `env`, `user` posés depuis la portée ; sortie
 JSON en option. Migration progressive, paquet par paquet. Effort L.
+**Correction** : paquet `internal/logging` (handler `slog` qui ajoute
+`env` et `user` depuis la portée `tenancy`, `job` et `ticket` depuis
+`logging.WithJob`/`WithTicket`), option `--log-format text|json`,
+`slog.SetDefault` au démarrage (les `log.Printf` restants passent par le
+même handler) ; `main.go`, `internal/webapp` et `internal/tickets`
+migrés, verrouillés par la norme
+`internal/projectinfo/slog_norm_test.go`, dont la liste s'allonge paquet
+par paquet.
 
 ### QUA-10 — Stores sans contrat Fake/Mongo partagé
 **Gravité** : faible

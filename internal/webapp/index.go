@@ -7,10 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
+	"github.com/JulianAndrieux/Jarvis/internal/logging"
 	"github.com/JulianAndrieux/Jarvis/internal/pipeline"
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
@@ -151,7 +151,7 @@ func (m *JobManager) indexConverter() formats.Converter {
 // d'indexation : conversion en PDF, miniature, texte natif. Jamais de
 // modèle.
 func (m *JobManager) index(job Job) {
-	ctx := tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job)))
+	ctx := logging.WithJob(tenancy.WithScope(context.Background(), tenancy.System(m.envOf(job))), job.ID)
 	defer m.unmarkQueued(job.ID)
 	release := m.acquireIndex()
 	defer release()
@@ -163,7 +163,7 @@ func (m *JobManager) index(job Job) {
 	job.Status = StatusRunning
 	job.StartedAt = time.Now()
 	if err := m.save(ctx, job); err != nil {
-		fmt.Fprintf(os.Stderr, "webapp: update job %s to running: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: passage du job en cours non enregistré", err)
 	}
 
 	fam := familyOf(job)
@@ -182,7 +182,7 @@ func (m *JobManager) index(job Job) {
 				m.finish(ctx, job, pipeline.Result{}, err)
 				return
 			}
-			fmt.Fprintf(os.Stderr, "webapp: thumbnail %s: %v\n", job.ID, err)
+			m.logErr(ctx, job.ID, "webapp: miniature non produite", err)
 		}
 	}
 	m.finishIndexed(ctx, job, result)
@@ -219,7 +219,7 @@ func (m *JobManager) finishIndexed(ctx context.Context, job Job, result pipeline
 		if errors.Is(err, ErrStorageFull) {
 			m.markStorageFull()
 		}
-		fmt.Fprintf(os.Stderr, "webapp: update job %s: %v\n", job.ID, err)
+		m.logErr(ctx, job.ID, "webapp: état du job non enregistré", err)
 	}
 	m.forgetRequester(job.ID)
 	if m.OnFinish != nil {

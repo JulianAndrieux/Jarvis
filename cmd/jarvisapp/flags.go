@@ -171,6 +171,12 @@ type appFlags struct {
 	Notify    notifyFlags
 	Monitor   monitorFlags
 	Sandbox   sandboxFlags
+	Log       logFlags
+}
+
+// logFlags : le journal (audit QUA-09).
+type logFlags struct {
+	Format string // text ou json
 }
 
 // registerFlags déclare les options sur fs (flag.CommandLine en service, un
@@ -306,6 +312,7 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&f.Sandbox.Bwrap, "bwrap", "bwrap", "Binaire bubblewrap (paquet bubblewrap)")
 	fs.StringVar(&f.Sandbox.Hide, "sandbox-hide", "", "Chemins absolus masqués en plus dans le bac à sable (séparés par des virgules) — ~/.jarvis, ~/.ssh, ~/.claude… le sont déjà")
 	fs.StringVar(&f.Sandbox.GoCache, "sandbox-gocache", "", "Cache Go dédié au code des tickets dans le bac à sable ; vide = ~/.cache/jarvis-sandbox/go-build")
+	fs.StringVar(&f.Log.Format, "log-format", "text", "Format du journal : text (défaut) ou json — attributs job, ticket, env, user (audit QUA-09)")
 	return f
 }
 

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -95,7 +95,7 @@ func (s *MongoStore) ensureIndexes(ctx context.Context) {
 			continue // IndexOptionsConflict : les mêmes clés sont déjà indexées, sous un autre nom
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "webapp: index %v de %s : %v\n", keys, s.Collection.Name(), err)
+			slog.ErrorContext(ctx, "webapp: index MongoDB non créé", "keys", fmt.Sprint(keys), "collection", s.Collection.Name(), "err", err)
 		}
 	}
 }
