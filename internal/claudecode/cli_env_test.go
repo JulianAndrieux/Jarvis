@@ -143,3 +143,13 @@ func TestCLI_Run_ChildEnvironmentHasNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// La session enfermée reçoit son CLAUDE_CONFIG_DIR jetable, à la place de
+// celui de l'hôte (ticket « Sécu sandbox-claude-config-liste-noire-incomp »).
+func TestSetEnv_ReplacesExisting(t *testing.T) {
+	got := setEnv([]string{"A=1", "CLAUDE_CONFIG_DIR=/h", "B=2", "CLAUDE_CONFIG_DIR=/h2"}, "CLAUDE_CONFIG_DIR", "/t")
+	want := []string{"A=1", "B=2", "CLAUDE_CONFIG_DIR=/t"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("setEnv = %q, want %q", got, want)
+	}
+}

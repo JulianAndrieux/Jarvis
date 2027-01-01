@@ -173,3 +173,15 @@ func TestReal_ProtectInsideWritable(t *testing.T) {
 		t.Errorf("original de l'hôte modifié : %q", b)
 	}
 }
+
+// Un dossier masqué (Hide) : ce qu'on y écrit dans le bac à sable va dans
+// un tmpfs et n'atteint pas l'hôte (ticket « Sécu
+// sandbox-claude-config-liste-noire-incomp » : ~/.claude masqué).
+func TestReal_WriteUnderHiddenDirDoesNotReachHost(t *testing.T) {
+	s := realSandbox(t)
+	dir := t.TempDir()
+	_ = runHelper(t, s, Policy{Hide: []string{dir}, Network: None}, "write", filepath.Join(dir, "x"))
+	if _, err := os.Stat(filepath.Join(dir, "x")); !os.IsNotExist(err) {
+		t.Fatalf("écriture sous un dossier masqué arrivée sur l'hôte : %v", err)
+	}
+}

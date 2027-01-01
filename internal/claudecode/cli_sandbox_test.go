@@ -19,10 +19,11 @@ func okClaude(t *testing.T, envFile string) string {
 		`printf '{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n'`+"\n")
 }
 
-// SEC-17 : une session d'un ticket est enfermée — ~/.jarvis masqué,
-// l'authentification de Claude (~/.claude, ~/.claude.json) gardée en
-// écriture, la copie de travail et le cache Go dédié en écriture pour le
-// développement, réseau partagé (l'API d'Anthropic).
+// SEC-17 : une session d'un ticket est enfermée — ~/.jarvis masqué, le
+// dossier de configuration de Claude de l'hôte masqué et remplacé par un
+// CLAUDE_CONFIG_DIR jetable (supprimé après la session), la copie de
+// travail et le cache Go dédié en écriture pour le développement, réseau
+// partagé (l'API d'Anthropic).
 func TestCLI_SandboxedRequest_HidesJarvisKeepsClaude(t *testing.T) {
 	home := t.TempDir()
 	for _, d := range []string{".jarvis", ".claude", ".ssh", ".local/share/claude"} {
@@ -30,6 +31,7 @@ func TestCLI_SandboxedRequest_HidesJarvisKeepsClaude(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(home, ".claude.json"), []byte("{}"), 0o600)
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	envFile := filepath.Join(t.TempDir(), "env")
 	fake := sandboxtest.New(t)
 	cache := filepath.Join(t.TempDir(), "gocache")
@@ -43,12 +45,24 @@ func TestCLI_SandboxedRequest_HidesJarvisKeepsClaude(t *testing.T) {
 		t.Fatalf("appels du bac à sable = %d", len(calls))
 	}
 	a := calls[0]
+	env, _ := os.ReadFile(envFile)
+	var conf string
+	for _, kv := range strings.Split(string(env), "\n") {
+		if v, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok {
+			conf = v
+		}
+	}
+	if conf == "" {
+		t.Fatalf("session sans CLAUDE_CONFIG_DIR :\n%s", env)
+	}
 	for _, seq := range [][]string{
 		{"--tmpfs", filepath.Join(home, ".jarvis")},
 		{"--tmpfs", filepath.Join(home, ".ssh")},
+		{"--tmpfs", filepath.Join(home, ".claude")},
+		{"--ro-bind", "/dev/null", filepath.Join(home, ".claude.json")},
 		{"--bind", work, work},
 		{"--bind", cache, cache},
-		{"--bind", filepath.Join(home, ".claude"), filepath.Join(home, ".claude")},
+		{"--bind", conf, conf},
 	} {
 		if !sandboxtest.Has(a, seq...) {
 			t.Errorf("%q absent : %q", seq, a)
@@ -59,19 +73,13 @@ func TestCLI_SandboxedRequest_HidesJarvisKeepsClaude(t *testing.T) {
 	if sandboxtest.Has(a, "--bind", share, share) {
 		t.Errorf("binaires de Claude en écriture : %q", a)
 	}
-	// ~/.claude.json : une copie jetable, effacée après la session.
-	state := filepath.Join(home, ".claude.json")
-	src, ok := bindSource(a, state)
-	if !ok || src == state {
-		t.Fatalf("~/.claude.json pas remplacé par une copie : %q", a)
+	claude := filepath.Join(home, ".claude")
+	if sandboxtest.Has(a, "--bind", claude, claude) || sandboxtest.Has(a, "--unshare-net") {
+		t.Errorf("~/.claude de l'hôte en écriture ou réseau coupé : %q", a)
 	}
-	if _, err := os.Stat(src); !os.IsNotExist(err) {
-		t.Errorf("copie de ~/.claude.json pas effacée après la session : %v", err)
+	if _, err := os.Stat(conf); !os.IsNotExist(err) {
+		t.Errorf("dossier de configuration jetable pas supprimé après la session : %v", err)
 	}
-	if sandboxtest.Has(a, "--tmpfs", filepath.Join(home, ".claude")) || sandboxtest.Has(a, "--unshare-net") {
-		t.Errorf("authentification masquée ou réseau coupé : %q", a)
-	}
-	env, _ := os.ReadFile(envFile)
 	if !strings.Contains(string(env), "GOCACHE="+cache+"\n") || !strings.Contains(string(env), "-buildvcs=false") {
 		t.Errorf("environnement Go du bac à sable :\n%s", env)
 	}

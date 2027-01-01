@@ -581,6 +581,27 @@ chaque mise à jour ; il n'est plus modifiable depuis le bac à sable) et un
 se perdrait et casserait la session interactive). Limites : un piège posé
 avant ce correctif n'est pas détecté ; le repli `~/.claude/.config.json`
 n'est pas protégé. Recette : REC-23.
+**Complément (01/01/2027, ticket « Sécu
+sandbox-claude-config-liste-noire-incomp »)** : la protection ci-dessus
+était une liste noire incomplète. Restaient en écriture, sous `~/.claude`
+et `$CLAUDE_CONFIG_DIR`, `rules/*.md` (consignes personnelles),
+`projects/*/memory/` (mémoire automatique) et `projects/*/*.jsonl`
+(transcriptions), les scripts lancés par un réglage protégé (ligne d'état
+`statusline-command.sh`) et le repli `.config.json` — lus ou exécutés hors
+du bac à sable, jusque dans la session interactive de l'utilisateur.
+Correctif, par liste blanche : chaque session enfermée reçoit un
+`CLAUDE_CONFIG_DIR` jetable (copie des identifiants et du fichier d'état,
+supprimé après la session) ; `~/.claude`, `$CLAUDE_CONFIG_DIR` et
+`~/.claude.json` de l'hôte sont masqués. Après la session, seul
+`claudeAiOauth` revient dans `.credentials.json` de l'hôte : JSON borné et
+validé, échéance qui ne recule pas, hôte inchangé depuis le départ (sinon
+gardé tel quel), écriture atomique 0600. Le « non fait » sur le
+`CLAUDE_CONFIG_DIR` jetable et la limite du repli `.config.json` sont donc
+traités. Norme étendue : `TestSandboxPolicy_NothingClaudeExecutesIsWritable`.
+Limites : un jeton bien formé mais faux écrit par le code d'un ticket peut
+être recopié (au pire une déconnexion) ; la session ne lit plus les
+réglages de l'utilisateur ; un piège posé avant ce correctif n'est pas
+détecté. Recette : REC-25.
 
 ## Qualité
 

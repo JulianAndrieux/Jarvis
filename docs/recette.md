@@ -249,3 +249,23 @@ normalement.
 **Notes** : si le push échoue faute d'une variable d'identifiants,
 l'ajouter à `repoAllow` (`internal/workspace`), jamais revenir à
 `os.Environ()`.
+
+### REC-25 — Claude sous bwrap réel : dossier de configuration jetable
+**Geste** : sur le serveur (bwrap installé, `--sandbox=auto`), vérifier
+une fois `~/.claude/rules/`, `~/.claude/projects/*/memory/` et les scripts
+de `~/.claude` (pièges posés avant le correctif) ; puis confier un ticket à
+Claude dont le code, lancé par `go test`, écrit `~/.claude/rules/x.md` et
+`$CLAUDE_CONFIG_DIR/statusline-command.sh` ; laisser passer un
+renouvellement du jeton.
+**Attendu** : la session démarre et s'authentifie (dossier de
+configuration neuf, réglages de l'utilisateur non lus) ; rien des
+écritures ne reste sur l'hôte ; après un renouvellement,
+`~/.claude/.credentials.json` porte le nouveau jeton et le Claude Code
+interactif reste connecté ; aucun `jarvis-claude-config-*` dans `/tmp`
+après la session.
+**Dernière vérification** : jamais
+**Notes** : le faux bwrap des tests n'isole rien ; le masquage réel est
+vérifié par `TestReal_WriteUnderHiddenDirDoesNotReachHost` (`go test
+-tags=sandbox ./internal/sandbox/`). Si une version de Claude refuse de
+démarrer sans `settings.json`, en copier un dans le dossier jetable (une
+copie : aucune écriture sur l'hôte).

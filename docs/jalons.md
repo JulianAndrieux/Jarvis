@@ -5341,6 +5341,49 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestBuildEnv_PinsToolchainModulesAndDropsSecrets`,
     `TestGoBuild_NeverSwitchesToolchain` ; `export_test.go` (workspace :
     `Head`, `WorkClean`, `Export`, `Promote` exact).
+- **Ticket « Sécu sandbox-claude-config-liste-noire-incomp — dossier de configuration de Claude jetable par session [haute] » : fait.**
+  - **Faille** : `sandboxPolicy` remontait tout `~/.claude` (et
+    `$CLAUDE_CONFIG_DIR`) en écriture et n'en protégeait qu'une liste
+    fermée (réglages, `CLAUDE.md`, extensions). Le `go test` d'un ticket
+    piégé pouvait écrire `rules/*.md` (consignes personnelles),
+    `projects/*/memory/` (mémoire automatique) et `projects/*/*.jsonl`
+    (transcriptions reprises), un script lancé par un réglage protégé
+    (`statusline-command.sh` de la ligne d'état) ou le repli
+    `.config.json` — lus ou exécutés ensuite hors du bac à sable, jusque
+    dans la session interactive de l'utilisateur.
+  - **Correctif (liste blanche)** : chaque session enfermée reçoit un
+    `CLAUDE_CONFIG_DIR` jetable (`newSessionConfig`, `os.MkdirTemp`, 0700)
+    qui ne contient qu'une copie de `.credentials.json` et du fichier
+    d'état (`~/.claude.json` ou `$CLAUDE_CONFIG_DIR/.claude.json`, repli
+    `.config.json`). `~/.claude`, `$CLAUDE_CONFIG_DIR` et `~/.claude.json`
+    de l'hôte sont **masqués** (tmpfs, `/dev/null`) : ce que la session y
+    écrit disparaît avec elle. Restent en écriture : le dossier jetable,
+    `~/.local/state/claude`, `~/.cache/claude`, la copie de travail et le
+    cache Go. `claudeProtected`, `ensureProtected` et la copie d'état
+    disparaissent (plus rien n'est créé sur l'hôte).
+  - **Recopie du jeton** (`renewToken`, après la session, puis dossier
+    supprimé) : seule la clé `claudeAiOauth` revient, lue dans 1 Mio au
+    plus, validée (objet, `accessToken`/`refreshToken` non vides,
+    `expiresAt` numérique qui ne recule pas) ; l'hôte doit n'avoir pas
+    changé depuis le départ (sinon sa version est gardée, avertissement au
+    journal) ; écriture atomique 0600 ; les autres clés de l'hôte gardées,
+    celles de la session ignorées ; sans identifiants sur l'hôte, rien.
+  - **Limites assumées** : la session ne lit plus les réglages de
+    l'utilisateur (`settings.json` : le modèle passe par `ANTHROPIC_MODEL`,
+    les permissions par Jarvis) ; un jeton piégé mais bien formé peut être
+    recopié (au pire une déconnexion, réparée par `/login` : des données,
+    ni code ni consigne) ; un arrêt brutal peut laisser un
+    `jarvis-claude-config-*` (0700) dans `/tmp` ; un piège posé avant ce
+    correctif n'est pas détecté (REC-25).
+  - Tests : norme `TestSandboxPolicy_NothingClaudeExecutesIsWritable`
+    étendue (`rules/`, `projects/`, `statusline-command.sh`,
+    `.config.json`, `.credentials.json`, la racine ; dossiers masqués) ;
+    `TestCLI_SandboxedRequest_NothingWrittenUnderClaudeSurvives` (faille
+    reproduite, vue rouge sans la redirection de `CLAUDE_CONFIG_DIR`),
+    `…_ConfigDirRemovedOnWrapError`, `…_HostClaudeConfigHidden` ;
+    `claudeconfig_test.go` (recopie, refus, hôte modifié entre-temps,
+    dossier jetable) ; `TestReal_WriteUnderHiddenDirDoesNotReachHost`
+    (tag `sandbox`). Recette : REC-25.
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

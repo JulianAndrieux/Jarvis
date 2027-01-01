@@ -84,99 +84,51 @@ type CLI struct {
 	// d'usage (barre latérale, page Assistant, relève des tickets).
 	Limits *usagelimit.Tracker
 	// Sandbox, si non nil, enferme les sessions marquées Sandboxed
-	// (SEC-17) : ~/.jarvis et les autres secrets masqués, sauf
-	// l'authentification de Claude ; seuls le dossier de travail (en
-	// développement), les dossiers de Claude et GoCache en écriture —
-	// sauf ses binaires, ses réglages et ses extensions, qui s'exécutent
-	// hors du bac à sable (en lecture seule) ; son fichier d'état passe
-	// par une copie jetable ; réseau partagé (l'API d'Anthropic).
+	// (SEC-17) : ~/.jarvis et les autres secrets masqués, dont
+	// le dossier de configuration de Claude de l'hôte (~/.claude,
+	// $CLAUDE_CONFIG_DIR, ~/.claude.json), remplacé par un CLAUDE_CONFIG_DIR
+	// jetable (copie des identifiants et de l'état ; seul le jeton OAuth
+	// renouvelé revient sur l'hôte, validé) ; seuls le dossier de travail
+	// (en développement), ce dossier jetable, l'état et le cache de Claude
+	// et GoCache en écriture ; ses binaires en lecture seule ; réseau
+	// partagé (l'API d'Anthropic).
 	Sandbox *sandbox.Sandbox
 	// GoCache : cache de compilation dédié aux sessions de développement
 	// enfermées ("" : celui de l'utilisateur).
 	GoCache string
 }
 
-// claudeWritable : ce que Claude Code doit pouvoir écrire dans HOME
-// (identifiants, état de session, caches) — gardé en écriture dans le bac
-// à sable. Ni ~/.local/share/claude (ses binaires), ni ~/.claude.json
-// (serveurs MCP, remplacé par une copie) : ils s'exécutent ensuite hors du
-// bac à sable (ticket « Sécu sandbox-claude-dirs-ecriture-persistance »).
-var claudeWritable = []string{".claude", ".local/state/claude", ".cache/claude"}
+// claudeWritable : ce que Claude Code doit pouvoir écrire dans HOME en plus
+// de son dossier de configuration (état de session, caches) — gardé en
+// écriture dans le bac à sable. Ni ~/.local/share/claude (ses binaires), ni
+// ~/.claude, $CLAUDE_CONFIG_DIR ou ~/.claude.json : Claude les lit ou les
+// exécute ensuite hors du bac à sable ; ils sont masqués, et la session a
+// son propre dossier jetable (newSessionConfig ; tickets « Sécu
+// sandbox-claude-dirs-ecriture-persistance » et « Sécu
+// sandbox-claude-config-liste-noire-incomp »).
+var claudeWritable = []string{".local/state/claude", ".cache/claude"}
 
-// claudeProtected : sous le dossier de configuration (~/.claude ou
-// $CLAUDE_CONFIG_DIR), ce que Claude exécute ou suit hors du bac à sable
-// (hooks, commandes, extensions, consignes) — remonté en lecture seule,
-// créé s'il manque (sinon le code d'un ticket le créerait).
-var claudeProtected = []struct {
-	rel  string
-	dir  bool
-	init string
-}{
-	{"settings.json", false, "{}"}, {"settings.local.json", false, "{}"},
-	{"CLAUDE.md", false, ""}, {"plugins", true, ""}, {"commands", true, ""},
-	{"agents", true, ""}, {"skills", true, ""}, {"hooks", true, ""}, {"output-styles", true, ""},
+// sandboxSetup : la politique d'une session enfermée, son dossier de
+// configuration jetable, et ce qu'il faut faire après la session (recopie
+// du jeton renouvelé, suppression du dossier ; jamais nil).
+type sandboxSetup struct {
+	Policy    sandbox.Policy
+	ConfigDir string
+	Finish    func(context.Context)
 }
 
-// ensureProtected crée sous root ce qui manque de claudeProtected (création
-// exclusive : rien d'existant n'est réécrit) et rend les chemins à protéger.
-func ensureProtected(root string) ([]string, error) {
-	var out []string
-	for _, e := range claudeProtected {
-		p := filepath.Join(root, e.rel)
-		if e.dir {
-			if err := os.MkdirAll(p, 0o700); err != nil {
-				return nil, fmt.Errorf("protection de %s : %w", p, err)
-			}
-		} else if err := createExclusive(p, e.init); err != nil {
-			return nil, fmt.Errorf("protection de %s : %w", p, err)
-		}
-		out = append(out, p)
-	}
-	return out, nil
-}
-
-// createExclusive crée p avec content s'il n'existe pas (existant : rien).
-func createExclusive(p, content string) error {
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, werr := f.WriteString(content)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	return werr
-}
-
-// stateCopy copie le fichier d'état src dans un dossier temporaire : la
-// session enfermée écrit dans la copie, jetée par cleanup.
-func stateCopy(src string) (string, func(), error) {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return "", func() {}, err
-	}
-	dir, err := os.MkdirTemp("", "jarvis-claude-state-")
-	if err != nil {
-		return "", func() {}, err
-	}
-	cleanup := func() { os.RemoveAll(dir) }
-	dst := filepath.Join(dir, "claude.json")
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		cleanup()
-		return "", func() {}, err
-	}
-	return dst, cleanup, nil
-}
-
-// sandboxPolicy : la politique d'une session enfermée, et le nettoyage à
-// faire après la session (jamais nil ; déjà fait en cas d'erreur).
-func (c CLI) sandboxPolicy(req Request) (sandbox.Policy, func(), error) {
-	noop := func() {}
+// sandboxPolicy : la politique d'une session enfermée. En cas d'erreur, le
+// dossier jetable est déjà supprimé.
+func (c CLI) sandboxPolicy(req Request) (sandboxSetup, error) {
 	home, _ := os.UserHomeDir()
-	keep := []string{filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")}
+	cfg, err := newSessionConfig(home)
+	if err != nil {
+		return sandboxSetup{}, err
+	}
+	fail := func(err error) (sandboxSetup, error) {
+		os.RemoveAll(cfg.Dir) // sans recopie : la session n'a pas tourné
+		return sandboxSetup{}, err
+	}
 	var writable []string
 	for _, d := range claudeWritable {
 		p := filepath.Join(home, d)
@@ -184,50 +136,12 @@ func (c CLI) sandboxPolicy(req Request) (sandbox.Policy, func(), error) {
 			writable = append(writable, p)
 		}
 	}
-	cfg := os.Getenv("CLAUDE_CONFIG_DIR")
-	if !filepath.IsAbs(cfg) {
-		cfg = ""
-	} else if _, err := os.Stat(cfg); err != nil {
-		cfg = "" // absent : Claude ne l'utilise pas encore, rien à garder
-	}
-	p := sandbox.Policy{Network: sandbox.Shared}
-	var roots []string
-	if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
-		roots = append(roots, filepath.Join(home, ".claude"))
-	}
-	if cfg != "" {
-		keep = append(keep, cfg)
-		writable = append(writable, cfg)
-		roots = append(roots, cfg)
-	}
-	p.Hide = sandbox.Without(sandbox.DefaultHidden(home), keep...)
-	for _, root := range roots {
-		prot, err := ensureProtected(root)
-		if err != nil {
-			return p, noop, err
-		}
-		p.Protect = append(p.Protect, prot...)
-	}
-	// Le fichier d'état (serveurs MCP : des commandes) : une copie jetable.
-	state := filepath.Join(home, ".claude.json")
-	if cfg != "" {
-		state = filepath.Join(cfg, ".claude.json")
-		if err := createExclusive(state, "{}"); err != nil {
-			return p, noop, fmt.Errorf("état de Claude : %w", err)
-		}
-	}
-	cleanup := noop
-	if _, err := os.Stat(state); err == nil {
-		cp, done, err := stateCopy(state)
-		if err != nil {
-			return p, noop, fmt.Errorf("copie de l'état de Claude : %w", err)
-		}
-		cleanup = done
-		p.Replace = []sandbox.Bind{{Src: cp, Dst: state}}
-	}
-	fail := func(err error) (sandbox.Policy, func(), error) {
-		cleanup()
-		return p, noop, err
+	writable = append(writable, cfg.Dir)
+	// Le dossier de configuration de l'hôte masqué (DefaultHidden :
+	// ~/.claude, ~/.claude.json), $CLAUDE_CONFIG_DIR aussi.
+	p := sandbox.Policy{Network: sandbox.Shared, Hide: sandbox.DefaultHidden(home)}
+	if env := os.Getenv("CLAUDE_CONFIG_DIR"); filepath.IsAbs(env) {
+		p.Hide = append(p.Hide, env)
 	}
 	dir, err := filepath.Abs(req.Dir)
 	if err != nil {
@@ -252,7 +166,7 @@ func (c CLI) sandboxPolicy(req Request) (sandbox.Policy, func(), error) {
 		p.ReadOnly = []string{dir}
 	}
 	p.Writable = writable
-	return p, cleanup, nil
+	return sandboxSetup{Policy: p, ConfigDir: cfg.Dir, Finish: cfg.Finish}, nil
 }
 
 func (c CLI) now() time.Time {
@@ -337,17 +251,20 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	// ni URI MongoDB ni autre secret de jarvisapp.
 	cmd.Env = sessionEnv(os.Environ(), req.Edit)
 	if req.Sandboxed && c.Sandbox.Enabled() {
-		p, cleanup, err := c.sandboxPolicy(req)
+		setup, err := c.sandboxPolicy(req)
 		if err != nil {
 			return Result{}, fmt.Errorf("claude code : bac à sable : %w", err)
 		}
-		defer cleanup()
+		// Avant le defer de safecmd.Reap : exécuté après lui, une fois la
+		// session terminée.
+		defer setup.Finish(ctx)
+		cmd.Env = setEnv(cmd.Env, "CLAUDE_CONFIG_DIR", setup.ConfigDir)
 		// Les binaires de Claude sont en lecture seule dans le bac à sable.
 		cmd.Env = append(cmd.Env, "DISABLE_AUTOUPDATER=1")
 		if req.Edit {
 			cmd.Env = sandboxGoEnv(cmd.Env, c.GoCache)
 		}
-		if err := c.Sandbox.Wrap(cmd, p); err != nil {
+		if err := c.Sandbox.Wrap(cmd, setup.Policy); err != nil {
 			return Result{}, fmt.Errorf("claude code : bac à sable : %w", err)
 		}
 	}

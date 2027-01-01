@@ -337,7 +337,8 @@ En cas de contradiction avec l'historique, cette section fait foi.
 - Les sous-processus passent par `internal/safecmd` (environnement en
   liste blanche, groupe tué au délai, Audit 08) ; le code non fiable et les
   conversions par `internal/sandbox` (Audit 15) ; Claude n'y a jamais
-  l'écriture sur ses réglages ni ses binaires (norme
+  l'écriture sur ses réglages ni ses binaires (dossier de configuration
+  jetable par session, norme
   `TestSandboxPolicy_NothingClaudeExecutesIsWritable`).
 - Les écritures de la machine sont ciblées (`$set` d'un champ), jamais un
   `Update` qui réécrirait ce qu'un humain a posé entre-temps (jalons 23,
@@ -449,6 +450,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     `GOTOOLCHAIN=local`, `-mod=readonly`, `GOPROXY=off`.
   - `Promote(id, commit)` : main avance jusqu'à ce commit exact, sinon
     retour arrière.
+- **Ticket « Sécu sandbox-claude-config-liste-noire-incomp [haute] » : fait.**
+  - Liste blanche : chaque session enfermée a un `CLAUDE_CONFIG_DIR`
+    jetable (copie des identifiants et de l'état) ; `~/.claude`,
+    `$CLAUDE_CONFIG_DIR` et `~/.claude.json` de l'hôte masqués.
+  - Après la session, seul le jeton OAuth renouvelé (`claudeAiOauth`)
+    revient, validé et si l'hôte n'a pas changé ; REC-25.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée
