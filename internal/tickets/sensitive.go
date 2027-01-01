@@ -59,7 +59,7 @@ var sensitiveExact = map[string]bool{
 // IsSensitivePath : le chemin est un fichier de module, ou un fichier qui
 // déploie, garde le web, parle à Claude ou isole des processus.
 func IsSensitivePath(p string) bool {
-	if moduleFileNames[path.Base(p)] || sensitiveExact[p] {
+	if IsAgentConfigPath(p) || moduleFileNames[path.Base(p)] || sensitiveExact[p] {
 		return true
 	}
 	for _, dir := range sensitiveDirs {

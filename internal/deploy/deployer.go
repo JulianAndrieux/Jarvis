@@ -125,6 +125,17 @@ func (d Deployer) Deploy(ctx context.Context, id string, onStep func(text, detai
 		}
 		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
 	}
+	// Ticket « Sécu sandbox-claude-project-settings-copie » : des réglages
+	// de Claude Code (.claude/, .mcp.json, CLAUDE.local.md) seraient chargés
+	// par chaque session sur un instantané de main. Même validation que
+	// SEC-04 : le même clic de l'utilisateur, jamais posé par le pilote
+	// automatique — pas de second drapeau qu'il pourrait poser.
+	if files := tickets.AgentConfigPaths(paths); len(files) > 0 {
+		if !tickets.ModuleChangesApproved(ctx) {
+			return fmt.Errorf("%w : la branche modifie %s", tickets.ErrAgentConfigNeedsApproval, strings.Join(files, ", "))
+		}
+		step("Modification de "+strings.Join(files, ", ")+" validée par l'utilisateur", "")
+	}
 
 	// Vérification et tests exécutent le code du ticket, qui peut écrire
 	// dans leur dossier : un export jetable du commit, jamais la copie.

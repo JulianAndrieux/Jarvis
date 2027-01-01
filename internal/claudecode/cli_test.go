@@ -77,6 +77,9 @@ func TestCLI_Args(t *testing.T) {
 			t.Errorf("args lack %q: %q", want, joined)
 		}
 	}
+	if !strings.Contains(joined, "--setting-sources user") {
+		t.Errorf("args lack --setting-sources user: %q", joined)
+	}
 	if strings.Contains(joined, "fais-le") {
 		t.Errorf("la demande est sur la ligne de commande : %q", joined)
 	}
@@ -88,6 +91,33 @@ func TestCLI_Args(t *testing.T) {
 	}
 	if !strings.Contains(readOnly, "--permission-mode default") {
 		t.Errorf("read-only args: %q", readOnly)
+	}
+}
+
+// Test de garde (ticket « Sécu sandbox-claude-project-settings-copie ») :
+// chaque session ne charge que les réglages utilisateur — jamais ceux de
+// projet ni les locaux du dossier, qu'un ticket peut écrire.
+func TestCLI_Args_SettingSourcesUserOnly(t *testing.T) {
+	for _, req := range []Request{
+		{Prompt: "x", Tools: []string{"Read"}},
+		{Prompt: "x", Tools: []string{"Read"}, Edit: true},
+		{Prompt: "x", NoBuiltins: true, MCPConfig: `{"mcpServers":{}}`},
+		{Prompt: "x", Schema: []byte(`{"type":"object"}`)},
+	} {
+		args := CLI{Model: "m"}.args(req)
+		n := 0
+		for i, a := range args {
+			if a != "--setting-sources" && !strings.HasPrefix(a, "--setting-sources=") {
+				continue
+			}
+			n++
+			if a != "--setting-sources" || i+1 >= len(args) || args[i+1] != "user" {
+				n = -100
+			}
+		}
+		if n != 1 {
+			t.Errorf("args = %q : les réglages de projet (.claude/settings*.json) d'une copie de ticket seraient chargés : garder --setting-sources user, une seule fois (ticket « Sécu sandbox-claude-project-settings-copie »)", args)
+		}
 	}
 }
 

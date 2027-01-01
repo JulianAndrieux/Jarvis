@@ -23,6 +23,9 @@ type fakeDeployer struct {
 	// refuseModule : refuse, comme deploy.Deployer, un appel sans
 	// validation.
 	refuseModule bool
+	// refuseAgentConfig : refuse, comme deploy.Deployer, des réglages de
+	// Claude Code sans validation.
+	refuseAgentConfig bool
 }
 
 func (d *fakeDeployer) Deploy(ctx context.Context, id string, onStep func(text, detail string)) error {
@@ -32,6 +35,9 @@ func (d *fakeDeployer) Deploy(ctx context.Context, id string, onStep func(text, 
 	d.approved = append(d.approved, ModuleChangesApproved(ctx))
 	if d.refuseModule && !ModuleChangesApproved(ctx) {
 		return fmt.Errorf("%w : la branche modifie go.mod", ErrModuleChangeNeedsApproval)
+	}
+	if d.refuseAgentConfig && !ModuleChangesApproved(ctx) {
+		return fmt.Errorf("%w : la branche modifie .claude/settings.json", ErrAgentConfigNeedsApproval)
 	}
 	onStep("Vérification complète réussie", "ok")
 	return d.err

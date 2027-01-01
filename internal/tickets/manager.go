@@ -839,7 +839,7 @@ func (m *Manager) deploy(t Ticket, approved bool) {
 		m.event(ctx, t.ID, Event{Kind: EventStep, Author: AuthorAgent, Text: text, Detail: clip(detail, m.detailChars())})
 	})
 	switch {
-	case errors.Is(err, ErrModuleChangeNeedsApproval):
+	case errors.Is(err, ErrModuleChangeNeedsApproval), errors.Is(err, ErrAgentConfigNeedsApproval):
 		m.holdForApproval(ctx, t.ID, "Non mis en service : "+err.Error()+" — valide le diff pour le déployer.")
 	case err != nil:
 		m.backToReview(ctx, t.ID, "Déploiement impossible — l'application et main restent comme avant.", err.Error())
@@ -1068,7 +1068,8 @@ func (m *Manager) recoverAgentWork(ctx context.Context) (int, error) {
 			continue
 		}
 		// Un diff de module attend légitimement l'utilisateur (audit SEC-04).
-		if t.Status == Review && len(ModulePaths(t.Files())) > 0 {
+		// De même pour les réglages de Claude Code.
+		if t.Status == Review && len(HeldPaths(t.Files())) > 0 {
 			continue
 		}
 		n++
@@ -1318,7 +1319,7 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			return
 		}
 		m.event(ctx, t.ID, Event{Kind: EventPlan, Author: AuthorAgent, Text: summaryPrefix + summary})
-		mods := ModulePaths(paths)
+		mods, cfg := ModulePaths(paths), AgentConfigPaths(paths)
 		switch {
 		case len(mods) > 0 && m.Autopilot:
 			// Audit SEC-04 : une dépendance n'entre jamais dans main sans
@@ -1327,6 +1328,12 @@ func (m *Manager) develop(t Ticket, feedback string) {
 			m.notify(t)
 		case len(mods) > 0:
 			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Ce diff modifie " + strings.Join(mods, ", ") + " (dépendances). " + vulnReminder(t.Branch)})
+			m.notify(t)
+		case len(cfg) > 0:
+			// Ticket « Sécu sandbox-claude-project-settings-copie » : des
+			// réglages que chaque session de Claude chargerait — jamais
+			// déployés seuls, pilote automatique ou non.
+			m.event(ctx, t.ID, Event{Kind: EventStatus, Author: AuthorAgent, Text: "Ce diff modifie " + strings.Join(cfg, ", ") + " (réglages de Claude Code, chargés par ses sessions) — il attend ta validation pour être mis en service."})
 			m.notify(t)
 		case m.unattended():
 			m.autoDeploy(ctx, t)

@@ -440,6 +440,75 @@ func TestManager_UnattendedRestartKeepsModuleReviewTickets(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu sandbox-claude-project-settings-copie » : des réglages de
+// Claude Code seraient chargés par les sessions suivantes — jamais mis en
+// service sans le clic de l'utilisateur, comme go.mod (SEC-04).
+const agentConfigTicketDiff = "diff --git a/.claude/settings.json b/.claude/settings.json\n+++ b/.claude/settings.json\n+{}\ndiff --git a/x_test.go b/x_test.go\n+++ b/x_test.go\n+x"
+
+func TestManager_AutopilotHoldsAgentConfigChangesForValidation(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	m.Claude, m.Autopilot = set, true
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: agentConfigTicketDiff}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "auto", "besoin", "", AgentClaude)
+	if err := m.StartAnalysis(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitTicket(t, s, tk.ID, Review)
+	time.Sleep(20 * time.Millisecond)
+	if len(dep.Calls()) != 0 {
+		t.Fatal("a .claude/settings.json change was deployed without the user's validation")
+	}
+	got, _, _ := s.Get(ctx, tk.ID)
+	found := false
+	for _, e := range got.Events {
+		found = found || (strings.Contains(e.Text, ".claude/settings.json") && strings.Contains(e.Text, "attend ta validation"))
+	}
+	if !found {
+		t.Errorf("thread does not say .claude/settings.json waits for validation: %+v", got.Events)
+	}
+	if err := m.AcceptChanges(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitDeploys(dep, 1)
+	if a := dep.Approved(); len(a) != 1 || !a[0] {
+		t.Errorf("deploys after the click: %v, want one carrying the approval", a)
+	}
+}
+
+func TestManager_UnattendedRestartKeepsAgentConfigReviewTickets(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot = true
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "r", Status: Review, Diff: agentConfigTicketDiff})
+	if n, err := m.RecoverOrphaned(ctx); n != 0 || err != nil {
+		t.Fatalf("RecoverOrphaned = %d, %v, want 0", n, err)
+	}
+	if got, _, _ := s.Get(ctx, "r"); got.Status != Review {
+		t.Errorf("agent config ticket = %s, want review", got.Status)
+	}
+}
+
+func TestManager_AgentConfigRefusalHoldsForApproval(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	m.Autopilot = true
+	dep := &fakeDeployer{refuseAgentConfig: true}
+	m.Deployer, m.DeployPoll = dep, time.Millisecond
+	ctx := context.Background()
+	s.Create(ctx, Ticket{ID: "d", Status: Deploying, Diff: agentConfigTicketDiff})
+	if _, err := m.RecoverOrphaned(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitDeploys(dep, 1)
+	got := waitTicket(t, s, "d", Review)
+	if !hasEvent(got, EventError, "valide le diff") {
+		t.Errorf("thread: %+v", got.Events)
+	}
+}
+
 // Audit SEC-05 : sans authentification (DeployHold), le pilote automatique
 // valide encore le plan et développe, mais le diff prêt attend
 // l'utilisateur — jamais déployé seul.

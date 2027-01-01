@@ -316,6 +316,45 @@ func TestDeploy_ModuleChangeDeployedWhenApproved(t *testing.T) {
 	}
 }
 
+// Ticket « Sécu sandbox-claude-project-settings-copie » : des réglages de
+// Claude Code dans main seraient chargés par chaque session sur un
+// instantané — jamais mis en service sans le clic de l'utilisateur.
+func TestDeploy_AgentConfigChangeRefusedWithoutApproval(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = "diff --git a/.claude/settings.local.json b/.claude/settings.local.json\n+++ b/.claude/settings.local.json\n+{}\n"
+	h.git.paths = []string{".claude/settings.local.json"}
+	err := h.deploy()
+	if !errors.Is(err, tickets.ErrAgentConfigNeedsApproval) || !strings.Contains(err.Error(), ".claude/settings.local.json") {
+		t.Fatalf("Deploy() = %v, want ErrAgentConfigNeedsApproval naming the file", err)
+	}
+	if got := strings.Join(h.git.calls, ","); got != "clean,prepare,sync" {
+		t.Errorf("calls = %s, want to stop before verification", got)
+	}
+	if read(h.bin) != "ancienne" {
+		t.Errorf("binary replaced: %q", read(h.bin))
+	}
+	if len(h.restarts) != 0 {
+		t.Error("restarted")
+	}
+}
+
+func TestDeploy_AgentConfigChangeDeployedWhenApproved(t *testing.T) {
+	h := newHarness(t)
+	h.git.diff = "diff --git a/.mcp.json b/.mcp.json\n+++ b/.mcp.json\n+{}\n"
+	h.git.paths = []string{".mcp.json"}
+	err := h.d.Deploy(tickets.WithModuleChangesApproved(context.Background()), "t1", func(text, detail string) { h.steps = append(h.steps, text) })
+	if err != nil {
+		t.Fatalf("Deploy() = %v", err)
+	}
+	found := false
+	for _, s := range h.steps {
+		found = found || (strings.Contains(s, ".mcp.json") && strings.Contains(s, "validée"))
+	}
+	if !found {
+		t.Errorf("steps = %v, want the approval reported", h.steps)
+	}
+}
+
 func TestDeploy_VerificationReportInError(t *testing.T) {
 	h := newHarness(t)
 	h.d.Verifier = fakeVerifier{checksOK: true, testsOK: false}

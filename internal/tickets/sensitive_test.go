@@ -54,6 +54,10 @@ func TestIsSensitivePath(t *testing.T) {
 		{"internal/deployer/x.go", false},
 		{"docs/scripts.md", false},
 		{"internal/webapp/store.go", false},
+		// Ticket « Sécu sandbox-claude-project-settings-copie ».
+		{".claude/settings.json", true},
+		{".mcp.json", true},
+		{"CLAUDE.local.md", true},
 	} {
 		if got := IsSensitivePath(c.path); got != c.want {
 			t.Errorf("IsSensitivePath(%q) = %v, want %v", c.path, got, c.want)

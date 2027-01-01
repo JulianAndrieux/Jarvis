@@ -156,6 +156,14 @@ func (c CLI) sandboxPolicy(req Request) (sandboxSetup, error) {
 		if _, err := os.Lstat(g); err == nil {
 			p.Protect = append(p.Protect, g)
 		}
+		// <copie>/.claude aussi : Claude piégé ou un `go test` n'y dépose
+		// aucun réglage de projet (ticket « Sécu sandbox-claude-project-
+		// settings-copie »).
+		cd, err := ensureProtectedDir(dir)
+		if err != nil {
+			return fail(err)
+		}
+		p.Protect = append(p.Protect, cd)
 		if c.GoCache != "" {
 			if err := os.MkdirAll(c.GoCache, 0o700); err != nil {
 				return fail(err)
@@ -205,6 +213,12 @@ func (c CLI) args(req Request) []string {
 		// un réglage de l'utilisateur avait été piégé (ticket « Sécu
 		// sandbox-claude-dirs-ecriture-persistance »).
 		"--settings", `{"disableAllHooks":true}`,
+		// Seuls les réglages utilisateur (le CLAUDE_CONFIG_DIR jetable dans
+		// le bac à sable) : ceux de projet et locaux du dossier, qu'un
+		// ticket peut écrire, ne sont jamais chargés (ticket « Sécu
+		// sandbox-claude-project-settings-copie »). Ne jamais y ajouter
+		// project ni local.
+		"--setting-sources", "user",
 		"--permission-mode", mode,
 		"--allowedTools", strings.Join(req.Tools, ","),
 	)
@@ -244,6 +258,14 @@ func (c CLI) Run(ctx context.Context, req Request, onStep func(tickets.AgentStep
 	// SEC-10 : son propre groupe de processus, tué au délai et après la
 	// session — un `go test` ou un serveur lancé par le Bash de Claude ne
 	// lui survit pas.
+	// Aucune session sur un dossier qui porte des réglages de projet de
+	// Claude Code, bac à sable ou non (ticket « Sécu sandbox-claude-
+	// project-settings-copie »).
+	if req.Dir != "" {
+		if err := refuseProjectSettings(req.Dir); err != nil {
+			return Result{}, fmt.Errorf("claude code : %w", err)
+		}
+	}
 	cmd := safecmd.Command(ctx, bin, c.args(req)...)
 	cmd.Dir = req.Dir
 	// SEC-03 : environnement sur liste blanche. Le CLI et tout ce qu'il
