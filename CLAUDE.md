@@ -19,6 +19,19 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
   peut pas tourner tel quel. Voir "Décisions en attente".
 
 ## Contraintes non négociables
+- **RÈGLE FORTE — une seule branche git, `main`** (décision de
+  l'utilisateur, 15/11/2026, renforcée le 02/01/2027). Jamais d'autre
+  branche poussée sur GitHub, jamais de branche longue, ni pour une
+  fonctionnalité, ni pour le test, ni pour la prod : test et prod tournent
+  sur le même `main`. Seule tolérance : la branche locale et jetable
+  `ticket/<id>` du cycle des tickets, jamais poussée, supprimée ensuite.
+- **RÈGLE FORTE — toute nouvelle fonctionnalité est derrière une option
+  d'activation, éteinte par défaut.** Le code part dans `main` et sur
+  GitHub option éteinte ; l'option est allumée d'abord sur l'instance de
+  test, où Claude essaie la fonctionnalité comme un utilisateur ; elle
+  n'est allumée en prod **que si le test est bon**. Option éteinte, le
+  comportement est exactement celui d'avant (à tester). Une correction de
+  bug ou de sécurité n'a pas besoin d'option.
 - Langage : Go. Stack web (si besoin, plus tard uniquement) : `net/http` +
   `chi` + `templ` + `HTMX`.
 - Aucune donnée ne sort de la machine ; les modèles sont servis localement.
@@ -277,12 +290,8 @@ pour les tests. **Aucun test ne doit nécessiter de GPU.**
   règles en vigueur ».
 - TDD strict : tests écrits avant l'implémentation pour chaque paquet
   (rouge → vert), commit + push à chaque jalon terminé.
-- **Une seule branche de code : `main`** (décision de l'utilisateur,
-  15/11/2026). Un jalon terminé est fusionné dans `main` aussitôt, pas
-  laissé sur une branche qui attend. Un morceau de code nouveau ou
-  inachevé se gère par une **option d'activation** (`--assistant`,
-  `--polymarket`, `--collect`…), pas par une branche longue : le code est
-  dans `main`, l'option décide s'il tourne.
+- **Une seule branche, options éteintes, test avant prod** : voir la règle
+  forte en tête des « Contraintes non négociables ».
 
 ## Décisions et règles en vigueur
 Ce qui vaut aujourd'hui, tiré des jalons (origine entre parenthèses ; le
