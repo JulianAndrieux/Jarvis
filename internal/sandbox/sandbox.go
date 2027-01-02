@@ -60,6 +60,9 @@ type Policy struct {
 // Bind : un montage de Src à la place de Dst.
 type Bind struct{ Src, Dst string }
 
+// resolvConf : la configuration DNS (remplacée dans les tests).
+var resolvConf = "/etc/resolv.conf"
+
 // Sandbox : un bwrap utilisable. nil : pas de bac à sable (toutes les
 // méthodes sont sûres sur nil).
 type Sandbox struct {
@@ -219,10 +222,31 @@ func (s *Sandbox) Wrap(cmd *exec.Cmd, p Policy) error {
 		}
 		r.Replace = append(r.Replace, b)
 	}
+	if p.Network != None {
+		if f := hiddenResolvConf(r.Hide); f != "" {
+			r.ReadOnly = append(r.ReadOnly, f)
+		}
+	}
 	argv := append([]string{target}, cmd.Args[1:]...)
 	cmd.Path = s.Bwrap
 	cmd.Args = append([]string{s.Bwrap}, s.Args(r, argv)...)
 	return nil
+}
+
+// hiddenResolvConf : le fichier DNS réel s'il est sous un dossier masqué
+// (WSL : /etc/resolv.conf mène à /mnt/wsl/resolv.conf). Le fichier seul est
+// remonté : sans lui, le réseau partagé ne résout aucun nom.
+func hiddenResolvConf(hidden []string) string {
+	f, err := filepath.EvalSymlinks(resolvConf)
+	if err != nil {
+		return ""
+	}
+	for _, h := range hidden {
+		if rel, err := filepath.Rel(h, f); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return f
+		}
+	}
+	return ""
 }
 
 // WrapTool enferme un outil qui lit le fichier input (pdftotext,

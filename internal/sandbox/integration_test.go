@@ -190,3 +190,21 @@ func TestReal_WriteUnderHiddenDirDoesNotReachHost(t *testing.T) {
 		t.Fatalf("écriture sous un dossier masqué arrivée sur l'hôte : %v", err)
 	}
 }
+
+// Une session qui partage le réseau doit pouvoir lire la configuration DNS
+// malgré les masques (sous WSL, elle est dans /mnt), et rien d'autre de /mnt.
+func TestReal_DNSConfigReadableWithSharedNetwork(t *testing.T) {
+	s := realSandbox(t)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runHelper(t, s, Policy{Hide: DefaultHidden(home)}, "read", "/etc/resolv.conf"); err != nil {
+		t.Errorf("configuration DNS illisible : %v", err)
+	}
+	if _, err := os.Stat("/mnt/c/Windows/win.ini"); err == nil {
+		if err := runHelper(t, s, Policy{Hide: DefaultHidden(home)}, "read", "/mnt/c/Windows/win.ini"); err == nil {
+			t.Error("les fichiers de Windows sont lisibles")
+		}
+	}
+}
