@@ -188,3 +188,38 @@ func TestMultiReviewer_FailingReviewerIsNoted(t *testing.T) {
 		t.Errorf("res = %+v, err = %v", res, err)
 	}
 }
+
+// Sécu relecture-visuelle-env-hote-code-non-rel : la relecture visuelle
+// lance le binaire du ticket. Elle ne tourne jamais après un refus de la
+// relecture du code : du code que personne n'a validé n'est pas exécuté.
+func TestMultiReviewer_StopsAtFirstRefusal(t *testing.T) {
+	code := &fakeReviewer{results: []ReviewResult{{Approved: false, Summary: "Refusé."}}}
+	visual := &fakeReviewer{results: []ReviewResult{{Approved: true}}}
+	res, err := MultiReviewer{code, visual}.Review(context.Background(), ReviewRequest{}, nil)
+	if err != nil || res.Approved {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if n := len(visual.Requests()); n != 0 {
+		t.Errorf("relecture visuelle lancée %d fois après un refus", n)
+	}
+	if !strings.Contains(res.Summary, "Refusé.") || !strings.Contains(res.Summary, "non lancée") {
+		t.Errorf("summary = %q", res.Summary)
+	}
+}
+
+// Une relecture du code impossible ne valide rien non plus : les
+// relectures suivantes ne tournent pas, le verdict reste inchangé.
+func TestMultiReviewer_StopsAfterFailure(t *testing.T) {
+	code := &fakeReviewer{err: errors.New("modèle en panne")}
+	visual := &fakeReviewer{results: []ReviewResult{{Approved: true}}}
+	res, err := MultiReviewer{code, visual}.Review(context.Background(), ReviewRequest{}, nil)
+	if err != nil || !res.Approved {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if n := len(visual.Requests()); n != 0 {
+		t.Errorf("relecture visuelle lancée %d fois après un échec", n)
+	}
+	if !strings.Contains(res.Summary, "Relecture impossible : modèle en panne") || !strings.Contains(res.Summary, "non lancée") {
+		t.Errorf("summary = %q", res.Summary)
+	}
+}

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -246,7 +245,7 @@ func run(f *appFlags) error {
 	}
 	// Écouter d'abord : un déploiement en attente ne se confirme qu'une fois
 	// la nouvelle version capable de répondre.
-	ln, err := net.Listen("tcp", f.HTTP.Addr)
+	ln, err := listenHTTP(f.HTTP)
 	if err != nil {
 		return err
 	}

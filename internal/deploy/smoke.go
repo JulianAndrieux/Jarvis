@@ -75,7 +75,8 @@ type Smoke struct {
 	Timeout time.Duration
 	// Sandbox, si non nil, enferme la nouvelle version (SEC-17) :
 	// IsolatedPolicy ; Writable : dossiers en écriture (le cache Go dédié,
-	// pour l'analyse du code au démarrage).
+	// pour l'analyse du code au démarrage, et le dossier des sockets du site
+	// de contrôle).
 	Sandbox  *sandbox.Sandbox
 	Writable []string
 }
@@ -83,9 +84,10 @@ type Smoke struct {
 // IsolatedPolicy : le bac à sable d'une instance de contrôle (essai à
 // blanc, relecture visuelle). ~/.jarvis et les autres secrets masqués,
 // writable en écriture, le dossier du binaire en lecture (il peut être sous /tmp,
-// que le bac à sable remplace). Réseau partagé : l'instance joint MongoDB
-// et doit répondre sur son port local — limite assumée, elle reçoit aussi
-// l'URI de la base (collections *_check).
+// que le bac à sable remplace). Réseau coupé : l'instance joint sa base
+// jetable et répond par des sockets Unix du dossier du site de contrôle
+// (dans writable) ; elle ne voit ni Atlas, ni la base locale de
+// référence, ni l'extérieur (Sécu relecture-visuelle-env-hote-code-non-rel).
 func IsolatedPolicy(binary string, writable []string) sandbox.Policy {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Dir(binary)
@@ -96,7 +98,7 @@ func IsolatedPolicy(binary string, writable []string) sandbox.Policy {
 		Hide:     sandbox.DefaultHidden(home),
 		ReadOnly: []string{dir},
 		Writable: writable,
-		Network:  sandbox.Shared,
+		Network:  sandbox.None,
 	}
 }
 

@@ -555,6 +555,13 @@ Claude ont le réseau ; l'assistant (sans outil intégré) n'est pas enfermé ;
 même utilisateur, le noyau reste la frontière — un utilisateur ou une
 machine dédiés restent la vraie réponse. Sans bubblewrap (macOS, paquet
 absent), rien ne change. Recette : REC-20.
+**Complément (02/01/2027, ticket « Sécu
+relecture-visuelle-env-hote-code-non-rel »)** : la limite de l'essai à
+blanc est levée, et la relecture visuelle (qui la partageait) aussi : les
+instances de contrôle reçoivent un environnement en liste blanche (aucun
+`MONGO_*`), une base `mongod` jetable par socket Unix, et tournent sans
+réseau (`--unshare-net`, écoute `--listen-socket` relayée par l'hôte) ; la
+relecture visuelle ne tourne qu'après une relecture du code favorable.
 **Complément (01/01/2027, ticket « Sécu
 sandbox-claude-dirs-ecriture-persistance »)** : la politique des sessions
 de Claude remontait en écriture `~/.claude`, `~/.claude.json`,

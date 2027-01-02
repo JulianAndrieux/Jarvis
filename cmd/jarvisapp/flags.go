@@ -28,6 +28,7 @@ import (
 
 type httpFlags struct {
 	Addr, PublicURL, AllowedHosts string
+	ListenSocket                  string // --listen-socket : écoute sur un socket Unix
 	TailnetOnly                   bool
 	AuthConfig, CamerasURL        string
 	ModuleDir                     string
@@ -186,6 +187,7 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	h, m, db, b, d, a, tk, as, ml, mk, mo := &f.HTTP, &f.Models, &f.Mongo, &f.Backup, &f.Docs, &f.Agent, &f.Tickets, &f.Assistant, &f.Mail, &f.Markets, &f.Monitor
 
 	fs.StringVar(&h.Addr, "addr", "127.0.0.1:8090", "Adresse d'écoute HTTP")
+	fs.StringVar(&h.ListenSocket, "listen-socket", "", "Socket Unix où écouter à la place de --addr (instances de contrôle enfermées sans réseau) ; --addr reste l'adresse annoncée")
 	fs.StringVar(&m.VLMURL, "vlm-url", "", "URL de base du serveur VLM compatible OpenAI")
 	fs.StringVar(&m.VLMModel, "vlm-model", "", "Identifiant du modèle VLM servi")
 	fs.StringVar(&m.VLMVersion, "vlm-model-version", "", "Version/quantization du modèle VLM")
@@ -312,6 +314,7 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&f.Sandbox.Bwrap, "bwrap", "bwrap", "Binaire bubblewrap (paquet bubblewrap)")
 	fs.StringVar(&f.Sandbox.Hide, "sandbox-hide", "", "Chemins absolus masqués en plus dans le bac à sable (séparés par des virgules) — ~/.jarvis, ~/.ssh, ~/.claude… le sont déjà")
 	fs.StringVar(&f.Sandbox.GoCache, "sandbox-gocache", "", "Cache Go dédié au code des tickets dans le bac à sable ; vide = ~/.cache/jarvis-sandbox/go-build")
+	fs.StringVar(&f.Sandbox.Mongod, "check-mongod", "mongod", "Binaire mongod des bases jetables des instances de contrôle (essai à blanc, relecture visuelle) : jamais la vraie base ; vide = mongod du PATH")
 	fs.StringVar(&f.Log.Format, "log-format", "text", "Format du journal : text (défaut) ou json — attributs job, ticket, env, user (audit QUA-09)")
 	return f
 }

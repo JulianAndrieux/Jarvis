@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestVisualArgs_Isolated(t *testing.T) {
 		"--models-file", "/home/x/.jarvis/models.json", "--watch-dir", "/home/x/Inbox", "--out-dir", "/data",
 		"--mail-config", "/home/x/.jarvis/mail.json", "--mail-collection", "emails",
 		"--notes-collection", "notes", "--tasks-collection", "tasks", "--calendar-config", "/home/x/.jarvis/calendar.json"}
-	got := strings.Join(visualArgs(current, "127.0.0.1:9999", "jobs", "tickets"), " ")
+	got := strings.Join(visualArgs(current, testTarget, "jobs", "tickets"), " ")
 	for _, want := range []string{"127.0.0.1:9999", "--calendar-config=", "jobs_visualcheck", "tickets_visualcheck", "--models-file=", "--watch-dir=", "--out-dir=", "--agent-dev=false", "--deploy=false", "--mail-config=", "--mail-collection=emails_check", "--ticket-pickup=0", "--ticket-auto-retry=0", "--ticket-auto-push=false", "--audit-tickets=false", "--security-audit=false", "--security-audit-state=", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--assistant-preferences-collection=assistant_preferences_check", "--folders-collection=folders_check", "--projects-collection=projects_check", "--project-links-collection=project_links_check", "--notifications=false", "--notifications-collection=notifications_check", "--notification-settings-collection=notification_settings_check"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args lack %q: %s", want, got)
@@ -32,8 +33,8 @@ func TestVisualArgs_Isolated(t *testing.T) {
 func TestCheckArgs_NeverPublic(t *testing.T) {
 	current := []string{"--addr", "127.0.0.1:8090", "--public-url", "https://jarvis.tail1234.ts.net"}
 	for name, got := range map[string][]string{
-		"visual": visualArgs(current, "127.0.0.1:9999", "jobs", "tickets"),
-		"smoke":  smokeArgs(current, "127.0.0.1:9999", "jobs", "tickets"),
+		"visual": visualArgs(current, testTarget, "jobs", "tickets"),
+		"smoke":  smokeArgs(current, testTarget, "jobs", "tickets"),
 	} {
 		joined := strings.Join(got, " ")
 		if !strings.Contains(joined, "--public-url=") || strings.Contains(joined, "ts.net") {
@@ -50,7 +51,7 @@ func TestSmokeArgs_Isolated(t *testing.T) {
 	current := []string{"--addr", "127.0.0.1:8090", "--mongo-collection", "jobs", "--tickets-collection", "tickets",
 		"--models-file", "/home/x/.jarvis/models.json", "--mail-config", "/home/x/.jarvis/mail.json", "--mail-collection", "emails",
 		"--notes-collection", "notes", "--tasks-collection", "tasks", "--calendar-config", "/home/x/.jarvis/calendar.json"}
-	got := strings.Join(smokeArgs(current, "127.0.0.1:9999", "jobs", "tickets"), " ")
+	got := strings.Join(smokeArgs(current, testTarget, "jobs", "tickets"), " ")
 	for _, want := range []string{"127.0.0.1:9999", "--calendar-config=", "jobs_deploycheck", "tickets_deploycheck", "--models-file=", "--mail-config=", "--mail-collection=emails_check", "--watch-dir=", "--ticket-pickup=0", "--ticket-auto-retry=0", "--ticket-auto-push=false", "--audit-tickets=false", "--security-audit=false", "--security-audit-state=", "--notes-collection=notes_check", "--tasks-collection=tasks_check", "--markets-collection=market_watches_check", "--collect=false", "--market-data-prefix=market_check_", "--assistant=false", "--assistant-collection=assistant_check", "--assistant-schedules=false", "--assistant-schedules-collection=assistant_schedules_check", "--assistant-settings-collection=assistant_settings_check", "--assistant-preferences-collection=assistant_preferences_check", "--folders-collection=folders_check", "--projects-collection=projects_check", "--project-links-collection=project_links_check", "--notifications=false", "--notifications-collection=notifications_check", "--notification-settings-collection=notification_settings_check"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("args lack %q: %s", want, got)
@@ -69,7 +70,7 @@ func TestSmokeArgs_Isolated(t *testing.T) {
 // connexion, sinon toutes ses pages répondraient une redirection vers
 // /login et aucun déploiement ne passerait jamais.
 func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
-	for name, argsOf := range map[string]func([]string, string, string, string) []string{
+	for name, argsOf := range map[string]func([]string, checkTarget, string, string) []string{
 		"essai à blanc":      smokeArgs,
 		"relecture visuelle": visualArgs,
 	} {
@@ -83,7 +84,7 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				"--mail-config", "/Users/julian/.jarvis/mail.json",
 				"--calendar-config", "/Users/julian/.jarvis/calendar.json",
 				"--availability-file", "/Users/julian/.jarvis/availability.json",
-			}, "127.0.0.1:9999", "jobs", "tickets")
+			}, testTarget, "jobs", "tickets")
 			joined := strings.Join(got, " ")
 			for _, forbidden := range []string{
 				"/Users/julian/.jarvis/availability.json",
@@ -113,5 +114,31 @@ func TestCheckIsolation_NeTouchePasAuReel(t *testing.T) {
 				t.Errorf("le journal réel est visé :\n%s", joined)
 			}
 		})
+	}
+}
+
+// Sécu relecture-visuelle-env-hote-code-non-rel : les collections *_check
+// ne cloisonnent rien (le code du ticket peut les ignorer). Une instance
+// de contrôle ne reçoit que l'URI de sa base jetable : jamais celle
+// d'Atlas ni celle de la base locale, même passées en option ; elle
+// écoute sur le socket de son site et annonce l'adresse du relais.
+func TestCheckIsolation_ScratchDatabaseOnly(t *testing.T) {
+	current := []string{"--mongo-uri", "mongodb+srv://u:s3cr3t@atlas/", "--mongo-local-uri=mongodb://127.0.0.1:27017/?replicaSet=rs0", "--addr", "127.0.0.1:8090"}
+	for name, argsOf := range map[string]func([]string, checkTarget, string, string) []string{
+		"essai à blanc":      smokeArgs,
+		"relecture visuelle": visualArgs,
+	} {
+		got := argsOf(current, testTarget, "jobs", "tickets")
+		joined := strings.Join(got, " ")
+		for _, bad := range []string{"s3cr3t", "27017", "replicaSet", "8090"} {
+			if strings.Contains(joined, bad) {
+				t.Errorf("%s : %q transmis : %s", name, bad, joined)
+			}
+		}
+		for _, want := range []string{"--mongo-uri=" + testTarget.MongoURI, "--mongo-local-uri=", "--listen-socket=" + testTarget.Socket, "--addr=" + testTarget.Addr} {
+			if !slices.Contains(got, want) {
+				t.Errorf("%s : %q absent : %s", name, want, joined)
+			}
+		}
 	}
 }

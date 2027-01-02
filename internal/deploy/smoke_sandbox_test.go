@@ -12,7 +12,7 @@ import (
 )
 
 // SEC-17 : l'essai à blanc lance la nouvelle version dans le bac à sable —
-// réseau partagé (MongoDB, le port de l'essai), ~/.jarvis masqué, le
+// sans réseau, ~/.jarvis masqué, le
 // dossier du binaire en lecture.
 func TestSmoke_RunsInsideSandbox(t *testing.T) {
 	addr, err := FreeAddr()
@@ -31,8 +31,10 @@ func TestSmoke_RunsInsideSandbox(t *testing.T) {
 		t.Fatalf("appels du bac à sable = %d", len(calls))
 	}
 	a := calls[0]
-	if sandboxtest.Has(a, "--unshare-net") {
-		t.Errorf("réseau coupé : l'essai ne joindrait ni MongoDB ni son port : %q", a)
+	// Sécu relecture-visuelle-env-hote-code-non-rel : réseau coupé ;
+	// l'instance joint sa base jetable et répond par des sockets Unix.
+	if !sandboxtest.Has(a, "--unshare-net") {
+		t.Errorf("réseau partagé : le code non relu joindrait la base de référence : %q", a)
 	}
 	if !sandboxtest.Has(a, "--ro-bind", filepath.Dir(bin), filepath.Dir(bin)) {
 		t.Errorf("dossier du binaire non monté : %q", a)
@@ -45,7 +47,7 @@ func TestSmoke_RunsInsideSandbox(t *testing.T) {
 
 func TestIsolatedPolicy(t *testing.T) {
 	p := IsolatedPolicy("/opt/jarvis/bin/jarvisapp", []string{"/c"})
-	if p.Network != sandbox.Shared || len(p.ReadOnly) != 1 || p.ReadOnly[0] != "/opt/jarvis/bin" ||
+	if p.Network != sandbox.None || len(p.ReadOnly) != 1 || p.ReadOnly[0] != "/opt/jarvis/bin" ||
 		len(p.Writable) != 1 || p.Writable[0] != "/c" || len(p.Hide) == 0 {
 		t.Fatalf("politique = %+v", p)
 	}

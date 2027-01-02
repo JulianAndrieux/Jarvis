@@ -1663,34 +1663,48 @@ func newID() (string, error) {
 // en un seul verdict : accepté si toutes acceptent ; remarques, captures et
 // résumés réunis. Une relecture impossible est notée dans le résumé sans
 // peser sur le verdict (renvoyer le développeur n'y changerait rien).
+//
+// Dès qu'une relecture refuse ou échoue, les suivantes ne tournent pas :
+// la relecture visuelle lance le binaire du ticket, et du code que la
+// relecture du code n'a pas validé n'est jamais exécuté (Sécu
+// relecture-visuelle-env-hote-code-non-rel).
 type MultiReviewer []Reviewer
 
 func (mr MultiReviewer) Review(ctx context.Context, req ReviewRequest, onStep func(AgentStep)) (ReviewResult, error) {
 	out := ReviewResult{Approved: true}
 	var summaries []string
-	for _, r := range mr {
+	for i, r := range mr {
 		res, err := r.Review(ctx, req, onStep)
 		if _, ok := usagelimit.As(err); ok {
 			// La limite d'usage met le ticket en pause : ne pas l'avaler.
 			return ReviewResult{}, err
 		}
-		if err != nil {
+		if err == nil {
+			out.merge(res, &summaries)
+		} else {
 			summaries = append(summaries, "Relecture impossible : "+err.Error())
-			continue
 		}
-		out.Approved = out.Approved && res.Approved
-		out.Issues = append(out.Issues, res.Issues...)
-		out.Captures = append(out.Captures, res.Captures...)
-		out.DiffClipped = out.DiffClipped || res.DiffClipped
-		for _, u := range res.Unseen {
-			if !slices.Contains(out.Unseen, u) {
-				out.Unseen = append(out.Unseen, u)
-			}
-		}
-		if s := strings.TrimSpace(res.Summary); s != "" {
-			summaries = append(summaries, s)
+		if (err != nil || !res.Approved) && i < len(mr)-1 {
+			summaries = append(summaries, "Relectures suivantes non lancées (la relecture précédente n'a pas validé le diff).")
+			break
 		}
 	}
 	out.Summary = strings.Join(summaries, " ")
 	return out, nil
+}
+
+// merge ajoute res au verdict réuni de MultiReviewer.
+func (out *ReviewResult) merge(res ReviewResult, summaries *[]string) {
+	out.Approved = out.Approved && res.Approved
+	out.Issues = append(out.Issues, res.Issues...)
+	out.Captures = append(out.Captures, res.Captures...)
+	out.DiffClipped = out.DiffClipped || res.DiffClipped
+	for _, u := range res.Unseen {
+		if !slices.Contains(out.Unseen, u) {
+			out.Unseen = append(out.Unseen, u)
+		}
+	}
+	if s := strings.TrimSpace(res.Summary); s != "" {
+		*summaries = append(*summaries, s)
+	}
 }

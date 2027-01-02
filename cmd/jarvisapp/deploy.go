@@ -62,24 +62,36 @@ func settleDeployment(ctx context.Context, markerPath string, tm *tickets.Manage
 // le processus courant, mais port libre, collections jetables, ni dossier
 // surveillé, ni copie locale, ni marqueur de déploiement, ni gestion des
 // modèles.
-// Avec un bac à sable (SEC-17), la nouvelle version y est enfermée.
+// Avec un bac à sable (SEC-17), la nouvelle version y est enfermée sans
+// réseau ; dans tous les cas, elle n'a que son site de contrôle (base
+// jetable, environnement sans secret — Sécu
+// relecture-visuelle-env-hote-code-non-rel).
 func smokeTest(jobsCollection, ticketsCollection string, sb sandboxSetup) func(ctx context.Context, binary string) (string, error) {
 	return func(ctx context.Context, binary string) (string, error) {
-		addr, err := deploy.FreeAddr()
+		site, err := startCheckSite(ctx, sb.Mongod)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("essai à blanc : %w", err)
 		}
-		args := smokeArgs(os.Args[1:], addr, jobsCollection, ticketsCollection)
-		s := deploy.Smoke{Args: args, Env: sb.checkEnv(), Addr: addr, Paths: []string{"/", "/documents", "/tickets", "/admin/architecture"},
-			Sandbox: sb.SB, Writable: sb.writable()}
-		return s.Run(ctx, binary)
+		defer site.Stop()
+		return newSmoke(sb, site, jobsCollection, ticketsCollection).Run(ctx, binary)
+	}
+}
+
+// newSmoke : l'essai à blanc sur le site de contrôle site.
+func newSmoke(sb sandboxSetup, site *checkSite, jobsCollection, ticketsCollection string) deploy.Smoke {
+	return deploy.Smoke{
+		Args:     smokeArgs(os.Args[1:], site.target(), jobsCollection, ticketsCollection),
+		Env:      sb.checkEnv(),
+		Addr:     site.Addr,
+		Paths:    []string{"/", "/documents", "/tickets", "/admin/architecture"},
+		Sandbox:  sb.SB,
+		Writable: sb.writable(site.Dir),
 	}
 }
 
 // smokeArgs : les options de l'essai à blanc.
-func smokeArgs(current []string, addr, jobsCollection, ticketsCollection string) []string {
-	return deploy.OverrideFlags(current, withCheckIsolation(map[string]string{
-		"addr":               addr,
+func smokeArgs(current []string, site checkTarget, jobsCollection, ticketsCollection string) []string {
+	return deploy.OverrideFlags(current, withCheckIsolation(site, map[string]string{
 		"mongo-collection":   jobsCollection + "_deploycheck",
 		"tickets-collection": ticketsCollection + "_deploycheck",
 		"watch-dir":          "",

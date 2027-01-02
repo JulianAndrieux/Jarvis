@@ -88,6 +88,8 @@
     	Applique les modifications en attente dès qu'elles sont enregistrées (les conflits restent sur l'onglet Changements) ; faux = commit manuel (default true)
   -changeset-collection string
     	Collection MongoDB des modifications en attente de commit (onglet Changements) ; vide = écritures directes, sans changeset (default "changeset")
+  -check-mongod string
+    	Binaire mongod des bases jetables des instances de contrôle (essai à blanc, relecture visuelle) : jamais la vraie base ; vide = mongod du PATH (default "mongod")
   -chrome-path string
     	Chrome, pour les captures de la relecture visuelle (default "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
   -claude-bin string
@@ -122,6 +124,8 @@
     	API DOC de GDELT ; vide : GDELT non interrogé (default "https://api.gdeltproject.org/api/v2/doc/doc")
   -index-concurrency int
     	Imports « stocker et indexer » traités simultanément (conversion + texte natif, CPU seulement, sans modèle ; 1 ou 2) (default 1)
+  -listen-socket string
+    	Socket Unix où écouter à la place de --addr (instances de contrôle enfermées sans réseau) ; --addr reste l'adresse annoncée
   -llm-concurrency int
     	Nombre de pages traitées en parallèle pour l'extraction LLM, par document ; 1 (défaut) = séquentiel. Un contenu dense (page transcrite par le VLM) peut faire échouer le serveur llama.cpp ("Context size has been exceeded") au-delà de 1 en parallèle sur ce type de matériel, cf. CLAUDE.md — ne pas augmenter sans avoir revalidé sur le serveur cible (default 1)
   -llm-model string

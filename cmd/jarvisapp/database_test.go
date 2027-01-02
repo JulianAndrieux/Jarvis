@@ -160,11 +160,11 @@ func TestParseClockFlag(t *testing.T) {
 // Une instance de contrôle ne réplique ni ne sauvegarde jamais, et ne
 // touche pas au vrai marqueur de repli.
 func TestCheckIsolation_DisablesSyncAndBackup(t *testing.T) {
-	for name, argsOf := range map[string]func([]string, string, string, string) []string{
+	for name, argsOf := range map[string]func([]string, checkTarget, string, string) []string{
 		"essai à blanc":      smokeArgs,
 		"relecture visuelle": visualArgs,
 	} {
-		got := strings.Join(argsOf([]string{"--db-fallback-marker", "/home/x/.jarvis/db-fallback.json", "--backup-upload-cmd", "rclone copyto {file} r:"}, "127.0.0.1:9999", "jobs", "tickets"), " ")
+		got := strings.Join(argsOf([]string{"--db-fallback-marker", "/home/x/.jarvis/db-fallback.json", "--backup-upload-cmd", "rclone copyto {file} r:"}, testTarget, "jobs", "tickets"), " ")
 		for _, want := range []string{"--db-sync=false", "--backup=false", "--backup-upload-cmd="} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s : options sans %q : %s", name, want, got)

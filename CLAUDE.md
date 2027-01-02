@@ -368,7 +368,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   reste immédiate (jalons 46-49).
 - Les instances de contrôle (essai à blanc du déploiement, relecture
   visuelle) coupent chaque nouvelle fonction de fond et écrivent dans des
-  collections `*_check` (test de garde pour chacune).
+  collections `*_check` (test de garde pour chacune) ; base jetable, sans
+  réseau ni secret d'environnement (jamais `MONGO_*`) ; la relecture
+  visuelle ne tourne qu'après une relecture du code favorable.
 - Un morceau inachevé se gère par une option d'activation, pas par une
   branche (une seule branche : `main`).
 - Journal : `log/slog` avec la portée dans le contexte
@@ -506,6 +508,12 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     recréé et identique octet pour octet ; remise en état garantie.
   - `IsTemplGeneratedPath` et `templCandidate` refusent `.x`, `_x`,
     `vendor`, `node_modules`, `testdata`.
+- **Ticket « Sécu relecture-visuelle-env-hote-code-non-rel — instances de contrôle sans secret, sans vraie base, sans réseau [haute] » : fait.**
+  - `MultiReviewer` s'arrête au premier refus ou échec : le binaire d'un
+    ticket n'est lancé qu'après une relecture du code favorable.
+  - Instances de contrôle : environnement `safecmd.Env` sans `MONGO_*`,
+    `mongod` jetable par socket Unix (`--check-mongod`), `--unshare-net`,
+    écoute `--listen-socket` relayée par un proxy local de l'hôte.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée

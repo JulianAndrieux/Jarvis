@@ -5650,6 +5650,59 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestChecker_FreshTempl_RestoresCandidatesOnFailure`,
     `TestTemplCandidate_RefusesSkippedDirectories` (workspace) ;
     `TestIsTemplGeneratedPath`, `TestManager_GeneratedFiles` (tickets).
+- **Ticket « Sécu relecture-visuelle-env-hote-code-non-rel — les instances de contrôle n'ont ni secret, ni vraie base, ni réseau [haute] » : fait.**
+  - **Faille** : la relecture visuelle (tickets du modèle local, gabarit
+    `.templ` touché) compilait et lançait la version du ticket avec tout
+    `os.Environ()` du processus en service (`MONGO_URI` d'Atlas avec son
+    mot de passe, `MONGO_LOCAL_URI`…) et le réseau partagé, même quand la
+    relecture du code avait refusé le diff. Les collections `*_visualcheck`
+    ne cloisonnaient rien : le code du ticket pouvait lire `MONGO_URI`,
+    vider toutes les collections de tous les environnements et les envoyer
+    dehors. L'essai à blanc avait le même défaut (limite assumée de SEC-17).
+    Même sans l'URI, le mongod local de référence (sans authentification,
+    `127.0.0.1:27017`) restait joignable.
+  - **Correctif** :
+    1. `MultiReviewer` s'arrête au premier refus ou échec : la relecture
+       visuelle ne tourne qu'après une relecture du code favorable (verdict
+       inchangé ; « Relectures suivantes non lancées » dans le résumé) ;
+    2. environnement en liste blanche (`checkEnv` : `safecmd.Env` + variables
+       Go, `GOCACHE` dédié), aucun `MONGO_*` ni secret ;
+    3. site de contrôle par instance (`checksite.go`) : un `mongod` jetable
+       lancé par Jarvis (`--check-mongod`, défaut `mongod` du PATH ; données
+       dans un dossier temporaire hors de portée de l'instance), joint par un
+       socket Unix ; options `--mongo-uri=<base jetable>`,
+       `--mongo-local-uri=` (Atlas seul = la base jetable), toute vraie URI
+       passée en option écrasée ;
+    4. sans réseau : `deploy.IsolatedPolicy` passe à `sandbox.None`
+       (`--unshare-net`). L'instance écoute sur `--listen-socket` (nouvelle
+       option, socket 0600 dans le dossier 0700 du site, seul dossier
+       inscriptible avec le cache Go ; une connexion par ce socket compte
+       comme le bouclage pour le filtre Tailscale). Un relais HTTP de l'hôte
+       sur un port libre de `127.0.0.1` y mène (Chrome, sondes) ; `--addr`
+       annonce ce port (en-tête Host accepté). Instance pas encore prête : le
+       relais coupe la connexion (l'essai réessaie) au lieu d'un 502.
+  - **Limites** : sans bac à sable (`--sandbox=off`, ou auto sans bwrap), les
+    points 1 à 3 s'appliquent mais le réseau reste partagé : du code accepté
+    par la relecture peut encore joindre le mongod local sans
+    authentification (journalisé : « relecture visuelle sans bac à sable »).
+    Installer bubblewrap ferme ce reste. Un mongod par instance (≈ 1 à 3 s,
+    cache WiredTiger 0,25 Go).
+  - **Transition** : la version « avant » de la relecture visuelle est le
+    binaire en service ; tant que ce ticket n'est pas déployé, il ne connaît
+    pas `--listen-socket` et la relecture visuelle est notée « Relecture
+    impossible » (sans peser sur le verdict). L'essai à blanc de ce ticket-ci
+    est fait par l'ancien code ; les suivants par le nouveau.
+  - Tests : `TestMultiReviewer_StopsAtFirstRefusal`,
+    `TestMultiReviewer_StopsAfterFailure` (tickets) ; `TestIsolatedPolicy`,
+    `TestSmoke_RunsInsideSandbox` (deploy) ; `TestCheckEnv_NoSecrets` (la
+    faille elle-même), `TestIsolatedCommand_EnvWithoutMongo`,
+    `TestNewSmoke_NoMongoEnvAndNoNetwork`,
+    `TestIsolatedCommand_NoNetworkAndSiteWritable`,
+    `TestCheckIsolation_ScratchDatabaseOnly`, `TestListenHTTP_*`,
+    `TestStartScratchMongo_*` (`_Real` avec un vrai mongod),
+    `TestServeSocketProxy*`, `TestStartCheckSite*`,
+    `TestSmokeTest_Integration` (binaire compilé, vrai mongod, pages en 200 ;
+    ignoré en `-short` ou sans mongod) (cmd/jarvisapp).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

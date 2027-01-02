@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,11 +17,11 @@ import (
 // service sont lancées côte à côte, isolées, le temps des captures.
 
 // visualArgs : les options d'une version lancée pour une capture — celles
-// du processus courant, mais port libre, collections jetables, et rien qui
-// agisse (modèles, dossier surveillé, copie locale, tickets).
-func visualArgs(current []string, addr, jobsCollection, ticketsCollection string) []string {
-	return deploy.OverrideFlags(current, withCheckIsolation(map[string]string{
-		"addr":               addr,
+// du processus courant, mais le site de contrôle (socket, relais, base
+// jetable), collections jetables, et rien qui agisse (modèles, dossier
+// surveillé, copie locale, tickets).
+func visualArgs(current []string, site checkTarget, jobsCollection, ticketsCollection string) []string {
+	return deploy.OverrideFlags(current, withCheckIsolation(site, map[string]string{
 		"mongo-collection":   jobsCollection + "_visualcheck",
 		"tickets-collection": ticketsCollection + "_visualcheck",
 		"models-file":        "",
@@ -46,7 +47,18 @@ func visualArgs(current []string, addr, jobsCollection, ticketsCollection string
 // configurée, une instance de contrôle renverrait chacune de ses pages
 // vers /login, et l'essai à blanc du déploiement échouerait
 // systématiquement — plus aucun ticket ne pourrait être déployé.
-func withCheckIsolation(overrides map[string]string) map[string]string {
+//
+// Surtout, elle n'a que la base jetable de son site (Sécu
+// relecture-visuelle-env-hote-code-non-rel) : --mongo-uri la désigne,
+// --mongo-local-uri est vidé (Atlas seul, qui est alors la base jetable ;
+// MONGO_LOCAL_URI n'est pas dans son environnement), et elle écoute sur le
+// socket du site, --addr annonçant le relais de l'hôte. Les collections
+// *_check ne suffisent pas : le code du ticket peut ignorer ses options.
+func withCheckIsolation(site checkTarget, overrides map[string]string) map[string]string {
+	overrides["addr"] = site.Addr
+	overrides["listen-socket"] = site.Socket
+	overrides["mongo-uri"] = site.MongoURI
+	overrides["mongo-local-uri"] = ""
 	// Jamais de push vers GitHub depuis une instance de contrôle.
 	overrides["ticket-auto-push"] = "false"
 	// Bac à sable (SEC-17) : l'instance de contrôle y tourne déjà ; elle
@@ -111,10 +123,9 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 	overrides["accounts-prefix"] = "accounts_check_"
 	overrides["changes-collection"] = "changes_check"
 	overrides["changeset-collection"] = "changeset_check"
-	// Base locale (jalon 57) : une instance de contrôle utilise la base
-	// locale si elle répond, mais ne réplique jamais vers Atlas, ne
-	// sauvegarde jamais, n'envoie rien et ne touche pas au vrai marqueur de
-	// repli.
+	// Base (jalon 57) : une instance de contrôle utilise la base jetable de
+	// son site ; elle ne réplique jamais, ne sauvegarde jamais, n'envoie
+	// rien et ne touche pas au vrai marqueur de repli.
 	overrides["db-sync"] = "false"
 	overrides["backup"] = "false"
 	overrides["backup-upload-cmd"] = ""
@@ -123,33 +134,41 @@ func withCheckIsolation(overrides map[string]string) map[string]string {
 }
 
 // launchIsolated démarre binary pour des captures et attend qu'il réponde.
-// Avec un bac à sable (SEC-17), la version est enfermée (isolatedCommand).
+// Avec un bac à sable (SEC-17), la version est enfermée sans réseau
+// (isolatedCommand) ; dans tous les cas, elle n'a que son site de contrôle
+// (base jetable, environnement sans secret) et se joint par le relais.
 func launchIsolated(jobsCollection, ticketsCollection string, sb sandboxSetup) func(ctx context.Context, binary string) (string, func(), error) {
 	return func(ctx context.Context, binary string) (string, func(), error) {
-		addr, err := deploy.FreeAddr()
+		if sb.SB == nil {
+			slog.Warn("jarvisapp: relecture visuelle sans bac à sable : réseau partagé avec l'hôte")
+		}
+		site, err := startCheckSite(ctx, sb.Mongod)
 		if err != nil {
 			return "", nil, err
 		}
-		cmd, err := isolatedCommand(sb, binary, visualArgs(os.Args[1:], addr, jobsCollection, ticketsCollection))
+		cmd, err := isolatedCommand(sb, binary, visualArgs(os.Args[1:], site.target(), jobsCollection, ticketsCollection), site.Dir)
 		if err != nil {
+			site.Stop()
 			return "", nil, err
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := cmd.Start(); err != nil {
+			site.Stop()
 			return "", nil, err
 		}
+		done := make(chan struct{})
+		go func() { cmd.Wait(); close(done) }()
 		stop := func() {
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			done := make(chan struct{})
-			go func() { cmd.Wait(); close(done) }()
 			select {
 			case <-done:
 			case <-time.After(10 * time.Second):
 				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 				<-done
 			}
+			site.Stop()
 		}
-		base := "http://" + addr
+		base := "http://" + site.Addr
 		deadline := time.Now().Add(90 * time.Second)
 		for {
 			if resp, err := http.Get(base + "/"); err == nil {
@@ -157,6 +176,12 @@ func launchIsolated(jobsCollection, ticketsCollection string, sb sandboxSetup) f
 				if resp.StatusCode == http.StatusOK {
 					return base, stop, nil
 				}
+			}
+			select {
+			case <-done:
+				stop()
+				return "", nil, fmt.Errorf("la version %s s'est arrêtée au démarrage", filepath.Base(binary))
+			default:
 			}
 			if time.Now().After(deadline) || ctx.Err() != nil {
 				stop()

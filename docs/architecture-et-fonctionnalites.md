@@ -77,7 +77,12 @@ des **exceptions décidées explicitement** par l'utilisateur (CLAUDE.md,
 
 Les instances de contrôle (essai à blanc d'un déploiement, relecture
 visuelle) coupent toutes ces sorties et écrivent dans des collections
-jetables.
+jetables. Elles n'ont ni secret d'environnement (liste blanche, aucun
+`MONGO_*`), ni vraie base (un `mongod` jetable par instance, joint par un
+socket Unix, `--check-mongod`), ni réseau dans le bac à sable (elles
+écoutent sur `--listen-socket`, un relais local de l'hôte y mène) ; la
+relecture visuelle ne tourne qu'après une relecture du code favorable
+(« Sécu relecture-visuelle-env-hote-code-non-rel »).
 
 ## Binaires
 
