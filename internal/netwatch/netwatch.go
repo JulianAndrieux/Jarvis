@@ -46,6 +46,9 @@ type Snapshot struct {
 	SSH      bool   // serveur SSH de Tailscale
 	ExitNode string // point de sortie utilisé par cette machine
 	Health   []string
+
+	Console    *Console // nil : pas de clé, ou pas encore lue
+	ConsoleErr string   // la console ne se lit plus
 }
 
 // Prober lit l'état du réseau. Une lecture partielle est une erreur : la
@@ -125,8 +128,30 @@ func Evaluate(s Snapshot, loginEnabled bool, now time.Time) []Finding {
 			add("exit:"+d.ID, Info, d.Name+" est un point de sortie", "Tes autres appareils peuvent faire passer leur trafic Internet par lui.", "")
 		}
 	}
-	if s.Running && !s.Lock {
-		add("lock", Warning, "Le verrouillage du réseau est désactivé", "Tailnet Lock exige la signature d'un de tes appareils avant d'en accepter un nouveau.", "Console Tailscale › Device management › « Tailnet Lock ». Garde bien les codes de secours.")
+	// Approbation ou verrouillage : l'un des deux suffit.
+	if s.Running && !s.Lock && (s.Console == nil || !s.Console.Approval) {
+		add("lock", Warning, "Un nouvel appareil entre sans ton accord", "Toute personne connectée à ton compte peut ajouter un appareil.", "Console Tailscale › Device management › « Device approval ». Plus strict : « Tailnet Lock », dont il faut garder les codes de secours.")
+	}
+	if c := s.Console; c != nil {
+		if c.OpenAll {
+			add("policy-open", Warning, "Tous tes appareils ont accès à tout", "Les règles d'accès ne limitent rien : un appareil compromis atteint tous les autres, et les réseaux qu'ils ouvrent.", "Limite chaque appareil à ce dont il a besoin dans Access controls.")
+		}
+		for _, n := range c.Waiting {
+			add("waiting:"+n, Warning, n+" attend ton accord pour entrer", "", "Accepte-le ou retire-le dans la console Tailscale.")
+		}
+		for _, n := range c.Outdated {
+			add("outdated:"+n, Info, "Tailscale est à mettre à jour sur "+n, "", "")
+		}
+		for _, p := range c.Pending {
+			if p.Route == "" {
+				add("pending-exit:"+p.Device, Info, p.Device+" propose de servir de point de sortie", "Tu ne l'as pas accepté : il ne sert à rien pour l'instant.", "Si ce n'est pas voulu, coupe l'option sur cet appareil.")
+			} else {
+				add("pending-route:"+p.Device+":"+p.Route, Info, p.Device+" propose d'ouvrir un réseau", p.Route+", pas accepté pour l'instant.", "")
+			}
+		}
+	}
+	if s.ConsoleErr != "" {
+		add("console", Warning, "Jarvis ne lit plus la console Tailscale", s.ConsoleErr+".", "Vérifie la clé en lecture seule de Jarvis dans Trust credentials.")
 	}
 	if !s.AutoUp {
 		add("updates", Warning, "Tailscale ne se met pas à jour tout seul sur ce PC", "", "Lance sur le PC : tailscale set --auto-update")
@@ -159,4 +184,8 @@ func deviceAlert(d Device) Alert {
 
 func findingAlert(f Finding) Alert {
 	return Alert{Title: f.Title, Body: strings.TrimSpace(f.Detail + " " + f.Fix)}
+}
+
+func eventAlert(e Event) Alert {
+	return Alert{Title: "Changement dans Tailscale", Body: e.What + ", par " + e.Who + " le " + e.At.Local().Format("02/01 à 15:04") + ". Si ce n'est pas toi, change le mot de passe de ton compte."}
 }

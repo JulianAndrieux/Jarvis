@@ -40,6 +40,7 @@ type httpFlags struct {
 // dans Admin > Fonctionnalités).
 type networkFlags struct {
 	Bin, State string
+	API        string // clé en lecture seule de la console
 	Interval   time.Duration
 }
 
@@ -240,7 +241,8 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&db.ProjectLinks, "project-links-collection", "project_links", "Collection MongoDB des éléments rattachés aux projets")
 	fs.StringVar(&db.Markets, "markets-collection", "market_watches", "Collection MongoDB des marchés Polymarket suivis (onglet Marchés)")
 	fs.StringVar(&f.Network.Bin, "tailscale-bin", "", "Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)")
-	fs.StringVar(&f.Network.State, "network-state", defaultNetworkState(), "Appareils et constats déjà signalés — fichier local 0600 ; vide = en mémoire")
+	fs.StringVar(&f.Network.State, "network-state", jarvisFile("network-watch.json"), "Appareils et constats déjà signalés — fichier local 0600 ; vide = en mémoire")
+	fs.StringVar(&f.Network.API, "tailscale-api", jarvisFile("tailscale.json"), "Clé en lecture seule de la console Tailscale (JSON client_id, client_secret) : règles d'accès et journal ; fichier absent ou vide = client local seulement, rien ne part")
 	fs.DurationVar(&f.Network.Interval, "network-interval", netwatch.DefaultInterval, "Intervalle des lectures du réseau Tailscale")
 	fs.BoolVar(&h.TailnetOnly, "tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
 	fs.StringVar(&h.CamerasURL, "cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")

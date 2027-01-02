@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +77,7 @@ func TestNetwork_OffByDefault(t *testing.T) {
 func TestNetwork_Page(t *testing.T) {
 	s := newNetworkServer(t)
 	body := getFrom(s, "/network", tailnetPeer).Body.String()
-	for _, want := range []string{`href="/network" class="active"`, "iphone", "nouveau", "192.168.1.0/24", "points à corriger", "s&#39;ouvre sans connexion", "Le verrouillage du réseau est désactivé"} {
+	for _, want := range []string{`href="/network" class="active"`, "iphone", "nouveau", "192.168.1.0/24", "points à corriger", "s&#39;ouvre sans connexion", "entre sans ton accord", "ne voit pas d'ici les règles"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("%q absent", want)
 		}
@@ -123,5 +125,33 @@ func TestNetworkNotifier_OwnerOnlySecurity(t *testing.T) {
 	evs, err := st.For(tenancy.LocalScope()).Recent(context.Background(), 5)
 	if err != nil || len(evs) != 1 || !evs[0].OwnerOnly || evs[0].Kind.Category() != notify.CatSecurity || evs[0].Link != "/network" {
 		t.Errorf("%+v %v", evs, err)
+	}
+}
+
+func TestNetwork_PageWithConsole(t *testing.T) {
+	s := newNetworkServer(t)
+	s.Network.Prober.(*stubNetwork).snap.Console = &netwatch.Console{OpenAll: true, At: time.Now(),
+		Events: []netwatch.Event{{ID: "1", At: time.Now(), Who: "moi", What: "réglage <b>"}}}
+	s.Network.Check(context.Background())
+	body := getFrom(s, "/network", tailnetPeer).Body.String()
+	for _, want := range []string{"Tous tes appareils ont accès à tout", "Changements des 14 derniers jours", "réglage &lt;b&gt;", "Console lue le"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q absent", want)
+		}
+	}
+}
+
+// Une clé illisible se voit : pas de retour silencieux au client seul.
+func TestWireNetwork_ConsoleKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.json")
+	srv := &Server{Features: openFeatures("")}
+	if _, ok := wireNetwork(srv, networkFlags{API: path}, nil, false).Prober.(netwatch.CLI); !ok {
+		t.Error("sans clé : la console ne doit pas être lue")
+	}
+	for _, body := range []string{"{", `{"client_id":"a","client_secret":"b"}`} {
+		os.WriteFile(path, []byte(body), 0o600)
+		if _, ok := wireNetwork(srv, networkFlags{API: path}, nil, false).Prober.(*netwatch.WithConsole); !ok {
+			t.Errorf("clé %q ignorée en silence", body)
+		}
 	}
 }

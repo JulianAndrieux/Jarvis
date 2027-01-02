@@ -16,6 +16,8 @@ templ NetworkPage(s netwatch.Status) {
 			html .card.net-find.net-warning { border-left-color: var(--warn); }
 			.net-find p { margin: .35rem 0 0; }
 			.net-head { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
+			.net-events { margin: 0; padding-left: 1.1rem; }
+			.net-events li { overflow-wrap: anywhere; }
 			.net-table { overflow-x: auto; }
 			.net-table table { width: 100%; }
 			.net-table th, .net-table td { white-space: nowrap; }
@@ -79,9 +81,24 @@ templ NetworkPage(s netwatch.Status) {
 					</table>
 				</div>
 			}
+			if c := s.Snapshot.Console; c != nil && len(c.Events) > 0 {
+				<div class="card">
+					<h3>Changements des 14 derniers jours</h3>
+					<ul class="net-events">
+						for _, e := range c.Events {
+							<li><span class="muted">{ netWhen(e.At) }</span> { e.What } <span class="muted">({ e.Who })</span></li>
+						}
+					</ul>
+				</div>
+			}
 			<p class="muted">
 				Dernière vérification : { netWhen(s.CheckedAt) }. Jarvis lit Tailscale et te prévient ; il ne change jamais rien.
-				Il ne voit pas d'ici les règles d'accès, ni ce que tes autres appareils publient.
+				if c := s.Snapshot.Console; c != nil {
+					Console lue le { netWhen(c.At) }.
+				} else {
+					Il ne voit pas d'ici les règles d'accès ni le journal des changements.
+				}
+				Il ne voit pas ce que tes autres appareils publient.
 				<a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Console Tailscale</a>
 			</p>
 		</div>

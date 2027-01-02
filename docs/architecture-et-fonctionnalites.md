@@ -74,6 +74,7 @@ des **exceptions décidées explicitement** par l'utilisateur (CLAUDE.md,
 | 10 | archive de toute la base | service cloud choisi | `--backup-upload-cmd` vide |
 | 11 | pages vers les appareils du tailnet | Tailscale Serve | `--public-url` vide |
 | 12 | rien (GET des agendas ICS configurés) | serveur de l'agenda (Google…) | `--calendar-config ""` |
+| 13 | clé en lecture seule (GET des appareils, règles et journal) | API Tailscale | `tailscale.json` absent, ou option « Onglet Réseau » éteinte |
 
 Les instances de contrôle (essai à blanc d'un déploiement, relecture
 visuelle) coupent toutes ces sorties et écrivent dans des collections
@@ -479,7 +480,7 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 | Tickets | `--ticket-default-agent`, `--ticket-autopilot`, `--ticket-pickup`, `--ticket-auto-retry`, `--ticket-auto-push`, `--agent-dev`, `--agent-review`, `--visual-review`, `--deploy`, `--claude-bin`, `--claude-timeout` |
 | Marchés | `--polymarket`, `--collect`, `--news-feeds`, `--gdelt-url`, `--collect-tags` |
 | Sauvegarde | `--backup`, `--backup-time`, `--backup-keep`, `--backup-upload-cmd` |
-| Réseau Tailscale | option « Onglet Réseau » (Admin > Fonctionnalités), `--network-interval`, `--network-state`, `--tailscale-bin` |
+| Réseau Tailscale | option « Onglet Réseau » (Admin > Fonctionnalités), `--network-interval`, `--network-state`, `--tailscale-bin`, `--tailscale-api` |
 | Caméras | `--cameras-url` |
 | Supervision | `--monitor`, `--monitor-interval`, `--availability-file`, `--atlas-quota-mb`, `--nvidia-smi` |
 
