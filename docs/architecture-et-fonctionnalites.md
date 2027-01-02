@@ -52,7 +52,13 @@ Principes, communs à tout le code :
 - **Primitives** : bibliothèque standard autant que possible (IMAP, MIME,
   MCP, SVG, coloration écrits à la main) ; dépendances : `chi`, `templ`,
   driver MongoDB, `golang.org/x/tools`.
-- **Une seule branche `main`** ; le code inachevé est derrière une option.
+- **Une seule branche `main`** ; toute nouveauté est derrière une option
+  éteinte, essayée sur la machine de test, puis allumée en prod :
+
+```
+ ticket / commit ─▶ main (option éteinte) ─┬─▶ machine de test : allumée, essayée par Claude
+                                           └─▶ prod : éteinte ─── si le test est bon ──▶ allumée
+```
 
 ## Contraintes et flux de données sortants
 
@@ -454,6 +460,15 @@ pause Claude.
 - **Sauvegardes** : `mongodump --archive --gzip`, 14 gardées, rattrapées au
   démarrage, envoi par `--backup-upload-cmd` sans shell.
 
+### Instance de test
+
+Un portable dédié du tailnet fait tourner le même `main`, avec sa base
+(`jarvis_test`), ses modèles et des documents fictifs ; ni Atlas, ni boîte
+mail, ni GitHub, ni tickets. `scripts/test_deploy.sh` l'y met à jour. Le
+schéma d'Admin > Architecture montre si elle répond, sa version, et les
+fonctionnalités allumées sur l'instance affichée. Détail :
+`docs/instance-de-test.md`.
+
 ## Configuration
 
 Fichiers sous `~/.jarvis` :
@@ -466,6 +481,8 @@ Fichiers sous `~/.jarvis` :
 | `secret.key` | clé de chiffrement des identifiants |
 | `mail.json` | boîte mail (mot de passe chiffré) |
 | `deploy.json`, `db-fallback.json` | marqueurs |
+| `features.json` | nouveautés allumées sur cette machine |
+| `test-instance.json` | machine de test montrée sur la page Architecture (écrit par `scripts/test_deploy.sh`) |
 | `availability.json` | journal des sessions de Jarvis (démarrage, dernier signe de vie), pour la disponibilité ; local, jamais répliqué (0600) |
 | `logs/`, `backups/`, `worktrees/`, `signing/` | journaux, sauvegardes, copies de travail des tickets, identité de signature |
 

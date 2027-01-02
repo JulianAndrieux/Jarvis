@@ -142,3 +142,20 @@ func TestEdgePath_VerticalBetweenRowsWithSpreadArrivals(t *testing.T) {
 		t.Errorf("same-row edge should leave from the side: (%d,%d)", lx1, ly1)
 	}
 }
+
+// Vu sur la machine de test : les textes longs sortaient du cadre et le
+// titre passait sous la pastille d'état.
+func TestRenderSVG_LongTextsStayInTheBox(t *testing.T) {
+	long := strings.Repeat("m", 60)
+	svg := RenderSVG(Diagram{Nodes: []Node{{ID: "a", Title: long, Role: long, Status: Status{Health: Up, Detail: long}}}})
+	// Largeur moyenne d'un caractère, relevée dans Chrome (police à chasse
+	// fixe pour le détail) ; le titre s'arrête avant la pastille.
+	for class, c := range map[string]struct{ width, room float64 }{"title": {8.3, nodeW - 12 - 24}, "detail": {6.7, nodeW - 24}} {
+		_, rest, _ := strings.Cut(svg, `<text class="`+class+`"`)
+		_, rest, _ = strings.Cut(rest, ">")
+		text, _, _ := strings.Cut(rest, "<")
+		if w := float64(len([]rune(text))) * c.width; w > c.room {
+			t.Errorf("%s : %d caractères, environ %.0f pour %.0f disponibles", class, len([]rune(text)), w, c.room)
+		}
+	}
+}

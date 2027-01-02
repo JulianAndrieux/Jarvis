@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -102,6 +103,10 @@ type InfraConfig struct {
 	// DBLocal : la base locale sert, Atlas en réplique (jalon 57) ;
 	// DBFallback : base locale injoignable, Atlas sert en repli.
 	DBLocal, DBFallback bool
+	// DBOnThisMachine : MONGO_URI désigne la machine elle-même (test).
+	DBOnThisMachine bool
+	// TestInstanceFile : la machine de test (test_instance.go).
+	TestInstanceFile string
 }
 
 // buildInfra décrit l'infrastructure réelle : composants, rôle, sonde et
@@ -112,7 +117,7 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 	nodes := []projectinfo.Node{
 		{ID: "browser", Title: "Navigateur", Role: "interface web (HTMX)", Col: 0, Row: 0},
 		{ID: "watch", Title: "Dossier surveillé", Role: "ingestion automatique", Col: 1, Row: 0, Check: projectinfo.DirCheck(cfg.WatchDir)},
-		{ID: "launcher", Title: "Lanceur (Jarvis.app)", Role: "démarre VLM, LLM et l'application", Col: 2, Row: 0},
+		starterNode(runtime.GOOS),
 
 		{ID: "local", Title: "Copie locale", Role: "JSON par page (--out-dir)", Col: 0, Row: 1, Check: projectinfo.DirCheck(cfg.OutDir)},
 		{ID: "app", Title: "jarvisapp " + cfg.Addr, Role: "Go · net/http · chi · templ", Col: 1, Row: 1,
@@ -180,6 +185,8 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 			Check: projectinfo.FuncCheck(func(context.Context) (string, error) { return backupDetail(full.Status()) })})
 		edges = append(edges, projectinfo.Edge{From: "mongo", To: "fullbackups", Label: "chaque semaine"})
 	}
+	relNodes, relEdges := s.releaseNodes(cfg.TestInstanceFile)
+	nodes, edges = append(nodes, relNodes...), append(edges, relEdges...)
 	// Agent servi par un autre modèle (la machine dédiée) : son propre nœud.
 	if cfg.AgentURL != "" && cfg.AgentURL != cfg.LLMURL {
 		nodes = append(nodes, projectinfo.Node{ID: "agentllm", Title: "Modèle agent " + cfg.AgentModel, Role: "appels d'outils", Col: 3, Row: 3, Check: projectinfo.LlamaCheck(client, cfg.AgentURL)})
@@ -193,7 +200,7 @@ func (s *Server) buildInfra(cfg InfraConfig) projectinfo.Diagram {
 // mongoTitle : la base en service.
 func mongoTitle(cfg InfraConfig) string {
 	switch {
-	case cfg.DBLocal:
+	case cfg.DBLocal || cfg.DBOnThisMachine:
 		return "MongoDB local"
 	case cfg.DBFallback:
 		return "MongoDB Atlas (repli)"

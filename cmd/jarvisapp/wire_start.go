@@ -106,6 +106,8 @@ func attachInfra(lc *lifecycle, srv *Server, d infraDeps) {
 		WatchDir: f.Docs.WatchDir, OutDir: f.Docs.OutDir, WorktreesDir: d.Tickets.WorktreesRoot,
 		AgentDev: f.Agent.Dev,
 		DBLocal:  choice.Local, DBFallback: choice.Fallback,
+		DBOnThisMachine:  mongoOnThisMachine(mongoURI(f.Mongo.URI, os.Getenv)),
+		TestInstanceFile: jarvisFile("test-instance.json"),
 	})
 	if f.Monitor.On {
 		parts := startMonitoring(lc.Context(), monitorConfig{
