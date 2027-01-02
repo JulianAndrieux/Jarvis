@@ -562,6 +562,15 @@ instances de contrôle reçoivent un environnement en liste blanche (aucun
 `MONGO_*`), une base `mongod` jetable par socket Unix, et tournent sans
 réseau (`--unshare-net`, écoute `--listen-socket` relayée par l'hôte) ; la
 relecture visuelle ne tourne qu'après une relecture du code favorable.
+**Complément (02/01/2027, ticket « Sécu
+relecture-multireviewer-echec-vaut-accep »)** : une relecture du code en
+échec (boucle de l'agent, délai de llama.cpp, verdict illisible…) était
+comptée comme acceptée par `MultiReviewer` (`Approved=true`, erreur
+avalée) ; en pilote automatique, le diff partait en service sans avoir été
+validé. Correctif : l'échec du relecteur du code remonte en erreur, donc
+« Relecture impossible », non accepté : revue humaine, ou échec en pilote
+automatique, jamais de déploiement ; un `MultiReviewer` vide n'accepte
+rien. Seule une relecture visuelle impossible reste sans poids.
 **Complément (01/01/2027, ticket « Sécu
 sandbox-claude-dirs-ecriture-persistance »)** : la politique des sessions
 de Claude remontait en écriture `~/.claude`, `~/.claude.json`,

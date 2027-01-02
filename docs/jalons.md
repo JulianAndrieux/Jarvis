@@ -5663,8 +5663,10 @@ décisions : `docs/plan-multi-environnement.md`.
     `127.0.0.1:27017`) restait joignable.
   - **Correctif** :
     1. `MultiReviewer` s'arrête au premier refus ou échec : la relecture
-       visuelle ne tourne qu'après une relecture du code favorable (verdict
-       inchangé ; « Relectures suivantes non lancées » dans le résumé) ;
+       visuelle ne tourne qu'après une relecture du code favorable (verdict :
+       refus si la relecture du code échoue, cf. ticket « Sécu
+       relecture-multireviewer-echec-vaut-accep » ; « Relectures suivantes
+       non lancées » dans le résumé après un refus) ;
     2. environnement en liste blanche (`checkEnv` : `safecmd.Env` + variables
        Go, `GOCACHE` dédié), aucun `MONGO_*` ni secret ;
     3. site de contrôle par instance (`checksite.go`) : un `mongod` jetable
@@ -5703,6 +5705,37 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestServeSocketProxy*`, `TestStartCheckSite*`,
     `TestSmokeTest_Integration` (binaire compilé, vrai mongod, pages en 200 ;
     ignoré en `-short` ou sans mongod) (cmd/jarvisapp).
+- **Ticket « Sécu relecture-multireviewer-echec-vaut-accep — une relecture du code en échec ne vaut jamais acceptation [haute] » : fait (02/01/2027).**
+  - **Faille** : avec l'agent local, le relecteur est un `MultiReviewer`
+    (code, puis visuelle). Quand la relecture du code renvoyait une erreur
+    (boucle de l'agent, nombre d'étapes atteint, délai de llama.cpp, verdict
+    illisible, accessError), `MultiReviewer` notait « Relecture impossible »
+    dans le résumé mais gardait `Approved=true` (valeur de départ) et
+    renvoyait une erreur nil. `Manager.review` ne prenait pas son chemin
+    « Relecture impossible » (non accepté, revue humaine) ; `cannotDeploy`
+    laissait passer, `Incomplete()` était faux, et en pilote automatique le
+    diff était déployé puis poussé sans qu'aucun relecteur l'ait validé. Il
+    suffisait qu'un diff (ou un texte injecté) fasse échouer le relecteur,
+    sans avoir à le convaincre.
+  - **Correctif** : dans `MultiReviewer`, l'échec du premier relecteur (le
+    code, toujours en tête dans `wire_tickets`) remonte en erreur, comme la
+    limite d'usage. `Manager.review` donne alors « Relecture impossible »
+    (`Approved=false`) : revue humaine hors pilote automatique ; en pilote
+    automatique, échec « Non déployé : la relecture n'a pas accepté le
+    travail » (relancé si `--ticket-auto-retry`). La relecture visuelle ne
+    tourne pas (le binaire du ticket n'est pas lancé). Un `MultiReviewer`
+    vide n'accepte rien (erreur `tickets: aucun relecteur configuré`).
+  - **Limites** : une relecture visuelle impossible (Chrome absent, binaire
+    en service sans `--listen-socket`…) reste sans poids : elle est
+    complémentaire et ne tourne qu'après l'acceptation du code ; l'essai à
+    blanc du déploiement reste un garde-fou. La règle « premier relecteur
+    obligatoire » repose sur l'ordre fixé par `wire_tickets` (rappelé dans
+    le commentaire du type). Plus d'échecs en pilote automatique quand le
+    modèle local est instable : c'est voulu.
+  - Tests : `TestMultiReviewer_StopsAfterFailure` (code seul et code puis
+    visuelle), `TestMultiReviewer_EmptyNeverApproves`,
+    `TestManager_FailedCodeReviewNeverAutoDeploys` (la faille elle-même),
+    `TestManager_FailedCodeReviewGoesToHumanReview` (tickets).
 - **Ticket « Understand everything » — onglet Carte de l'Admin : fait
   (02/01/2027).**
   - **Besoin** : comprendre Jarvis d'un coup d'œil (données, fonctionnalités,

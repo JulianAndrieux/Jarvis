@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/gate"
 )
@@ -207,19 +208,93 @@ func TestMultiReviewer_StopsAtFirstRefusal(t *testing.T) {
 	}
 }
 
-// Une relecture du code impossible ne valide rien non plus : les
-// relectures suivantes ne tournent pas, le verdict reste inchangé.
+// Sécu relecture-multireviewer-echec-vaut-accep : une relecture du code
+// impossible n'accepte rien. L'erreur remonte (Manager.review : revue
+// humaine, jamais de déploiement automatique) et la relecture visuelle,
+// qui lancerait le binaire du ticket, ne tourne pas.
 func TestMultiReviewer_StopsAfterFailure(t *testing.T) {
-	code := &fakeReviewer{err: errors.New("modèle en panne")}
+	for name, build := range map[string]func(code, visual Reviewer) MultiReviewer{
+		"code seul":          func(code, _ Reviewer) MultiReviewer { return MultiReviewer{code} },
+		"code puis visuelle": func(code, visual Reviewer) MultiReviewer { return MultiReviewer{code, visual} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			code := &fakeReviewer{err: errors.New("modèle en panne")}
+			visual := &fakeReviewer{results: []ReviewResult{{Approved: true}}}
+			res, err := build(code, visual).Review(context.Background(), ReviewRequest{}, nil)
+			if err == nil || !strings.Contains(err.Error(), "modèle en panne") {
+				t.Fatalf("err = %v, want the code reviewer's error", err)
+			}
+			if res.Approved {
+				t.Errorf("failed code review approved: %+v", res)
+			}
+			if n := len(visual.Requests()); n != 0 {
+				t.Errorf("relecture visuelle lancée %d fois après un échec", n)
+			}
+		})
+	}
+}
+
+// Un MultiReviewer sans relecteur n'accepte rien.
+func TestMultiReviewer_EmptyNeverApproves(t *testing.T) {
+	res, err := MultiReviewer{}.Review(context.Background(), ReviewRequest{}, nil)
+	if err == nil || res.Approved {
+		t.Errorf("res = %+v, err = %v", res, err)
+	}
+}
+
+// La faille : en pilote automatique, un relecteur du code en échec valait
+// acceptation et le diff partait en service sans avoir été validé.
+func TestManager_FailedCodeReviewNeverAutoDeploys(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	code := &fakeReviewer{err: errors.New("agent: la relecture tourne en rond")}
 	visual := &fakeReviewer{results: []ReviewResult{{Approved: true}}}
-	res, err := MultiReviewer{code, visual}.Review(context.Background(), ReviewRequest{}, nil)
-	if err != nil || !res.Approved {
-		t.Fatalf("res = %+v, err = %v", res, err)
+	set.Reviewer = MultiReviewer{code, visual}
+	m.Claude, m.Autopilot = set, true
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: section("x.go", "+x\n") + section("x_test.go", "+t\n")}, &fakeVerifier{results: []bool{true}}
+	dep := &fakeDeployer{}
+	m.Deployer, m.DeployPoll = dep, 10*time.Millisecond
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "piégé", "besoin", "", AgentClaude)
+	m.StartAnalysis(ctx, tk.ID)
+	got := waitTicket(t, s, tk.ID, Failed)
+	time.Sleep(30 * time.Millisecond)
+	if n := len(dep.Calls()); n != 0 {
+		t.Fatalf("deployed %d times after a failed code review", n)
 	}
-	if n := len(visual.Requests()); n != 0 {
-		t.Errorf("relecture visuelle lancée %d fois après un échec", n)
+	if got.Review != nil && got.Review.Approved {
+		t.Errorf("review = %+v", got.Review)
 	}
-	if !strings.Contains(res.Summary, "Relecture impossible : modèle en panne") || !strings.Contains(res.Summary, "non lancée") {
-		t.Errorf("summary = %q", res.Summary)
+	if !hasEvent(got, EventError, "Relecture impossible") {
+		t.Error("no « Relecture impossible » event")
+	}
+	if len(visual.Requests()) != 0 {
+		t.Error("visual review ran after a failed code review")
+	}
+}
+
+// Hors pilote automatique, une relecture du code impossible mène à la revue
+// humaine, avec un verdict non accepté.
+func TestManager_FailedCodeReviewGoesToHumanReview(t *testing.T) {
+	m, s := newManager(&fakeAnalyst{})
+	set, _, _, _ := claudeSet()
+	code := &fakeReviewer{err: errors.New("verdict de relecture illisible")}
+	visual := &fakeReviewer{results: []ReviewResult{{Approved: true}}}
+	set.Reviewer = MultiReviewer{code, visual}
+	m.Claude = set
+	m.Workspace, m.Verifier = &fakeWorkspace{diff: section("x.go", "+x\n") + section("x_test.go", "+t\n")}, &fakeVerifier{results: []bool{true}}
+	ctx := context.Background()
+	tk, _ := m.CreateFor(ctx, "piégé", "besoin", "", AgentClaude)
+	m.StartAnalysis(ctx, tk.ID)
+	waitTicket(t, s, tk.ID, PlanReady)
+	if err := m.ApprovePlan(ctx, tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := waitTicket(t, s, tk.ID, Review)
+	if got.Review == nil || got.Review.Approved || !strings.Contains(got.Review.Summary, "Relecture impossible") {
+		t.Errorf("review = %+v", got.Review)
+	}
+	if len(visual.Requests()) != 0 {
+		t.Error("visual review ran after a failed code review")
 	}
 }

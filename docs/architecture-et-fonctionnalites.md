@@ -83,7 +83,9 @@ jetables. Elles n'ont ni secret d'environnement (liste blanche, aucun
 socket Unix, `--check-mongod`), ni réseau dans le bac à sable (elles
 écoutent sur `--listen-socket`, un relais local de l'hôte y mène) ; la
 relecture visuelle ne tourne qu'après une relecture du code favorable
-(« Sécu relecture-visuelle-env-hote-code-non-rel »).
+(« Sécu relecture-visuelle-env-hote-code-non-rel ») ; une relecture du code
+impossible ne vaut jamais acceptation (revue humaine, jamais de déploiement
+automatique — « Sécu relecture-multireviewer-echec-vaut-accep »).
 
 ## Binaires
 

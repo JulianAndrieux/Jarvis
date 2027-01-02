@@ -1661,8 +1661,15 @@ func newID() (string, error) {
 
 // MultiReviewer enchaîne des relectures (code, puis visuelle — jalon 38)
 // en un seul verdict : accepté si toutes acceptent ; remarques, captures et
-// résumés réunis. Une relecture impossible est notée dans le résumé sans
-// peser sur le verdict (renvoyer le développeur n'y changerait rien).
+// résumés réunis.
+//
+// La première relecture (celle du code, toujours en tête — wire_tickets)
+// est obligatoire : si elle échoue, l'erreur remonte, et Manager.review
+// donne « Relecture impossible » (non accepté : revue humaine, jamais de
+// déploiement automatique — Sécu relecture-multireviewer-echec-vaut-accep).
+// Ne jamais placer un relecteur complémentaire en tête. Une relecture
+// complémentaire impossible (la visuelle : Chrome absent…) est notée dans
+// le résumé sans peser sur le verdict. Un MultiReviewer vide n'accepte rien.
 //
 // Dès qu'une relecture refuse ou échoue, les suivantes ne tournent pas :
 // la relecture visuelle lance le binaire du ticket, et du code que la
@@ -1671,12 +1678,19 @@ func newID() (string, error) {
 type MultiReviewer []Reviewer
 
 func (mr MultiReviewer) Review(ctx context.Context, req ReviewRequest, onStep func(AgentStep)) (ReviewResult, error) {
+	if len(mr) == 0 {
+		return ReviewResult{}, errors.New("tickets: aucun relecteur configuré")
+	}
 	out := ReviewResult{Approved: true}
 	var summaries []string
 	for i, r := range mr {
 		res, err := r.Review(ctx, req, onStep)
 		if _, ok := usagelimit.As(err); ok {
 			// La limite d'usage met le ticket en pause : ne pas l'avaler.
+			return ReviewResult{}, err
+		}
+		if err != nil && i == 0 {
+			// Sans relecture du code, rien n'est accepté.
 			return ReviewResult{}, err
 		}
 		if err == nil {

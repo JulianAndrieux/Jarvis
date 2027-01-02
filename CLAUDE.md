@@ -554,6 +554,14 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
   - Instances de contrôle : environnement `safecmd.Env` sans `MONGO_*`,
     `mongod` jetable par socket Unix (`--check-mongod`), `--unshare-net`,
     écoute `--listen-socket` relayée par un proxy local de l'hôte.
+- **Ticket « Sécu relecture-multireviewer-echec-vaut-accep — une relecture du code en échec ne vaut jamais acceptation [haute] » : fait.**
+  - `MultiReviewer` : l'échec du premier relecteur (code) remonte en
+    erreur, donc `Manager.review` donne « Relecture impossible »
+    (`Approved=false`) : revue humaine, et en pilote automatique échec,
+    jamais déployé ; une relecture complémentaire (visuelle) en échec reste
+    sans poids ; un `MultiReviewer` vide n'accepte rien.
+  - Tests : `TestMultiReviewer_StopsAfterFailure`,
+    `TestManager_FailedCodeReviewNeverAutoDeploys`.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée
