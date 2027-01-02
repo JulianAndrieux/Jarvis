@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -71,13 +72,13 @@ func networkNotifier(n *notify.Service) func(netwatch.Alert) {
 	}
 }
 
-// defaultNetworkState : ~/.jarvis/network-watch.json.
-func defaultNetworkState() string {
+// jarvisFile : un fichier de ~/.jarvis ("" sans dossier personnel).
+func jarvisFile(name string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".jarvis", "network-watch.json")
+	return filepath.Join(home, ".jarvis", name)
 }
 
 // wireNetwork prépare la surveillance (après wireAuth). Elle ne lit rien
@@ -87,7 +88,14 @@ func wireNetwork(srv *Server, f networkFlags, n *notify.Service, login bool) *ne
 	if bin == "" {
 		bin = netwatch.FindBin()
 	}
-	w := &netwatch.Watcher{Prober: netwatch.CLI{Bin: bin}, Interval: f.Interval, StatePath: f.State, Login: login, Log: log.Printf,
+	var prober netwatch.Prober = netwatch.CLI{Bin: bin}
+	if cred, ok, err := netwatch.LoadCredentials(f.API); err != nil {
+		log.Printf("jarvisapp: console Tailscale non lue : %v", err)
+		prober = &netwatch.WithConsole{Local: prober, API: brokenConsole{err}}
+	} else if ok {
+		prober = &netwatch.WithConsole{Local: prober, API: &netwatch.API{Credentials: cred}, Log: log.Printf}
+	}
+	w := &netwatch.Watcher{Prober: prober, Interval: f.Interval, StatePath: f.State, Login: login, Log: log.Printf,
 		Enabled: func() bool { return srv.Features.Enabled(features.Network) }}
 	if n != nil {
 		w.Notify = networkNotifier(n)
@@ -95,3 +103,9 @@ func wireNetwork(srv *Server, f networkFlags, n *notify.Service, login bool) *ne
 	srv.Network = w
 	return w
 }
+
+// brokenConsole : clé illisible. La page finit par le dire, au lieu de faire
+// comme s'il n'y avait jamais eu de clé.
+type brokenConsole struct{ err error }
+
+func (b brokenConsole) Read(context.Context) (*netwatch.Console, error) { return nil, b.err }

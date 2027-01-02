@@ -14,7 +14,7 @@ import (
 
 const (
 	DefaultInterval = 5 * time.Minute
-	probeTimeout    = 45 * time.Second
+	probeTimeout    = 3 * time.Minute // le journal de la console est lent
 	// blindAfter : lectures ratées de suite avant de prévenir.
 	blindAfter = 3
 	// wakeEvery : réveil de la boucle, pour suivre vite l'option allumée.
@@ -27,6 +27,9 @@ type savedState struct {
 	Since   time.Time `json:"since"`   // première lecture réussie
 	Devices []string  `json:"devices"` // identifiants déjà vus
 	Known   []string  `json:"known"`   // constats en cours, déjà signalés
+	// Events : gestes déjà vus dans le journal de la console ; nil : jamais
+	// lu, la première lecture sert de référence.
+	Events []string `json:"events"`
 }
 
 // Status : ce que la page affiche.
@@ -164,6 +167,16 @@ func (w *Watcher) Check(ctx context.Context) error {
 		}
 	}
 	w.saved.Known = known
+	if c := snap.Console; c != nil {
+		seen := make([]string, 0, len(c.Events))
+		for _, e := range c.Events {
+			seen = append(seen, e.ID)
+			if e.Sensitive && w.saved.Events != nil && !slices.Contains(w.saved.Events, e.ID) {
+				alerts = append(alerts, eventAlert(e))
+			}
+		}
+		w.saved.Events = seen
+	}
 	w.mu.Lock()
 	w.status = Status{Snapshot: snap, Findings: findings, CheckedAt: now, Since: w.saved.Since}
 	w.mu.Unlock()

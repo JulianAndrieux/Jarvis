@@ -49,6 +49,8 @@ func TestEvaluate(t *testing.T) {
 		"réseau ouvert":    {func(s *Snapshot) { s.Devices[0].Routes = []string{"192.168.1.0/24"} }, "route:pc:192.168.1.0/24", Warning},
 		"sortie":           {func(s *Snapshot) { s.Devices[0].ExitNode = true }, "exit:pc", Info},
 		"sans verrou":      {func(s *Snapshot) { s.Lock = false }, "lock", Warning},
+		"approbation":      {func(s *Snapshot) { s.Lock = false; s.Console = &Console{Approval: true, OpenAll: true} }, "policy-open", Warning},
+		"console muette":   {func(s *Snapshot) { s.ConsoleErr = "x" }, "console", Warning},
 		"sans mise à jour": {func(s *Snapshot) { s.AutoUp = false }, "updates", Warning},
 	} {
 		s := healthy()

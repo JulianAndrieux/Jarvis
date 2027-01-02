@@ -222,6 +222,8 @@
     	État de l'agent sécurité (dernier commit audité, constats) — fichier local 0600 ; vide = en mémoire, chaque redémarrage refait un audit complet (default "/home/jarvis-test/.jarvis/security-audit.json")
   -tailnet-only
     	Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local (default true)
+  -tailscale-api string
+    	Clé en lecture seule de la console Tailscale (JSON client_id, client_secret) : règles d'accès et journal ; fichier absent ou vide = client local seulement, rien ne part (default "/home/jarvis-test/.jarvis/tailscale.json")
   -tailscale-bin string
     	Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)
   -tasks-collection string
