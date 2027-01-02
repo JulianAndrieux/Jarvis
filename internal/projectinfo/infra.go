@@ -211,9 +211,9 @@ func RenderSVG(d Diagram) string {
 		if n.Status.Health != "" {
 			fmt.Fprintf(&b, `<circle class="dot" cx="%d" cy="%d" r="5"/>`, x+nodeW-16, y+18)
 		}
-		fmt.Fprintf(&b, `<text class="title" x="%d" y="%d">%s</text>`, x+12, y+22, esc(clip(n.Title, 26)))
+		fmt.Fprintf(&b, `<text class="title" x="%d" y="%d">%s</text>`, x+12, y+22, esc(clip(n.Title, 22)))
 		fmt.Fprintf(&b, `<text class="role" x="%d" y="%d">%s</text>`, x+12, y+42, esc(clip(n.Role, 34)))
-		fmt.Fprintf(&b, `<text class="detail" x="%d" y="%d">%s</text>`, x+12, y+61, esc(clip(n.Status.Detail, 34)))
+		fmt.Fprintf(&b, `<text class="detail" x="%d" y="%d">%s</text>`, x+12, y+61, esc(clip(n.Status.Detail, 29)))
 		b.WriteString(`</g>`)
 	}
 	b.WriteString(`</svg>`)

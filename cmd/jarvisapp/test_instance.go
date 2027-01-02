@@ -40,13 +40,13 @@ func checkTestInstance(path string) projectinfo.Check {
 		if !ok {
 			return "", fmt.Errorf("plus configurée")
 		}
-		version := "version " + ti.Commit + " du " + ti.DeployedAt.Local().Format("02/01 15:04")
+		version := ti.Commit + " du " + ti.DeployedAt.Local().Format("02/01 15:04")
 		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", ti.Addr)
 		if err != nil {
 			return "", fmt.Errorf("injoignable · %s", version)
 		}
 		conn.Close()
-		return "joignable · " + version, nil
+		return version, nil
 	})
 }
 
