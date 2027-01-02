@@ -22,10 +22,17 @@ type Console struct {
 	At       time.Time // lecture
 	OpenAll  bool      // les règles laissent tout appareil joindre tous les autres
 	Approval bool      // un nouvel appareil attend une approbation
-	Waiting  []string  // appareils en attente d'approbation
+	Waiting  []Waiting // appareils en attente d'approbation, ou bloqués
 	Outdated []string  // appareils à mettre à jour
 	Pending  []Pending // routes demandées, pas acceptées
 	Events   []Event   // du plus récent au plus ancien
+}
+
+// Waiting : un appareil qui n'a pas le droit d'entrer.
+type Waiting struct{ ID, Name string }
+
+func (c *Console) waits(id string) bool {
+	return slices.ContainsFunc(c.Waiting, func(w Waiting) bool { return w.ID == id })
 }
 
 // Pending : un appareil demande à donner accès à un réseau, ou à servir de
@@ -85,6 +92,8 @@ type API struct {
 	Base        string // vide : https://api.tailscale.com
 	Client      *http.Client
 	Now         func() time.Time
+	// allow vérifie les droits de la clé (nil : lecture seule exigée).
+	allow func(scopes []string) error
 
 	mu      sync.Mutex
 	token   string
@@ -119,6 +128,9 @@ func (a *API) do(req *http.Request, into any) error {
 		// Le corps n'est pas recopié : il pourrait citer la clé.
 		return fmt.Errorf("netwatch: console Tailscale : %s : code %d", what, resp.StatusCode)
 	}
+	if into == nil {
+		return nil
+	}
 	if err := json.Unmarshal(body, into); err != nil {
 		return fmt.Errorf("netwatch: console Tailscale : %s : réponse illisible : %w", what, err)
 	}
@@ -148,12 +160,25 @@ func (a *API) auth(ctx context.Context) (string, error) {
 	if err := a.do(req, &t); err != nil {
 		return "", err
 	}
-	scopes := strings.Fields(t.Scope)
-	if t.Token == "" || len(scopes) == 0 || slices.ContainsFunc(scopes, func(s string) bool { return !strings.HasSuffix(s, ":read") }) {
-		return "", fmt.Errorf("netwatch: %w", ErrTooPowerful)
+	allow := a.allow
+	if allow == nil {
+		allow = readOnlyScopes
+	}
+	if err := allow(strings.Fields(t.Scope)); err != nil {
+		return "", fmt.Errorf("netwatch: %w", err)
+	}
+	if t.Token == "" {
+		return "", errors.New("netwatch: console Tailscale : réponse sans jeton")
 	}
 	a.token, a.expires = t.Token, a.now().Add(time.Duration(t.Expires)*time.Second-time.Minute)
 	return a.token, nil
+}
+
+func readOnlyScopes(scopes []string) error {
+	if len(scopes) == 0 || slices.ContainsFunc(scopes, func(s string) bool { return !strings.HasSuffix(s, ":read") }) {
+		return ErrTooPowerful
+	}
+	return nil
 }
 
 func (a *API) get(ctx context.Context, path string, into any) error {
@@ -170,6 +195,7 @@ func (a *API) get(ctx context.Context, path string, into any) error {
 }
 
 type apiDevice struct {
+	ID               string   `json:"nodeId"`
 	Name             string   `json:"name"`
 	Authorized       *bool    `json:"authorized"`
 	UpdateAvailable  bool     `json:"updateAvailable"`
@@ -202,7 +228,7 @@ func (a *API) Read(ctx context.Context) (*Console, error) {
 	for _, d := range devs.Devices {
 		name := shortName(d.Name)
 		if d.Authorized != nil && !*d.Authorized {
-			c.Waiting = append(c.Waiting, name)
+			c.Waiting = append(c.Waiting, Waiting{ID: d.ID, Name: name})
 		}
 		if d.UpdateAvailable {
 			c.Outdated = append(c.Outdated, name)

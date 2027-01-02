@@ -19,6 +19,8 @@ const (
 	blindAfter = 3
 	// wakeEvery : réveil de la boucle, pour suivre vite l'option allumée.
 	wakeEvery = 5 * time.Second
+	// connectionsEvery : intervalle quand les connexions sont signalées.
+	connectionsEvery = time.Minute
 )
 
 // savedState : ce qui est déjà connu, gardé d'un redémarrage à l'autre
@@ -30,6 +32,10 @@ type savedState struct {
 	// Events : gestes déjà vus dans le journal de la console ; nil : jamais
 	// lu, la première lecture sert de référence.
 	Events []string `json:"events"`
+	// Offline : appareils absents, et depuis quand ; nil : connexions pas
+	// encore suivies.
+	Offline map[string]time.Time `json:"offline,omitempty"`
+	Blocked []Blocked            `json:"blocked,omitempty"`
 }
 
 // Status : ce que la page affiche.
@@ -39,6 +45,7 @@ type Status struct {
 	CheckedAt time.Time // dernière lecture réussie (zéro : aucune)
 	Err       string    // la dernière lecture a échoué
 	Since     time.Time
+	Blocked   []Blocked // bloqués depuis Jarvis
 }
 
 // Watcher lit le réseau à intervalle régulier et signale les nouveautés. Au
@@ -51,11 +58,18 @@ type Watcher struct {
 	Login     bool   // Jarvis demande une connexion
 	// Enabled : l'option est allumée (nil : toujours). Éteinte, rien n'est lu.
 	Enabled func() bool
-	Notify  func(Alert)
-	Log     func(string, ...any)
-	Now     func() time.Time
+	// Connections : signaler chaque connexion d'appareil, et lire plus
+	// souvent (nil : jamais).
+	Connections func() bool
+	Blocker     interface {
+		Block(ctx context.Context, id string) error
+	}
+	Notify func(Alert)
+	Log    func(string, ...any)
+	Now    func() time.Time
 
 	check  sync.Mutex // une lecture à la fois
+	state  sync.Mutex // garde loaded, saved et fails ; jamais tenu pendant une lecture
 	loaded bool
 	saved  savedState
 	fails  int
@@ -106,7 +120,11 @@ func (w *Watcher) Run(ctx context.Context) {
 			next = time.Time{}
 		case !time.Now().Before(next):
 			w.Check(ctx)
-			next = time.Now().Add(interval)
+			every := interval
+			if w.follows() {
+				every = min(every, connectionsEvery)
+			}
+			next = time.Now().Add(every)
 		}
 		select {
 		case <-ctx.Done():
@@ -116,17 +134,21 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
+func (w *Watcher) follows() bool { return w.Connections != nil && w.Connections() }
+
 // Check lit le réseau une fois.
 func (w *Watcher) Check(ctx context.Context) error {
 	w.check.Lock()
 	defer w.check.Unlock()
-	w.load()
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	snap, err := w.Prober.Snapshot(pctx)
 	if ctx.Err() != nil {
 		return ctx.Err() // arrêt de Jarvis, ou page quittée : pas une panne
 	}
+	w.state.Lock()
+	defer w.state.Unlock()
+	w.load()
 	if err != nil {
 		w.fails++
 		w.mu.Lock()
@@ -140,7 +162,8 @@ func (w *Watcher) Check(ctx context.Context) error {
 	}
 	w.fails = 0
 	now := w.now()
-	findings := Evaluate(snap, w.Login, now)
+	w.saved.Blocked = stillBlocked(w.saved.Blocked, snap.Console)
+	findings := Evaluate(withoutWaiting(snap, w.saved.Blocked), w.Login, now)
 	first := w.saved.Since.IsZero()
 	if first {
 		w.saved.Since = now
@@ -154,6 +177,13 @@ func (w *Watcher) Check(ctx context.Context) error {
 		if !first {
 			alerts = append(alerts, deviceAlert(d))
 		}
+	}
+	if w.follows() {
+		for _, d := range w.saved.connections(snap, now) {
+			alerts = append(alerts, connectionAlert(d, now))
+		}
+	} else {
+		w.saved.Offline = nil
 	}
 	// Un constat disparu est oublié : s'il revient, il est signalé.
 	var known []string
@@ -178,7 +208,7 @@ func (w *Watcher) Check(ctx context.Context) error {
 		w.saved.Events = seen
 	}
 	w.mu.Lock()
-	w.status = Status{Snapshot: snap, Findings: findings, CheckedAt: now, Since: w.saved.Since}
+	w.status = Status{Snapshot: snap, Findings: findings, CheckedAt: now, Since: w.saved.Since, Blocked: slices.Clone(w.saved.Blocked)}
 	w.mu.Unlock()
 	for _, a := range alerts {
 		w.notify(a)
@@ -187,6 +217,23 @@ func (w *Watcher) Check(ctx context.Context) error {
 		w.logf("%v", err)
 	}
 	return nil
+}
+
+// withoutWaiting : un appareil bloqué depuis Jarvis n'« attend » pas un
+// accord. La console est copiée : elle sert encore à la lecture suivante.
+func withoutWaiting(s Snapshot, blocked []Blocked) Snapshot {
+	if s.Console == nil || len(blocked) == 0 {
+		return s
+	}
+	c := *s.Console
+	c.Waiting = nil
+	for _, d := range s.Console.Waiting {
+		if !slices.ContainsFunc(blocked, func(b Blocked) bool { return b.ID == d.ID }) {
+			c.Waiting = append(c.Waiting, d)
+		}
+	}
+	s.Console = &c
+	return s
 }
 
 func (w *Watcher) load() {

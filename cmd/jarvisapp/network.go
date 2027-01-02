@@ -16,13 +16,14 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/tenancy"
 )
 
-// Onglet Réseau : surveillance de Tailscale en lecture seule
-// (option features.Network). Réservé au propriétaire ; sans
+// Onglet Réseau : surveillance de Tailscale en lecture seule (option
+// features.Network), et blocage d'un appareil (features.NetworkBlock). Réservé au propriétaire ; sans
 // authentification, à Tailscale et à la machine, comme les caméras.
 
 func (s *Server) networkRoutes(r chi.Router) {
 	r.Get("/network", s.handleNetwork)
 	r.Post("/network/check", s.handleNetworkCheck)
+	r.Post("/network/block", s.handleNetworkBlock)
 }
 
 func (s *Server) networkOn() bool { return s.Network != nil && s.Features.Enabled(features.Network) }
@@ -51,8 +52,41 @@ func (s *Server) networkAllowed(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
 	if s.networkAllowed(w, r) {
-		renderPage(w, r, http.StatusOK, templates.NetworkPage(s.Network.Status()), "network")
+		s.renderNetwork(w, r, http.StatusOK, "")
 	}
+}
+
+// networkBlockOn : bloquer demande une connexion — sans elle, n'importe quel
+// appareil du réseau pourrait couper les autres.
+func (s *Server) networkBlockOn() bool {
+	return s.networkOn() && s.authEnabled() && s.Features.Enabled(features.NetworkBlock)
+}
+
+func (s *Server) renderNetwork(w http.ResponseWriter, r *http.Request, code int, blockErr string) {
+	v := templates.NetworkView{Status: s.Network.Status(), Block: s.networkBlockOn(), BlockErr: blockErr}
+	b, ok := s.Network.Blocker.(*netwatch.Blocker)
+	v.BlockKey = !ok || b.Ready()
+	renderPage(w, r, code, templates.NetworkPage(v), "network")
+}
+
+func (s *Server) handleNetworkBlock(w http.ResponseWriter, r *http.Request) {
+	if !s.networkAllowed(w, r) {
+		return
+	}
+	if !s.networkBlockOn() {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := s.Network.Block(r.Context(), r.PostFormValue("id"))
+	if err != nil {
+		what := "Blocage impossible"
+		if d.Name != "" {
+			what = d.Name + " n'est pas bloqué"
+		}
+		s.renderNetwork(w, r, http.StatusBadGateway, what+" : "+err.Error()+".")
+		return
+	}
+	http.Redirect(w, r, "/network", http.StatusSeeOther)
 }
 
 func (s *Server) handleNetworkCheck(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +130,9 @@ func wireNetwork(srv *Server, f networkFlags, n *notify.Service, login bool) *ne
 		prober = &netwatch.WithConsole{Local: prober, API: &netwatch.API{Credentials: cred}, Log: log.Printf}
 	}
 	w := &netwatch.Watcher{Prober: prober, Interval: f.Interval, StatePath: f.State, Login: login, Log: log.Printf,
-		Enabled: func() bool { return srv.Features.Enabled(features.Network) }}
+		Enabled:     func() bool { return srv.Features.Enabled(features.Network) },
+		Connections: func() bool { return srv.Features.Enabled(features.NetworkBlock) },
+		Blocker:     &netwatch.Blocker{Path: f.BlockKey}}
 	if n != nil {
 		w.Notify = networkNotifier(n)
 	}

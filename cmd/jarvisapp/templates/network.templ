@@ -1,13 +1,12 @@
 package templates
 
 import (
-	"github.com/JulianAndrieux/Jarvis/internal/netwatch"
 	"strings"
 	"time"
 )
 
-// NetworkPage : l'état du réseau Tailscale, en lecture seule.
-templ NetworkPage(s netwatch.Status) {
+// NetworkPage : l'état du réseau Tailscale, et le blocage d'un appareil.
+templ NetworkPage(s NetworkView) {
 	@Layout("Réseau", "network") {
 		<style>
 			/* « html » : plus précis que la bordure de .card des thèmes. */
@@ -34,10 +33,23 @@ templ NetworkPage(s netwatch.Status) {
 				<h2>Réseau Tailscale</h2>
 				<form method="post" action="/network/check"><button type="submit">Vérifier maintenant</button></form>
 			</div>
+			if s.BlockErr != "" {
+				<p class="error" role="alert">{ s.BlockErr }</p>
+			}
+			for _, b := range s.Blocked {
+				<div class="card net-find net-critical">
+					<div class="net-head"><strong>{ b.Name } est bloqué</strong><span class="muted">depuis le { netWhen(b.At) }</span></div>
+					<p class="muted">
+						Il n'a plus accès à ton réseau. Pour le rétablir :
+						<a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">console Tailscale</a>,
+						menu « … » de l'appareil, puis approuve-le.
+					</p>
+				</div>
+			}
 			if s.Err != "" {
 				<p class="error">La dernière lecture de Tailscale a échoué : ce qui suit peut être dépassé. { s.Err }</p>
 			}
-			{{ summary, todo := netSummary(s) }}
+			{{ summary, todo := netSummary(s.Status) }}
 			if s.Err == "" || !s.CheckedAt.IsZero() {
 				<p class={ templ.KV("warn-box", todo), templ.KV("ok-box", !todo && !s.CheckedAt.IsZero()) }>{ summary }</p>
 			}
@@ -56,7 +68,19 @@ templ NetworkPage(s netwatch.Status) {
 				<div class="card net-table">
 					<h3>Appareils</h3>
 					<table>
-						<thead><tr><th>Nom</th><th>Système</th><th>Vu</th><th>Ajouté le</th><th>Accès jusqu'au</th><th>Donne accès à</th></tr></thead>
+						<thead>
+							<tr>
+								<th>Nom</th>
+								if s.Block {
+									<th></th>
+								}
+								<th>Système</th>
+								<th>Vu</th>
+								<th>Ajouté le</th>
+								<th>Accès jusqu'au</th>
+								<th>Donne accès à</th>
+							</tr>
+						</thead>
 						<tbody>
 							for _, d := range s.Snapshot.Devices {
 								<tr>
@@ -68,8 +92,19 @@ templ NetworkPage(s netwatch.Status) {
 										if netNew(d, time.Now()) {
 											<span class="badge badge-interface">nouveau</span>
 										}
-										<br/><small class="muted">{ d.Address }</small>
+										<br/>
+										<small class="muted">{ d.Address }</small>
 									</td>
+									if s.Block {
+										<td>
+											if s.canBlock(d) {
+												<form method="post" action="/network/block" data-confirm={ netBlockConfirm(d) }>
+													<input type="hidden" name="id" value={ d.ID }/>
+													<button type="submit" class="button-danger" aria-label={ "Bloquer " + d.Name }>Bloquer</button>
+												</form>
+											}
+										</td>
+									}
 									<td data-l="Système">{ d.OS }</td>
 									<td data-l="Vu">{ netSeen(d) }</td>
 									<td data-l="Ajouté le">{ netDay(d.Created) }</td>
@@ -79,6 +114,9 @@ templ NetworkPage(s netwatch.Status) {
 							}
 						</tbody>
 					</table>
+					if s.Block && !s.BlockKey {
+						<p class="muted">Le bouton « Bloquer » apparaîtra quand la clé de blocage sera installée sur le PC.</p>
+					}
 				</div>
 			}
 			if c := s.Snapshot.Console; c != nil && len(c.Events) > 0 {
@@ -92,7 +130,12 @@ templ NetworkPage(s netwatch.Status) {
 				</div>
 			}
 			<p class="muted">
-				Dernière vérification : { netWhen(s.CheckedAt) }. Jarvis lit Tailscale et te prévient ; il ne change jamais rien.
+				Dernière vérification : { netWhen(s.CheckedAt) }. Jarvis lit Tailscale et te prévient.
+				if s.Block {
+					Il ne change rien, sauf bloquer un appareil quand tu le demandes.
+				} else {
+					Il ne change jamais rien.
+				}
 				if c := s.Snapshot.Console; c != nil {
 					Console lue le { netWhen(c.At) }.
 				} else {

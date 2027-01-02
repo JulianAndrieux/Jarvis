@@ -2,6 +2,7 @@ package templates
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/JulianAndrieux/Jarvis/internal/netwatch"
@@ -15,6 +16,26 @@ func WithNetworkTab(ctx context.Context) context.Context {
 }
 
 func hasNetworkTab(ctx context.Context) bool { return ctx.Value(networkTabKey{}) != nil }
+
+// NetworkView : la page Réseau.
+type NetworkView struct {
+	netwatch.Status
+	Block    bool   // le blocage est proposé
+	BlockKey bool   // sa clé est installée
+	BlockErr string // le dernier blocage a échoué
+}
+
+func (v NetworkView) blocked(id string) bool {
+	return slices.ContainsFunc(v.Blocked, func(b netwatch.Blocked) bool { return b.ID == id })
+}
+
+func (v NetworkView) canBlock(d netwatch.Device) bool {
+	return v.Block && v.BlockKey && !d.Self && !v.blocked(d.ID)
+}
+
+func netBlockConfirm(d netwatch.Device) string {
+	return "Bloquer " + d.Name + " ? Il perd tout accès au réseau Tailscale, Jarvis compris. Si c'est l'appareil que tu utilises, tu seras coupé. Le rétablir se fait dans la console Tailscale."
+}
 
 // netSummary : la phrase du haut, et s'il y a quelque chose à faire.
 func netSummary(s netwatch.Status) (string, bool) {

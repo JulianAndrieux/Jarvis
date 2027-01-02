@@ -238,6 +238,8 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
      la clé de Jarvis (`~/.jarvis/tailscale.json`, 0600), en **lecture
      seule** : une clé qui peut écrire est refusée, et hors du jeton seules
      des requêtes GET sont faites (norme). Fichier absent : aucun appel.
+     Bloquer un appareil (demande de l'utilisateur) passe par une clé à part
+     (`~/.jarvis/tailscale-blocage.json`, droit `devices:core` seul).
 - **L'inférence locale est une ressource de machine, partagée et
   sérialisée entre environnements** (jalon 50). Les modèles ne servent
   qu'un travail à la fois sur ce matériel et un document de cinq pages
@@ -451,15 +453,17 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     sortant, à décider par l'utilisateur (ticket à part).
 
 - **Onglet Réseau (surveillance de Tailscale) : fait (02/01/2027).**
-  - `internal/netwatch` ne fait que **lire** (`readOnlyCommands`, norme) :
-    décision de l'utilisateur, tant que Jarvis s'ouvre sans connexion un
-    intrus s'en servirait pour s'ouvrir le réseau. Lecture partielle =
-    erreur, jamais « tout va bien ».
+  - La surveillance ne fait que **lire** (`readOnlyCommands`, norme) ;
+    lecture partielle = erreur, jamais « tout va bien ».
   - Option `features.Network` : éteinte, rien n'est lu ; allumée, la
     première lecture suit en quelques secondes, sans redémarrage.
   - Console par l'API (`console.go`, exception n° 13), lue toutes les 15
     min ; muette, la dernière lecture sert 3 h, puis un constat le dit.
-  - Reste : connexion Google, puis point de sortie.
+  - Option `features.NetworkBlock` : chaque connexion signalée (retour après
+    2 min d'absence, lecture chaque minute), bouton « Bloquer » (`block.go`).
+    Jarvis ne sait que **fermer** : rétablir se fait dans la console. Exige
+    la connexion Google.
+  - Reste : point de sortie.
 
 - **Ticket « Audit 18 — CLAUDE.md court, historique dans `docs/jalons.md` [QUA-06] » : fait.**
   - Historique déplacé tel quel dans `docs/jalons.md` ; CLAUDE.md garde

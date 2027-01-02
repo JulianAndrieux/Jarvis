@@ -321,3 +321,13 @@ ouvre toujours le dossier ; glisser ne replie ni ne déplie l'arbre. Option
 **Notes** : un refus peut s'afficher hors écran si l'arbre est long
 (`#folder-message`, au-dessus de la grille). Au doigt (iPhone), le glisser
 n'est pas pris en charge : les menus « ↪ Déplacer » restent.
+
+### REC-30 — Connexion signalée et appareil bloqué
+**Geste** : options « Onglet Réseau » et « Connexions et blocage
+d'appareils » allumées, couper Tailscale trois minutes sur l'iPhone puis le
+rallumer ; ensuite, onglet Réseau › « Bloquer » sur cet appareil.
+**Attendu** : une notification à son nom dans la minute qui suit le retour ;
+après le blocage, l'appareil est coupé et Jarvis l'affiche bloqué ;
+l'approuver dans la console le rétablit et l'affiche de nouveau normal.
+**Dernière vérification** : jamais sur le vrai réseau
+**Notes** : demande la clé de blocage (`~/.jarvis/tailscale-blocage.json`).

@@ -17,7 +17,7 @@ import (
 // Réponses réelles de l'API v2, réduites et anonymisées.
 var apiAnswers = map[string]string{
 	"devices": `{"devices":[{"name":"pc.x.ts.net","authorized":true,"advertisedRoutes":["192.168.1.0/24"],"enabledRoutes":["192.168.1.0/24"]},
- {"name":"mac.x.ts.net","authorized":false,"updateAvailable":true,"advertisedRoutes":["0.0.0.0/0","::/0"],"enabledRoutes":[]}]}`,
+ {"nodeId":"m","name":"mac.x.ts.net","authorized":false,"updateAvailable":true,"advertisedRoutes":["0.0.0.0/0","::/0"],"enabledRoutes":[]}]}`,
 	"acl":      `{"grants":[{"src":["*"],"dst":["*"],"ip":["*"]}]}`,
 	"settings": `{"devicesApprovalOn":false}`,
 	"logging/configuration": `{"logs":[
@@ -64,7 +64,7 @@ func TestAPI_Read(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.OpenAll || c.Approval || !slices.Equal(c.Waiting, []string{"mac"}) || !slices.Equal(c.Outdated, []string{"mac"}) || !slices.Equal(c.Pending, []Pending{{Device: "mac"}}) {
+	if !c.OpenAll || c.Approval || !slices.Equal(c.Waiting, []Waiting{{"m", "mac"}}) || !slices.Equal(c.Outdated, []string{"mac"}) || !slices.Equal(c.Pending, []Pending{{Device: "mac"}}) {
 		t.Errorf("%+v", c)
 	}
 	var got []string

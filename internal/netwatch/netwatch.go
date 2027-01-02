@@ -3,8 +3,10 @@
 // les points à corriger et signale ce qui change (nouvel appareil, service
 // publié sur Internet, protection retirée…).
 //
-// Il ne modifie jamais Tailscale : seules les commandes de readOnlyCommands
-// sont lancées (norme TestCLI_OnlyReadOnlyCommands).
+// La surveillance ne modifie jamais Tailscale : seules les commandes de
+// readOnlyCommands sont lancées (norme TestCLI_OnlyReadOnlyCommands). Le
+// seul geste possible est à part, avec sa propre clé : bloquer un appareil
+// (block.go).
 package netwatch
 
 import (
@@ -137,7 +139,7 @@ func Evaluate(s Snapshot, loginEnabled bool, now time.Time) []Finding {
 			add("policy-open", Warning, "Tous tes appareils ont accès à tout", "Les règles d'accès ne limitent rien : un appareil compromis atteint tous les autres, et les réseaux qu'ils ouvrent.", "Limite chaque appareil à ce dont il a besoin dans Access controls.")
 		}
 		for _, n := range c.Waiting {
-			add("waiting:"+n, Warning, n+" attend ton accord pour entrer", "", "Accepte-le ou retire-le dans la console Tailscale.")
+			add("waiting:"+n.Name, Warning, n.Name+" attend ton accord pour entrer", "", "Accepte-le ou retire-le dans la console Tailscale.")
 		}
 		for _, n := range c.Outdated {
 			add("outdated:"+n, Info, "Tailscale est à mettre à jour sur "+n, "", "")

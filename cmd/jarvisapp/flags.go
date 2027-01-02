@@ -41,6 +41,7 @@ type httpFlags struct {
 type networkFlags struct {
 	Bin, State string
 	API        string // clé en lecture seule de la console
+	BlockKey   string // clé qui peut bloquer un appareil
 	Interval   time.Duration
 }
 
@@ -243,6 +244,7 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&f.Network.Bin, "tailscale-bin", "", "Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)")
 	fs.StringVar(&f.Network.State, "network-state", jarvisFile("network-watch.json"), "Appareils et constats déjà signalés — fichier local 0600 ; vide = en mémoire")
 	fs.StringVar(&f.Network.API, "tailscale-api", jarvisFile("tailscale.json"), "Clé en lecture seule de la console Tailscale (JSON client_id, client_secret) : règles d'accès et journal ; fichier absent ou vide = client local seulement, rien ne part")
+	fs.StringVar(&f.Network.BlockKey, "tailscale-block-key", jarvisFile("tailscale-blocage.json"), "Clé Tailscale du bouton « Bloquer » (JSON client_id, client_secret ; droit devices:core seul) ; fichier absent = pas de blocage")
 	fs.DurationVar(&f.Network.Interval, "network-interval", netwatch.DefaultInterval, "Intervalle des lectures du réseau Tailscale")
 	fs.BoolVar(&h.TailnetOnly, "tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
 	fs.StringVar(&h.CamerasURL, "cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")

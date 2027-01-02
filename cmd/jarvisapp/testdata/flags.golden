@@ -226,6 +226,8 @@
     	Clé en lecture seule de la console Tailscale (JSON client_id, client_secret) : règles d'accès et journal ; fichier absent ou vide = client local seulement, rien ne part (default "/home/jarvis-test/.jarvis/tailscale.json")
   -tailscale-bin string
     	Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)
+  -tailscale-block-key string
+    	Clé Tailscale du bouton « Bloquer » (JSON client_id, client_secret ; droit devices:core seul) ; fichier absent = pas de blocage (default "/home/jarvis-test/.jarvis/tailscale-blocage.json")
   -tasks-collection string
     	Collection MongoDB des tâches (section À faire de la page Notes) (default "tasks")
   -ticket-auto-push

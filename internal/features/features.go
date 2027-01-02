@@ -39,6 +39,8 @@ type Feature struct {
 var declared = []Feature{
 	{ID: Network, Name: "Onglet Réseau", Since: "02/01/2027",
 		Description: "Surveille ton réseau Tailscale en lecture seule : appareils, points à corriger, et une notification quand un appareil arrive ou qu'une protection tombe."},
+	{ID: NetworkBlock, Name: "Connexions et blocage d'appareils", Since: "02/01/2027",
+		Description: "Avec l'onglet Réseau : une notification à chaque connexion d'un appareil, avec son nom, et un bouton pour le bloquer. Le bouton demande la connexion Google et une clé Tailscale à part."},
 	{ID: AppMap, Name: "Carte de l'application", Since: "02/01/2027",
 		Description: "Une carte de Jarvis dans l'Admin : écrans, paquets, données, options et flux sortants, lus dans le code et la documentation, sans modèle ni envoi."},
 	{ID: FolderDragDrop, Name: "Glisser-déposer dans Documents", Since: "02/01/2027",
@@ -50,6 +52,9 @@ const FolderDragDrop = "glisser-deposer"
 
 // Network : surveillance du réseau Tailscale (internal/netwatch).
 const Network = "reseau"
+
+// NetworkBlock : connexions signalées et blocage d'un appareil (netwatch).
+const NetworkBlock = "reseau-blocage"
 
 // AppMap : la carte de l'application dans l'Admin (internal/appmap).
 const AppMap = "carte"

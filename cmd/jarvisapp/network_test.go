@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,5 +154,78 @@ func TestWireNetwork_ConsoleKey(t *testing.T) {
 		if _, ok := wireNetwork(srv, networkFlags{API: path}, nil, false).Prober.(*netwatch.WithConsole); !ok {
 			t.Errorf("clé %q ignorée en silence", body)
 		}
+	}
+}
+
+type stubBlocker struct {
+	ids []string
+	err error
+}
+
+func (b *stubBlocker) Block(_ context.Context, id string) error {
+	b.ids = append(b.ids, id)
+	return b.err
+}
+
+func TestNetworkBlock(t *testing.T) {
+	s, mgr, _ := newAuthServer(t)
+	b := &stubBlocker{}
+	s.Network = &netwatch.Watcher{Prober: testNetwork(), Blocker: b}
+	s.Network.Check(context.Background())
+	turnNetworkOn(t, s)
+	member, owner := signIn(t, mgr, "marie@example.test"), signIn(t, mgr, "julian@example.test")
+	form := url.Values{"id": {"b"}}
+	const button = `action="/network/block"`
+
+	// Option éteinte : ni bouton, ni geste.
+	if strings.Contains(getAs(s, owner, "/network").Body.String(), button) || postAs(s, owner, "/network/block", form).Code != http.StatusNotFound {
+		t.Error("blocage possible, option éteinte")
+	}
+	s.Features.Set(features.NetworkBlock, true)
+	if n := strings.Count(getAs(s, owner, "/network").Body.String(), button); n != 1 {
+		t.Errorf("%d bouton(s), veut 1 (jamais pour ce PC)", n)
+	}
+	if rec := postAs(s, member, "/network/block", form); rec.Code != http.StatusForbidden || len(b.ids) != 0 {
+		t.Errorf("membre : code %d, %q", rec.Code, b.ids)
+	}
+	b.err = errors.New("panne <b>")
+	if rec := postAs(s, owner, "/network/block", form); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "iphone n&#39;est pas bloqué : panne &lt;b&gt;") {
+		t.Errorf("échec : code %d", rec.Code)
+	}
+	b.err = nil
+	if rec := postAs(s, owner, "/network/block", form); rec.Code != http.StatusSeeOther {
+		t.Errorf("code %d", rec.Code)
+	}
+	body := getAs(s, owner, "/network").Body.String()
+	if !strings.Contains(body, "iphone est bloqué") || strings.Contains(body, button) {
+		t.Error("blocage non affiché, ou bouton encore là")
+	}
+}
+
+// Sans connexion, n'importe quel appareil pourrait couper les autres.
+func TestNetworkBlock_NeedsLogin(t *testing.T) {
+	s := newNetworkServer(t)
+	b := &stubBlocker{}
+	s.Network.Blocker = b
+	s.Features.Set(features.NetworkBlock, true)
+	req := httptest.NewRequest(http.MethodPost, "/network/block", strings.NewReader("id=b"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = tailnetPeer
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || len(b.ids) != 0 {
+		t.Errorf("code %d, %q", rec.Code, b.ids)
+	}
+}
+
+func TestNetworkBlock_MissingKeyIsSaid(t *testing.T) {
+	s, mgr, _ := newAuthServer(t)
+	s.Network = &netwatch.Watcher{Prober: testNetwork(), Blocker: &netwatch.Blocker{Path: filepath.Join(t.TempDir(), "x")}}
+	s.Network.Check(context.Background())
+	turnNetworkOn(t, s)
+	s.Features.Set(features.NetworkBlock, true)
+	body := getAs(s, signIn(t, mgr, "julian@example.test"), "/network").Body.String()
+	if !strings.Contains(body, "clé de blocage sera installée") || strings.Contains(body, `action="/network/block"`) {
+		t.Error("clé absente passée sous silence")
 	}
 }
