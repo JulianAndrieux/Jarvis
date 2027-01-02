@@ -31,6 +31,9 @@ et essayée sur la machine de test, puis allumée en prod si le test est bon
     scripts/test_deploy.sh            # main
     scripts/test_deploy.sh <commit>   # un commit pas encore dans main
 
+Il refuse (code 3) si des documents sont en cours de lecture : le
+redémarrage interromprait un essai. `FORCE=1` passe outre.
+
 Le script écrit `~/.jarvis/test-instance.json` sur la prod (nom, adresse,
 version, date) : le schéma d'Admin > Architecture le relit et sonde la
 machine. Supprimer le fichier retire la machine du schéma.

@@ -5,6 +5,15 @@
 #   scripts/test_deploy.sh [commit]
 set -euo pipefail
 REV=$(git rev-parse --verify "${1:-main}^{commit}")
+# Un redémarrage interromprait les documents en cours de lecture, peut-être
+# ceux d'un essai lancé par une autre session.
+if [ "${FORCE:-}" != 1 ]; then
+  BUSY=$(ssh jarvis-test "mongosh --quiet jarvis_test --eval 'print(db.jobs.countDocuments({status:{\$in:[\"running\",\"pending\"]},index_only:{\$ne:true}}))'")
+  if [ "$BUSY" != 0 ]; then
+    echo "test occupé : $BUSY document(s) en cours. Réessaie plus tard, ou FORCE=1 pour les interrompre." >&2
+    exit 3
+  fi
+fi
 git push -q -f jarvis-test:dev/Jarvis "$REV:refs/heads/main"
 ssh jarvis-test "set -e; . /etc/profile.d/jarvis-path.sh; cd ~/dev/Jarvis
 [ \$(git rev-parse HEAD) = $REV ]
