@@ -78,6 +78,8 @@ func withCheckIsolation(site checkTarget, overrides map[string]string) map[strin
 	// Supervision (ticket « Page admin ») : une instance de contrôle n'écrit
 	// pas le journal de disponibilité (elle y ajouterait des sessions).
 	overrides["availability-file"] = ""
+	// Fonctionnalités optionnelles : ni lues ni écrites, toutes éteintes.
+	overrides["features-file"] = ""
 	overrides["mail-collection"] = "emails_check"
 	overrides["mail-files-collection"] = "email_files_check"
 	overrides["notes-collection"] = "notes_check"

@@ -118,6 +118,8 @@
     	Marqueur du déploiement en attente de confirmation ; vide = ~/.jarvis/deploy.json (le lanceur lit le même)
   -dpi int
     	Résolution de rendu des pages (DPI) (default 200)
+  -features-file string
+    	État des fonctionnalités optionnelles de cette instance (page Admin > Fonctionnalités), toutes éteintes par défaut ; vide = en mémoire, perdu au redémarrage (default "/home/jarvis-test/.jarvis/features.json")
   -folders-collection string
     	Collection MongoDB des dossiers de la bibliothèque (onglet Documents) (default "folders")
   -gdelt-url string

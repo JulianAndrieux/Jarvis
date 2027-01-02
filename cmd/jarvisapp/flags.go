@@ -32,6 +32,7 @@ type httpFlags struct {
 	TailnetOnly                   bool
 	AuthConfig, CamerasURL        string
 	ModuleDir                     string
+	FeaturesFile                  string
 }
 
 type modelFlags struct {
@@ -292,6 +293,7 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.BoolVar(&a.Dev, "agent-dev", true, "Développement automatique des tickets au plan validé (copie de travail git isolée, vérification complète, diff à relire)")
 	fs.StringVar(&a.WorktreesDir, "worktrees-dir", "", "Dossier des copies de travail des tickets ; vide = ~/.jarvis/worktrees")
 	fs.BoolVar(&a.Deploy, "deploy", true, "Déploiement des tickets au diff accepté : fusion vérifiée dans main, essai à blanc, redémarrage sur la nouvelle version (nécessite --agent-dev)")
+	fs.StringVar(&h.FeaturesFile, "features-file", defaultFeaturesFile(), "État des fonctionnalités optionnelles de cette instance (page Admin > Fonctionnalités), toutes éteintes par défaut ; vide = en mémoire, perdu au redémarrage")
 	fs.StringVar(&h.PublicURL, "public-url", "", "Adresse HTTPS publique (proxy TLS local : Tailscale Serve…) par laquelle l'application est aussi atteinte, depuis l'iPhone par exemple ; vide = désactivé. L'écoute reste sur --addr. Exige l'authentification (cf. docs/iphone.md)")
 	fs.StringVar(&h.AllowedHosts, "allowed-hosts", "", "Noms d'hôte acceptés en plus de localhost, des adresses IP de la machine et de Tailscale, de --public-url et du nom de la machine (séparés par des virgules, ex. nom MagicDNS) ; tout autre en-tête Host reçoit 421 (protection contre le rebinding DNS)")
 	fs.StringVar(&h.AuthConfig, "auth-config", defaultAuthConfig(), "Fournisseur d'identité (client OAuth Google + propriétaire de l'instance) — fichier local 0600, jamais une option de ligne de commande (un secret en argument est lisible dans ps) ; fichier absent = authentification désactivée, comportement mono-utilisateur d'avant le jalon 45")

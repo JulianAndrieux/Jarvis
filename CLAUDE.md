@@ -32,6 +32,12 @@ provenance (page + bbox + extrait source) pour chaque valeur extraite.
   n'est allumée en prod **que si le test est bon**. Option éteinte, le
   comportement est exactement celui d'avant (à tester). Une correction de
   bug ou de sécurité n'a pas besoin d'option.
+  **Comment** : la déclarer dans `internal/features` (`declared`), tester
+  `s.Features.Enabled(…)` dans le code, l'allumer dans Admin >
+  Fonctionnalités (sans redémarrage, réglage propre à chaque machine).
+  Jamais d'option en ligne de commande allumée par défaut (norme
+  `TestNewBoolFlags_AreOffByDefault`) ; jamais allumée en prod par un
+  ticket lui-même. Stable en prod : retirer l'option et sa condition.
 - Langage : Go. Stack web (si besoin, plus tard uniquement) : `net/http` +
   `chi` + `templ` + `HTMX`.
 - Aucune donnée ne sort de la machine ; les modèles sont servis localement.

@@ -187,6 +187,7 @@ func run(f *appFlags) error {
 		Limits: claudeLimits, Jobs: jobs, Types: registry, ModuleDir: dir, Tickets: tw.Manager, Agents: st.Agents,
 		NotesStore: st.Notes, Projects: st.Projects, Recorder: st.Recorder, Changeset: st.Changeset, Stager: st.Stager,
 		Mail: mailService, Journal: st.Journal, Calendar: calendarService, Notifier: notifier, CamerasURL: f.HTTP.CamerasURL,
+		Features: openFeatures(f.HTTP.FeaturesFile),
 	})
 	if err != nil {
 		return err

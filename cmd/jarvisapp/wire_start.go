@@ -14,6 +14,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/cameras"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
+	"github.com/JulianAndrieux/Jarvis/internal/features"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/notify"
@@ -43,6 +44,7 @@ type serverDeps struct {
 	Calendar   *calendar.Service
 	Notifier   *notify.Service
 	CamerasURL string
+	Features   *features.Service
 }
 
 // newServer assemble le serveur. Les notifications des tickets sont posées
@@ -50,7 +52,7 @@ type serverDeps struct {
 // confirmation soit annoncée.
 func newServer(d serverDeps) (*Server, error) {
 	srv := &Server{ClaudeLimits: d.Limits, Jobs: d.Jobs, Registry: d.Types, ModuleDir: d.ModuleDir, Tickets: d.Tickets, Agents: d.Agents,
-		Notes: &notes.Service{Store: d.NotesStore, Changes: d.Recorder, Staged: d.Changeset, Stager: d.Stager}, Mail: d.Mail, Journal: d.Journal, Calendar: d.Calendar,
+		Notes: &notes.Service{Store: d.NotesStore, Changes: d.Recorder, Staged: d.Changeset, Stager: d.Stager}, Mail: d.Mail, Journal: d.Journal, Calendar: d.Calendar, Features: d.Features,
 		Projects: &projects.Service{Store: d.Projects, Changes: d.Recorder, Staged: d.Changeset, Stager: d.Stager, DefaultScope: tenancy.LocalScope()}}
 	if d.Notifier != nil {
 		srv.Notify = d.Notifier

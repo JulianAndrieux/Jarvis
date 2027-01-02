@@ -37,6 +37,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/dbsync"
 	"github.com/JulianAndrieux/Jarvis/internal/diagram"
 	"github.com/JulianAndrieux/Jarvis/internal/doctype"
+	"github.com/JulianAndrieux/Jarvis/internal/features"
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
 	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
@@ -63,6 +64,8 @@ import (
 type Server struct {
 	// Cameras : flux des caméras de la maison (nil = onglet désactivé).
 	Cameras *cameras.Client
+	// Features : options d'activation (nil = toutes éteintes).
+	Features *features.Service
 
 	Jobs     *webapp.JobManager
 	Registry *doctype.Registry
@@ -301,6 +304,7 @@ func (s *Server) Routes() chi.Router {
 	s.environmentRoutes(r)
 	s.architectureRoutes(r)
 	s.monitoringRoutes(r)
+	s.featureRoutes(r)
 
 	// Jalon 33 : l'Admin vit sous /admin. Accueil de l'Admin, et les
 	// anciennes adresses (favoris) redirigées, paramètres compris.

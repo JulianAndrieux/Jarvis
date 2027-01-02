@@ -1,0 +1,50 @@
+package templates
+
+import "github.com/JulianAndrieux/Jarvis/internal/features"
+
+// FeaturesPage : les options d'activation de cette instance. host la
+// nomme, pour ne pas confondre test et prod.
+templ FeaturesPage(host string, list []features.State) {
+	@Layout("Jarvis — fonctionnalités", "features") {
+		<div class="page-wide features-page">
+			<div class="page-title">
+				<h2>Fonctionnalités</h2>
+				<span class="muted">Réglages de cette machine : <strong>{ host }</strong>. Toute nouveauté arrive éteinte, est essayée sur le test, puis allumée en prod.</span>
+			</div>
+			if len(list) == 0 {
+				<div class="card">
+					<p>Aucune fonctionnalité en attente d'activation.</p>
+					<p class="muted">Les prochaines nouveautés apparaîtront ici, éteintes.</p>
+				</div>
+			}
+			for _, f := range list {
+				<div class="card" id={ "feature-" + f.ID }>
+					<div class="agent-card-head">
+						<span class="agent-name">{ f.Name }</span>
+						if f.On {
+							<span class="chip chip-type">Allumée</span>
+						} else {
+							<span class="chip">Éteinte</span>
+						}
+					</div>
+					<p>{ f.Description }</p>
+					<p class="muted">
+						Ajoutée le { f.Since }
+						if !f.ChangedAt.IsZero() {
+							· réglée le { f.ChangedAt.Local().Format("02/01/2006 15:04") }
+						}
+					</p>
+					<form method="post" action={ templ.SafeURL("/admin/features/" + f.ID) }>
+						if f.On {
+							<input type="hidden" name="on" value="false"/>
+							<button type="submit" class="button-ghost" aria-label={ "Éteindre " + f.Name }>Éteindre</button>
+						} else {
+							<input type="hidden" name="on" value="true"/>
+							<button type="submit" aria-label={ "Allumer " + f.Name }>Allumer</button>
+						}
+					</form>
+				</div>
+			}
+		</div>
+	}
+}
