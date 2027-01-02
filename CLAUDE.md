@@ -427,6 +427,14 @@ entrée de quelques lignes par ticket récent ; le détail va dans
 `docs/jalons.md` (norme `claudemd_norm_test.go` : 12 lignes par entrée, 700
 lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
 
+- **Onglet Carte de l'Admin (ticket « Understand everything ») : fait (02/01/2027).**
+  - `internal/appmap` : analyse statique (`go/parser`) des paquets, routes
+    et collections, plus la doc d'architecture ; ni modèle, ni envoi. Le
+    module GitHub n'est pas intégré (dépendance, JavaScript, flux sortant).
+  - Option `features.AppMap`, éteinte : ni onglet, ni route, rien n'est lu.
+  - Reste : des explications rédigées par Claude seraient un nouveau flux
+    sortant, à décider par l'utilisateur (ticket à part).
+
 - **Onglet Réseau (surveillance de Tailscale) : fait (02/01/2027).**
   - `internal/netwatch` ne fait que **lire** (`readOnlyCommands`, norme) :
     décision de l'utilisateur, tant que Jarvis s'ouvre sans connexion un

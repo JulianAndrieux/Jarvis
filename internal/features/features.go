@@ -39,10 +39,15 @@ type Feature struct {
 var declared = []Feature{
 	{ID: Network, Name: "Onglet Réseau", Since: "02/01/2027",
 		Description: "Surveille ton réseau Tailscale en lecture seule : appareils, points à corriger, et une notification quand un appareil arrive ou qu'une protection tombe."},
+	{ID: AppMap, Name: "Carte de l'application", Since: "02/01/2027",
+		Description: "Une carte de Jarvis dans l'Admin : écrans, paquets, données, options et flux sortants, lus dans le code et la documentation, sans modèle ni envoi."},
 }
 
 // Network : surveillance du réseau Tailscale (internal/netwatch).
 const Network = "reseau"
+
+// AppMap : la carte de l'application dans l'Admin (internal/appmap).
+const AppMap = "carte"
 
 // Declared rend les fonctionnalités connues de cette version.
 func Declared() []Feature { return append([]Feature(nil), declared...) }

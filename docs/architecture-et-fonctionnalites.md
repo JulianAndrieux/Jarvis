@@ -94,7 +94,7 @@ relecture visuelle ne tourne qu'après une relecture du code favorable
 
 ## Paquets
 
-52 paquets internes, groupés par domaine.
+53 paquets internes, groupés par domaine.
 
 **Pipeline d'extraction**
 
@@ -174,6 +174,7 @@ relecture visuelle ne tourne qu'après une relecture du code favorable
 | `internal/highlight` | Coloration Go aux couleurs de VS Code |
 | `internal/diagram` | Diagramme du modèle de données (SVG) |
 | `internal/projectinfo` | Page Architecture : CLAUDE.md et docs/jalons.md, commits, sondes de l'infrastructure, Markdown échappé ; normes de la documentation ; lit aussi le plan de remédiation de l'audit |
+| `internal/appmap` | Carte de l'application (onglet Carte, option) : paquets, routes, collections et flux sortants, lus statiquement dans le code (`go/parser`) et dans ce document ; rien n'est exécuté ni envoyé |
 
 **Marchés et actualités**
 
@@ -274,7 +275,9 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
 - Admin : `/admin/agents…`, `/admin/activity` (ex-`/activity`, redirigée),
   `/admin/environments…`, `/admin/features` (allumer ou éteindre une
   fonctionnalité : `POST /admin/features/{id}`),
-  `/admin/architecture…`, `/admin/classes…`, `/admin/model`,
+  `/admin/architecture…`, `/admin/map` (carte, option « Carte de
+  l'application » ; `?focus=<paquet>`, fragment `/admin/map/data`),
+  `/admin/classes…`, `/admin/model`,
   `/admin/tests`, `POST /admin/tests/run`, `POST /admin/refresh`.
 
 Version iPhone : application web installable (manifeste, icônes, barre
@@ -552,6 +555,13 @@ dans l'ordre de démarrage (audit QUA-02).
 - **Environnements** : créer, inviter, retirer.
 - **Architecture** : infrastructure sondée en direct, choix techniques,
   jalons, commits et diffs.
+- **Carte** (option « Carte de l'application », éteinte par défaut) :
+  synthèse, écrans et routes avec les paquets qu'ils utilisent, paquets
+  par domaine (rôle, interfaces, dépendances dans les deux sens, fiche
+  d'un paquet), données (collections déclarées, nombre de documents et
+  taille, types de documents et leurs champs), options d'activation et
+  flux sortants. Lu dans le code et ce document, sans modèle ni envoi ;
+  recalculé quand le dépôt change.
 - **Supervision** : charge de la machine (processeur, mémoire, disque,
   réseau, GPU) avec courbes sur l'heure passée, disponibilité de Jarvis
   (24 h, 7 j, 30 j, interruptions), bases MongoDB (taille de chaque base,

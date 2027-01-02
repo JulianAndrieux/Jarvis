@@ -106,6 +106,9 @@ func TestAdminPages_ContentInsideContainer(t *testing.T) {
 			t.Errorf("%s : contenu hors conteneur (classe %q)", path, c)
 		}
 	}
+	if c := firstContentClass(t, page(t, newAppMapServer(t), "/admin/map")); !hasAnyClass(c, "page-wide") {
+		t.Errorf("/admin/map : contenu hors conteneur (classe %q)", c)
+	}
 	as, mgr, _ := newAuthServer(t)
 	rec := getAs(as, signIn(t, mgr, "julian@example.test"), "/admin/environments")
 	if c := firstContentClass(t, rec.Body.String()); !hasAnyClass(c, "page-wide", "page-narrow") {

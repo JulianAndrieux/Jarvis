@@ -5703,6 +5703,50 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestServeSocketProxy*`, `TestStartCheckSite*`,
     `TestSmokeTest_Integration` (binaire compilé, vrai mongod, pages en 200 ;
     ignoré en `-short` ou sans mongod) (cmd/jarvisapp).
+- **Ticket « Understand everything » — onglet Carte de l'Admin : fait
+  (02/01/2027).**
+  - **Besoin** : comprendre Jarvis d'un coup d'œil (données, fonctionnalités,
+    écrans, interfaces), à la manière du projet GitHub « Understand-Anything ».
+  - **Pourquoi pas le module lui-même** : c'est une extension de Claude Code
+    qui fait lire le code par des agents et sert un tableau de bord
+    React/Node. Trois règles l'excluent : dépendance nouvelle et réglages
+    `.claude/` soumis à validation humaine (SEC-04), tout JavaScript dans
+    `static/app.js` sous CSP `script-src 'self'`, et faire résumer le code
+    par Claude hors du cycle des tickets serait un nouveau flux sortant, non
+    décidé. On reprend l'idée (un graphe navigable), construite par Jarvis.
+  - **`internal/appmap`** : analyse statique en bibliothèque standard
+    (`go/parser`, `go/ast`, `go/doc`) — rien n'est compilé ni exécuté, aucun
+    modèle. Paquets (résumé du commentaire de paquet, fichiers, lignes hors
+    `_templ.go`, tests, interfaces exportées, imports dans les deux sens),
+    routes `r.Get("/…", h)` de `cmd/jarvisapp` (groupe = fonction qui les
+    déclare, paquets importés par le fichier du handler, gabarits exclus),
+    collections (`*-collection` et préfixes `*-prefix` de `flags.go`), rôles
+    et domaines (sections « Paquets » et « Binaires ») et flux sortants lus
+    dans `docs/architecture-et-fonctionnalites.md`. Une source illisible ou
+    une section renommée devient un avertissement affiché, jamais un
+    silence ; seul un dossier sans `go.mod` est une erreur.
+  - **Écran** `/admin/map` (propriétaire) : synthèse chiffrée, écrans et
+    routes, paquets par domaine, fiche d'un paquet (`?focus=`, paquet
+    inconnu : 404 sans écho), données (fragment `/admin/map/data` : nombre
+    de documents et taille par collection, par les mêmes mesures que la
+    Supervision, jointes aux options ; types de documents du registre et
+    leurs champs), options d'activation, flux sortants. Simples liens, pas
+    de JavaScript, pas de `templ.Raw`.
+  - **Option `features.AppMap` (« carte »)**, éteinte par défaut : ni lien,
+    ni route, rien n'est lu. Aucun flag ajouté (`flags.golden` inchangé).
+  - **Cache** : carte construite à la première visite et gardée tant que
+    `projectinfo.Fingerprint` ne change pas ; un échec n'est jamais gardé ;
+    sans dépôt git, reconstruite à chaque visite avec un avertissement.
+  - **Rien ne sort de la machine** : ni le code, ni les données ; les
+    chiffres des collections sont des comptes, aucun document n'est lu.
+  - **Reste** : des explications rédigées en langage naturel (ce que fait
+    Understand-Anything avec un LLM) demanderaient d'envoyer le code à
+    Claude en dehors des tickets — nouveau flux sortant, à décider
+    explicitement par l'utilisateur, ticket à part. Recette : REC-28.
+  - Tests : `internal/appmap` (mini-dépôt écrit dans un dossier jetable ;
+    `TestBuild_RealRepository`, garde anti-dérive sur le vrai dépôt) ;
+    `TestAppMap_*`, `TestBuildAppMapData`, `TestDocTypeViews`, cas
+    `/admin/map` de `TestAdminPages_ContentInsideContainer` (cmd/jarvisapp).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

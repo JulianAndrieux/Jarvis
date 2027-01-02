@@ -293,3 +293,15 @@ notification « Nouvel appareil dans ton réseau » en 5 minutes au plus.
 **Dernière vérification** : 2027-01-02
 **Notes** : instance de test, vrai réseau ; nouvel appareil simulé en le
 retirant des appareils déjà connus.
+
+### REC-28 — Carte de l'application
+**Geste** : sur l'instance de test, allumer l'option « Carte de
+l'application » (Admin › Fonctionnalités), ouvrir Admin › Carte, puis la
+fiche d'un paquet (par exemple `internal/notes`) et ses liens.
+**Attendu** : aucun avertissement ; les chiffres des collections
+correspondent à ceux de la Supervision ; chaque lien de paquet ouvre sa
+fiche ; les écrans qui s'en servent sont ceux attendus. Option éteinte :
+plus d'onglet, `/admin/map` en 404.
+**Dernière vérification** : jamais
+**Notes** : la carte est gardée tant que le dépôt ne change pas ; après un
+déploiement, la première visite la reconstruit (moins d'une seconde).

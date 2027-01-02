@@ -7,7 +7,7 @@ package templates
 var adminPages = map[string]bool{
 	"agents": true, "activity": true, "architecture": true, "classes": true,
 	"model": true, "tests": true, "environments": true, "monitoring": true,
-	"features": true,
+	"features": true, "appmap": true,
 }
 
 func isAdmin(active string) bool { return adminPages[active] }

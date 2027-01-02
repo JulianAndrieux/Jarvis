@@ -782,6 +782,9 @@ templ Layout(title string, active string) {
 						<a href="/admin/agents" class={ templ.KV("active", active == "agents") }>Agents</a>
 						<a href="/admin/activity" class={ templ.KV("active", active == "activity") }>Activité</a>
 						<a href="/admin/architecture" class={ templ.KV("active", active == "architecture") }>Architecture</a>
+						if hasAppMapTab(ctx) {
+							<a href="/admin/map" class={ templ.KV("active", active == "appmap") }>Carte</a>
+						}
 						<a href="/admin/features" class={ templ.KV("active", active == "features") }>Fonctionnalités</a>
 						<a href="/admin/monitoring" class={ templ.KV("active", active == "monitoring") }>Supervision</a>
 						<a href="/admin/classes" class={ templ.KV("active", active == "classes") }>Classes</a>

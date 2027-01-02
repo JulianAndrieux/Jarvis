@@ -63,6 +63,9 @@ import (
 // interne (aucune dépendance croisée entre elles) — seule la présentation
 // (nav, layout) est commune.
 type Server struct {
+	// appMap : la carte de l'onglet Carte, gardée tant que le dépôt ne
+	// change pas (option features.AppMap).
+	appMap appMapCache
 	// Network : surveillance de Tailscale (nil = onglet désactivé).
 	Network *netwatch.Watcher
 	// Cameras : flux des caméras de la maison (nil = onglet désactivé).
@@ -247,6 +250,7 @@ func (s *Server) Routes() chi.Router {
 	// portée entre dans l'application.
 	r.Use(s.withScope)
 	r.Use(s.withNetworkTab)
+	r.Use(s.withAppMapTab)
 
 	s.authRoutes(r)
 	s.pwaRoutes(r)
@@ -310,6 +314,7 @@ func (s *Server) Routes() chi.Router {
 	s.architectureRoutes(r)
 	s.monitoringRoutes(r)
 	s.featureRoutes(r)
+	s.appMapRoutes(r)
 
 	// Jalon 33 : l'Admin vit sous /admin. Accueil de l'Admin, et les
 	// anciennes adresses (favoris) redirigées, paramètres compris.

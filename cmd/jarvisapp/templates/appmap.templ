@@ -1,0 +1,261 @@
+package templates
+
+import "strings"
+
+// Onglet Carte de l'Admin (option features.AppMap) : la carte de Jarvis,
+// lue dans le code et la documentation d'architecture. Lecture seule ; la
+// navigation se fait par liens (?focus=<paquet>), sans JavaScript.
+templ AppMapPage(v AppMapView) {
+	@Layout("Jarvis — carte", "appmap") {
+		<div class="page-wide appmap-page">
+			<style>
+				.appmap-page .map-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .75rem; }
+				.appmap-page .map-stats .card { margin: 0; text-align: center; }
+				.appmap-page .map-big { font-size: 1.6rem; font-weight: 600; display: block; }
+				.appmap-page table { width: 100%; }
+				.appmap-page td.num, .appmap-page th.num { text-align: right; white-space: nowrap; }
+				.appmap-page td { vertical-align: top; }
+				.appmap-page .map-links a { margin-right: .5rem; white-space: nowrap; }
+				.appmap-page .map-warn { color: var(--warn); }
+				.appmap-page details > summary { cursor: pointer; padding: .3rem 0; }
+				.appmap-page h3 { margin-top: 1.5rem; }
+			</style>
+			<div class="page-title">
+				<h2>Carte</h2>
+				<span class="muted">Jarvis vu de l'intérieur : écrans, paquets, données, options et flux sortants.</span>
+			</div>
+			<p class="muted">
+				Lu dans le code (analyse statique, rien n'est exécuté) et dans la documentation
+				d'architecture ; recalculé quand le dépôt change. Aucun modèle, rien ne sort de la machine.
+			</p>
+			if v.Error != "" {
+				<div class="card">
+					<p class="map-warn"><strong>Carte indisponible :</strong> { v.Error }</p>
+					<p class="muted">Le dossier du code (--module-dir) doit être la racine du dépôt de Jarvis.</p>
+				</div>
+			} else {
+				if len(v.Warnings) > 0 {
+					<div class="card">
+						<h3>Avertissements</h3>
+						<p class="muted">Une source a changé de forme ou n'a pas pu être lue : la carte est incomplète.</p>
+						<ul>
+							for _, w := range v.Warnings {
+								<li class="map-warn">{ w }</li>
+							}
+						</ul>
+					</div>
+				}
+				if v.Focus != nil {
+					@appMapFocus(*v.Focus)
+				}
+				<h3>Synthèse</h3>
+				<div class="map-stats">
+					for _, s := range v.Stats {
+						<div class="card"><span class="map-big">{ itoa(s.Value) }</span><span class="muted">{ s.Label }</span></div>
+					}
+				</div>
+				<h3>Écrans et routes</h3>
+				<p class="muted">Regroupées par la fonction qui les déclare ; « utilise » : les paquets importés par le fichier du handler.</p>
+				<div class="card">
+					for _, g := range v.Groups {
+						<details>
+							<summary><strong>{ g.Name }</strong> <span class="muted">· { itoa(len(g.Routes)) } routes</span></summary>
+							@appMapRoutes(g.Routes)
+						</details>
+					}
+				</div>
+				<h3>Paquets</h3>
+				for _, d := range v.Domains {
+					<div class="card">
+						<h4>{ d.Name } <span class="muted">· { itoa(len(d.Packages)) } paquets</span></h4>
+						<table>
+							<thead><tr><th>Paquet</th><th>Rôle</th><th class="num">Fichiers</th><th class="num">Lignes</th><th class="num">Tests</th><th>Interfaces</th><th class="num">Dépend de</th><th class="num">Utilisé par</th></tr></thead>
+							<tbody>
+								for _, p := range d.Packages {
+									<tr>
+										<td><a href={ focusURL(p.Path) }><code>{ p.Path }</code></a></td>
+										<td>
+											{ dashIfEmpty(p.Role) }
+											if p.Summary != "" && p.Summary != p.Role {
+												<br/><span class="muted">{ p.Summary }</span>
+											}
+										</td>
+										<td class="num">{ itoa(p.Files) }</td>
+										<td class="num">{ itoa(p.Lines) }</td>
+										<td class="num">{ itoa(p.TestFiles) }</td>
+										<td>{ dashIfEmpty(strings.Join(p.Interfaces, ", ")) }</td>
+										<td class="num">{ itoa(len(p.Imports)) }</td>
+										<td class="num">{ itoa(len(p.ImportedBy)) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+				<h3>Données</h3>
+				<div hx-get="/admin/map/data" hx-trigger="load" hx-swap="innerHTML">
+					<p class="muted">Mesure des collections…</p>
+				</div>
+				<h3>Options d'activation</h3>
+				<div class="card">
+					<p class="muted">Toute nouveauté arrive éteinte ; on l'allume dans <a href="/admin/features">Fonctionnalités</a>.</p>
+					<table>
+						<thead><tr><th>Option</th><th>État</th><th>Ce qu'elle fait</th><th>Depuis</th></tr></thead>
+						<tbody>
+							for _, f := range v.Features {
+								<tr>
+									<td>{ f.Name }</td>
+									<td>
+										if f.On {
+											<span class="chip chip-type">Allumée</span>
+										} else {
+											<span class="chip">Éteinte</span>
+										}
+									</td>
+									<td>{ f.Description }</td>
+									<td>{ f.Since }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+				<h3>Flux sortants</h3>
+				<div class="card">
+					<p class="muted">Ce qui quitte la machine, et l'option qui le coupe : des exceptions décidées une à une.</p>
+					<table>
+						<thead><tr><th>#</th><th>Ce qui part</th><th>Vers</th><th>Option qui coupe</th></tr></thead>
+						<tbody>
+							for _, f := range v.Flows {
+								<tr><td>{ f.Num }</td><td>{ f.What }</td><td>{ f.To }</td><td>{ f.Cut }</td></tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ appMapRoutes(routes []RouteView) {
+	<table>
+		<thead><tr><th>Méthode</th><th>Adresse</th><th>Handler</th><th>Fichier</th><th>Utilise</th></tr></thead>
+		<tbody>
+			for _, r := range routes {
+				<tr>
+					<td><code>{ r.Method }</code></td>
+					<td>
+						<code>{ r.Pattern }</code>
+						if r.OwnerOnly {
+							<span class="chip">propriétaire</span>
+						}
+					</td>
+					<td><code>{ r.Handler }</code></td>
+					<td class="muted">{ r.File }:{ itoa(r.Line) }</td>
+					<td class="map-links">
+						for _, u := range r.Uses {
+							<a href={ focusURL(u) }>{ u }</a>
+						}
+					</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+templ appMapPackageLinks(paths []string) {
+	if len(paths) == 0 {
+		<span class="muted">aucun</span>
+	}
+	<span class="map-links">
+		for _, p := range paths {
+			<a href={ focusURL(p) }>{ p }</a>
+		}
+	</span>
+}
+
+templ appMapFocus(f PackageFocusView) {
+	<div class="card" id="fiche">
+		<div class="agent-card-head">
+			<span class="agent-name"><code>{ f.Package.Path }</code></span>
+			if f.Package.Binary {
+				<span class="chip chip-type">binaire</span>
+			}
+			<a href="/admin/map" class="button-ghost">Fermer la fiche</a>
+		</div>
+		<p>{ dashIfEmpty(f.Package.Role) }</p>
+		if f.Package.Summary != "" {
+			<p class="muted">{ f.Package.Summary }</p>
+		}
+		<p class="muted">
+			Domaine : { dashIfEmpty(f.Package.Domain) } · paquet { f.Package.Name } · { itoa(f.Package.Files) } fichiers, { itoa(f.Package.Lines) } lignes, { itoa(f.Package.TestFiles) } fichiers de tests
+		</p>
+		<p><strong>Interfaces (ports) :</strong> { dashIfEmpty(strings.Join(f.Package.Interfaces, ", ")) }</p>
+		<p><strong>Importe :</strong> @appMapPackageLinks(f.Package.Imports)</p>
+		<p><strong>Importé par :</strong> @appMapPackageLinks(f.Package.ImportedBy)</p>
+		<h4>Écrans qui s'en servent</h4>
+		if len(f.Routes) == 0 {
+			<p class="muted">Aucune route n'importe ce paquet directement.</p>
+		} else {
+			@appMapRoutes(f.Routes)
+		}
+	</div>
+}
+
+// AppMapData : le fragment Données (collections mesurées, types de
+// documents), chargé à part comme la Supervision.
+templ AppMapData(v AppMapDataView) {
+	<div class="card">
+		if v.Measured {
+			<p class="muted">Chiffres du serveur { v.Server }, toutes bases d'environnement confondues ; rien du contenu n'est lu.</p>
+		} else {
+			<p class="map-warn">Base non mesurée : seules les collections déclarées sont listées.</p>
+		}
+		for _, e := range v.Errors {
+			<p class="map-warn">{ e }</p>
+		}
+		<table>
+			<thead><tr><th>Collection</th><th>Option</th><th>Contenu</th><th class="num">Documents</th><th class="num">Taille</th></tr></thead>
+			<tbody>
+				for _, r := range v.Rows {
+					<tr>
+						<td>
+							if r.Others {
+								<span class="muted">{ r.Name }</span>
+							} else {
+								<code>{ r.Name }</code>
+							}
+						</td>
+						<td>
+							if r.Declared {
+								<code>--{ r.Flag }</code>
+							} else if !r.Others {
+								<span class="muted">sans option déclarée</span>
+							}
+						</td>
+						<td>{ r.Description }</td>
+						<td class="num">{ countText(r) }</td>
+						<td class="num">{ sizeText(r) }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+	<div class="card">
+		<h4>Types de documents</h4>
+		<p class="muted">Le registre de l'extraction : chaque type et les champs qu'on en tire.</p>
+		for _, d := range v.DocTypes {
+			<details>
+				<summary><code>{ d.Name }</code> <span class="muted">· { itoa(len(d.Fields)) } champs</span></summary>
+				<p>{ d.Description }</p>
+				<table>
+					<thead><tr><th>Champ</th><th>JSON</th><th>Type</th><th>Description</th></tr></thead>
+					<tbody>
+						for _, f := range d.Fields {
+							<tr><td><code>{ f.Name }</code></td><td><code>{ f.JSON }</code></td><td>{ f.Type }</td><td>{ f.Description }</td></tr>
+						}
+					</tbody>
+				</table>
+			</details>
+		}
+	</div>
+}
