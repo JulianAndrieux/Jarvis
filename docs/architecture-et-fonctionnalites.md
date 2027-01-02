@@ -527,7 +527,9 @@ dans l'ordre de démarrage (audit QUA-02).
   par type, statut et date, grille de miniatures ; fiche avec aperçu à
   gauche et onglets Données, Texte OCR, Analyse LLM, Infos ; tags,
   commentaire, changement de type, traitement IA, rangement, suppression ;
-  notes et tâches liées.
+  notes et tâches liées. Option `glisser-deposer` : dossiers et documents
+  se rangent à la souris, lâchés sur un dossier de l'arbre, la Racine, une
+  tuile ou le fil d'Ariane, comme dans l'Explorateur Windows.
 - **Emails** : à répondre par défaut, catégories, à payer, recherche ;
   fiche avec tri, paiement, tâche, note, brouillon, pièces jointes.
 - **Notes** : notes en boîtes Markdown, épinglées, tags, lignes `^` qui

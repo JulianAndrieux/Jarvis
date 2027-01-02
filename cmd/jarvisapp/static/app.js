@@ -6,7 +6,8 @@
 // Conventions :
 //   - les actions passent par la délégation sur document : data-action="…",
 //     data-confirm="…" (formulaire), data-autosubmit (champ), data-fallback
-//     (image), data-filter-types, data-md ;
+//     (image), data-filter-types, data-md, data-drag-folder /
+//     data-drop-folder / data-drag-doc (glisser-déposer, Documents) ;
 //   - ce qui s'initialise par page passe par htmx.onLoad, appelé au
 //     chargement et après chaque échange htmx (marqueurs idempotents).
 // Un nouveau comportement va ici, jamais dans un gabarit.
@@ -369,6 +370,94 @@
 	// Onglet caché : le direct s'arrête.
 	document.addEventListener("visibilitychange", function () {
 		if (document.hidden) { camTiles().forEach(function (t) { if (t.classList.contains("live")) { camStill(t); } }); }
+	});
+
+	// --- Documents : glisser-déposer (option « glisser-deposer ») -----------
+
+	// Comme dans l'Explorateur Windows : un dossier (arbre, tuile) ou un
+	// document se lâche sur un dossier (arbre, Racine, tuile, fil d'Ariane).
+	// Tout est borné à [data-folder-dnd], que le gabarit ne pose qu'option
+	// allumée : éteinte, ces écouteurs ne font rien. Le serveur refuse de
+	// toute façon une boucle ou un nom déjà pris (message dans
+	// #folder-message) ; ici, seulement les refus évidents.
+	var dnd = null; // { kind: "folder"|"doc", id, parent|folder, li, el }
+	function dndScope(el) { return el && el.closest ? el.closest("[data-folder-dnd]") : null; }
+	function dndTarget(el) {
+		var t = el && el.closest ? el.closest("[data-drop-folder]") : null;
+		return t && dndScope(t) ? t : null;
+	}
+	function dndAllowed(t) {
+		if (!dnd || !t) { return false; }
+		var dest = t.getAttribute("data-drop-folder");
+		if (dnd.kind === "folder") {
+			if (dest === dnd.id || dest === dnd.parent) { return false; }
+			if (dnd.li && dnd.li.contains(t)) { return false; } // un descendant, dans l'arbre
+			return true;
+		}
+		return dest !== dnd.folder;
+	}
+	function dndReset() {
+		document.querySelectorAll(".drop-target,.dragging-source").forEach(function (el) {
+			el.classList.remove("drop-target", "dragging-source");
+		});
+		dnd = null;
+	}
+	// dndMoveDocs passe par #move-form (ses cases « ids ») : si la carte
+	// attrapée n'est pas cochée, elle seule part ; sinon, toute la sélection.
+	function dndMoveDocs(dest) {
+		var form = document.getElementById("move-form");
+		var then = form && form.querySelector("[data-move-then]");
+		var sel = form && form.querySelector('select[name="folder"]');
+		if (!form || !then || !sel) { return; }
+		var box = dnd.el.querySelector('input[name="ids"]');
+		if (!box) { return; }
+		if (!box.checked) {
+			document.querySelectorAll('input[form="move-form"][name="ids"]').forEach(function (b) { b.checked = false; });
+			box.checked = true;
+		}
+		sel.value = dest;
+		then.value = "stay";
+		form.requestSubmit();
+		then.value = ""; // htmx a lu les valeurs pendant « submit »
+	}
+	document.addEventListener("dragstart", function (e) {
+		var el = e.target && e.target.closest ? e.target.closest("[data-drag-folder],[data-drag-doc]") : null;
+		if (!el || !dndScope(el)) { return; }
+		if (el.hasAttribute("data-drag-folder")) {
+			dnd = { kind: "folder", id: el.getAttribute("data-drag-folder"),
+				parent: el.getAttribute("data-folder-parent") || "", li: el.closest("li"), el: el };
+		} else {
+			dnd = { kind: "doc", id: el.getAttribute("data-drag-doc"),
+				folder: el.getAttribute("data-doc-folder") || "", el: el };
+		}
+		e.dataTransfer.effectAllowed = "move";
+		e.dataTransfer.setData("text/plain", dnd.id); // Firefox exige des données
+		el.classList.add("dragging-source");
+	});
+	document.addEventListener("dragover", function (e) {
+		var t = dndTarget(e.target);
+		if (!dndAllowed(t)) { return; }
+		e.preventDefault();
+		e.dataTransfer.dropEffect = "move";
+		t.classList.add("drop-target");
+	});
+	document.addEventListener("dragleave", function (e) {
+		var t = dndTarget(e.target);
+		if (t && !t.contains(e.relatedTarget)) { t.classList.remove("drop-target"); }
+	});
+	document.addEventListener("dragend", dndReset);
+	document.addEventListener("drop", function (e) {
+		var t = dndTarget(e.target);
+		if (!dndAllowed(t)) { if (dnd) { dndReset(); } return; }
+		e.preventDefault(); // pas de navigation vers le lien lâché
+		var dest = t.getAttribute("data-drop-folder");
+		if (dnd.kind === "folder") {
+			htmx.ajax("POST", "/folders/" + encodeURIComponent(dnd.id) + "/move",
+				{ target: "#folder-message", values: { parent: dest, then: "stay" } });
+		} else {
+			dndMoveDocs(dest);
+		}
+		dndReset();
 	});
 
 	// --- Initialisations par page (chargement et chaque échange htmx) -------

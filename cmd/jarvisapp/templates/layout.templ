@@ -408,6 +408,10 @@ templ Layout(title string, active string) {
 				.doc-card-wrap { position: relative; }
 				.card-select { position: absolute; top: .5rem; left: .5rem; z-index: 2; background: var(--surface); border-radius: 6px; padding: .1rem .25rem; }
 				.move-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 0 0 1rem; }
+				/* Glisser-déposer (option « glisser-deposer ») */
+				[data-folder-dnd] [draggable="true"] { cursor: grab; }
+				[data-folder-dnd] .dragging-source { opacity: .45; }
+				[data-folder-dnd] .drop-target { outline: 2px dashed var(--accent); outline-offset: 2px; background: var(--surface-2); }
 				.folder-chip { font-size: .72rem; color: var(--muted); }
 				#folder-form { display: flex; gap: .4rem; align-items: center; margin-top: .6rem; }
 				/* Jalon 25 : tous types de fichiers */

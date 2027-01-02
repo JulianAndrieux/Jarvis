@@ -5780,6 +5780,38 @@ décisions : `docs/plan-multi-environnement.md`.
     `TestBuild_RealRepository`, garde anti-dérive sur le vrai dépôt) ;
     `TestAppMap_*`, `TestBuildAppMapData`, `TestDocTypeViews`, cas
     `/admin/map` de `TestAdminPages_ContentInsideContainer` (cmd/jarvisapp).
+- **Ticket « Drag and drop folder » — glisser-déposer dans Documents : fait
+  (02/01/2027).**
+  - **Besoin** : « drag and drop les folders comme dans Windows ». Retenu :
+    ranger à la souris dans la bibliothèque, comme l'Explorateur — un
+    dossier (arbre, tuile de sous-dossier) ou un document (carte) se lâche
+    sur un dossier de l'arbre, « 🏠 Racine », une tuile ou un maillon du fil
+    d'Ariane. Plusieurs documents cochés partent ensemble ; une carte non
+    cochée part seule (la sélection est alors remplacée par elle).
+  - **Aucune règle nouvelle côté serveur** : `POST /folders/{id}/move`
+    (`MoveFolder`) et `POST /documents/move` (`MoveDocuments`, par le
+    formulaire `#move-form`), immédiats et journalisés comme les menus. Les
+    refus (dossier sous lui-même ou un descendant, nom déjà pris) s'affichent
+    dans `#folder-message` ; le script écarte seulement les refus évidents
+    (sur soi-même, sur son parent actuel, sur un descendant visible dans
+    l'arbre).
+  - **Rester sur la page** : un dépôt envoie `then=stay` ; le serveur répond
+    alors `HX-Refresh: true` au lieu d'ouvrir le dossier déplacé
+    (`afterMove`) — seulement option allumée, sinon `HX-Redirect` comme avant.
+  - **Option `features.FolderDragDrop` (« glisser-deposer »)**, éteinte par
+    défaut : aucun attribut `draggable`/`data-*`, aucun champ `then`, et
+    `then=stay` ignoré. Le JavaScript (`static/app.js`, délégation sur
+    `document`) ne fait rien hors d'un `[data-folder-dnd]`. Le CSS ajouté
+    (curseur, cible en pointillés) est inerte sans ces attributs.
+  - **Limites** : pas de glisser au doigt (iPhone) — les menus « ↪ Déplacer »
+    et la barre de sélection restent. Un refus peut s'afficher hors écran si
+    l'arbre est long.
+  - **Hors périmètre** : lâcher dans Jarvis un dossier venu du bureau Windows
+    pour l'**importer** (`webkitGetAsEntry`, parcours récursif, envoi
+    `dirfile`/`path` existant) — ticket à part. Recette : REC-29.
+  - Tests : `TestDragDrop_*` (cmd/jarvisapp : page et réponses éteinte à
+    l'identique, marqueurs allumée, `HX-Refresh`, refus, journal, câblage
+    d'`app.js`), `TestDnDAttrs_*` (templates, échappement compris).
 
 **Reste à valider en conditions réelles** : voir `docs/recette.md` (points
 à `jamais`) — notamment les trois tests des jobs sur Atlas, corrigés par

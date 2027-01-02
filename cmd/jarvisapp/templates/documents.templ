@@ -41,6 +41,7 @@ type FolderOption struct {
 // documents de tout son sous-arbre.
 type FolderNode struct {
 	ID       string
+	Parent   string // identifiant du parent ("" : racine)
 	Name     string
 	Count    int
 	Open     bool // sur le chemin du dossier courant
@@ -78,6 +79,44 @@ type DocumentsView struct {
 	// Assistant : l'assistant est actif (lien « Demander à l'assistant »,
 	// dont les fichiers joints iront dans le dossier courant).
 	Assistant bool
+	// DragDrop : option features.FolderDragDrop allumée et dossiers
+	// configurés (glisser-déposer des dossiers et documents).
+	DragDrop bool
+}
+
+// Glisser-déposer (option features.FolderDragDrop) : attributs data-* lus
+// par static/app.js. Éteint, aucun attribut : le HTML est celui d'avant.
+
+// libraryAttrs : la bibliothèque, portée du glisser-déposer.
+func libraryAttrs(on bool) templ.Attributes {
+	if !on {
+		return nil
+	}
+	return templ.Attributes{"data-folder-dnd": "1"}
+}
+
+// dragFolderAttrs : un dossier qu'on attrape, et sur lequel on peut lâcher.
+func dragFolderAttrs(id, parent string, on bool) templ.Attributes {
+	if !on {
+		return nil
+	}
+	return templ.Attributes{"draggable": "true", "data-drag-folder": id, "data-folder-parent": parent, "data-drop-folder": id}
+}
+
+// dropFolderAttrs : un dossier sur lequel on peut lâcher ("" : la racine).
+func dropFolderAttrs(id string, on bool) templ.Attributes {
+	if !on {
+		return nil
+	}
+	return templ.Attributes{"data-drop-folder": id}
+}
+
+// dragDocAttrs : un document qu'on attrape.
+func dragDocAttrs(id, folder string, on bool) templ.Attributes {
+	if !on {
+		return nil
+	}
+	return templ.Attributes{"draggable": "true", "data-drag-doc": id, "data-doc-folder": folder}
 }
 
 // assistantHref : l'assistant, avec le dossier courant comme destination
@@ -247,12 +286,12 @@ templ DocumentsPage(v DocumentsView) {
 				</span>
 			</div>
 			if v.Folders {
-				<div class="library">
+				<div class="library" { libraryAttrs(v.DragDrop)... }>
 					<nav class="folder-tree" aria-label="Dossiers">
 						<ul>
 							<li>
-								<a href="/documents" class={ templ.KV("current", v.FolderID == "") }>🏠 Racine <span class="folder-count">{ fmt.Sprint(v.RootCount) }</span></a>
-								@folderBranch(v.Tree)
+								<a href="/documents" class={ templ.KV("current", v.FolderID == "") } { dropFolderAttrs("", v.DragDrop)... }>🏠 Racine <span class="folder-count">{ fmt.Sprint(v.RootCount) }</span></a>
+								@folderBranch(v.Tree, v.DragDrop)
 							</li>
 						</ul>
 					</nav>
@@ -269,7 +308,7 @@ templ DocumentsPage(v DocumentsView) {
 
 // folderBranch : un niveau de l'arbre, dépliable ; ouvert sur le chemin du
 // dossier courant.
-templ folderBranch(nodes []FolderNode) {
+templ folderBranch(nodes []FolderNode, dnd bool) {
 	if len(nodes) > 0 {
 		<ul>
 			for _, n := range nodes {
@@ -277,12 +316,12 @@ templ folderBranch(nodes []FolderNode) {
 					if len(n.Children) > 0 {
 						<details open?={ n.Open }>
 							<summary>
-								<a href={ templ.SafeURL(folderHref(n.ID)) } class={ templ.KV("current", n.Current) }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
+								<a href={ templ.SafeURL(folderHref(n.ID)) } class={ templ.KV("current", n.Current) } { dragFolderAttrs(n.ID, n.Parent, dnd)... }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
 							</summary>
-							@folderBranch(n.Children)
+							@folderBranch(n.Children, dnd)
 						</details>
 					} else {
-						<a class={ "leaf", templ.KV("current", n.Current) } href={ templ.SafeURL(folderHref(n.ID)) }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
+						<a class={ "leaf", templ.KV("current", n.Current) } href={ templ.SafeURL(folderHref(n.ID)) } { dragFolderAttrs(n.ID, n.Parent, dnd)... }>📁 { n.Name } <span class="folder-count">{ fmt.Sprint(n.Count) }</span></a>
 					}
 				</li>
 			}
@@ -293,10 +332,10 @@ templ folderBranch(nodes []FolderNode) {
 templ libraryContent(v DocumentsView) {
 	if v.Folders {
 		<div class="breadcrumb">
-			<a href="/documents">Racine</a>
+			<a href="/documents" { dropFolderAttrs("", v.DragDrop)... }>Racine</a>
 			for _, c := range v.Breadcrumb {
 				<span>›</span>
-				<a href={ templ.SafeURL(folderHref(c.ID)) }>{ c.Path[strings.LastIndex(c.Path, "/")+1:] }</a>
+				<a href={ templ.SafeURL(folderHref(c.ID)) } { dropFolderAttrs(c.ID, v.DragDrop)... }>{ c.Path[strings.LastIndex(c.Path, "/")+1:] }</a>
 			}
 		</div>
 		if v.FolderID != "" {
@@ -348,7 +387,7 @@ templ libraryContent(v DocumentsView) {
 	if len(v.Subfolders) > 0 && !v.Searching {
 		<div class="subfolders">
 			for _, sf := range v.Subfolders {
-				<a class="subfolder" href={ templ.SafeURL(folderHref(sf.ID)) }>📁 { sf.Name } <span class="folder-count">{ fmt.Sprint(sf.Count) }</span></a>
+				<a class="subfolder" href={ templ.SafeURL(folderHref(sf.ID)) } { dragFolderAttrs(sf.ID, sf.Parent, v.DragDrop)... }>📁 { sf.Name } <span class="folder-count">{ fmt.Sprint(sf.Count) }</span></a>
 			}
 		</div>
 	}
@@ -382,12 +421,15 @@ templ libraryContent(v DocumentsView) {
 						<option value={ o.ID }>{ o.Path }</option>
 					}
 				</select>
+				if v.DragDrop {
+					<input type="hidden" name="then" value="" data-move-then/>
+				}
 				<button type="submit">Déplacer</button>
 			</form>
 		}
 		<div class="doc-grid">
 			for _, d := range v.Docs {
-				<div class="doc-card-wrap">
+				<div class="doc-card-wrap" { dragDocAttrs(d.ID, d.FolderID, v.DragDrop)... }>
 					if v.Folders {
 						<label class="card-select" title="Sélectionner"><input type="checkbox" form="move-form" name="ids" value={ d.ID }/></label>
 					}

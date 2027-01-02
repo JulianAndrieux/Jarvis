@@ -41,7 +41,12 @@ var declared = []Feature{
 		Description: "Surveille ton réseau Tailscale en lecture seule : appareils, points à corriger, et une notification quand un appareil arrive ou qu'une protection tombe."},
 	{ID: AppMap, Name: "Carte de l'application", Since: "02/01/2027",
 		Description: "Une carte de Jarvis dans l'Admin : écrans, paquets, données, options et flux sortants, lus dans le code et la documentation, sans modèle ni envoi."},
+	{ID: FolderDragDrop, Name: "Glisser-déposer dans Documents", Since: "02/01/2027",
+		Description: "Dans Documents, attrape un dossier ou un document à la souris et lâche-le sur un dossier (arbre, sous-dossiers, fil d'Ariane) pour l'y ranger, comme dans l'Explorateur Windows."},
 }
+
+// FolderDragDrop : glisser-déposer des dossiers et documents (page Documents).
+const FolderDragDrop = "glisser-deposer"
 
 // Network : surveillance du réseau Tailscale (internal/netwatch).
 const Network = "reseau"

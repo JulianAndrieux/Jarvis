@@ -433,6 +433,12 @@ entrée de quelques lignes par ticket récent ; le détail va dans
 `docs/jalons.md` (norme `claudemd_norm_test.go` : 12 lignes par entrée, 700
 lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
 
+- **Glisser-déposer dans Documents (ticket « Drag and drop folder ») : fait (02/01/2027).**
+  - Dossiers (arbre, tuiles) et documents se lâchent sur un dossier de
+    l'arbre, la Racine, une tuile ou le fil d'Ariane ; `MoveFolder` /
+    `MoveDocuments` inchangés (refus affichés, journal), `then=stay`.
+  - Option `features.FolderDragDrop`, éteinte : page et réponses d'avant.
+
 - **Onglet Carte de l'Admin (ticket « Understand everything ») : fait (02/01/2027).**
   - `internal/appmap` : analyse statique (`go/parser`) des paquets, routes
     et collections, plus la doc d'architecture ; ni modèle, ni envoi. Le

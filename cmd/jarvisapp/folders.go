@@ -17,6 +17,7 @@ import (
 
 	"github.com/JulianAndrieux/Jarvis/cmd/jarvisapp/templates"
 	"github.com/JulianAndrieux/Jarvis/internal/changes"
+	"github.com/JulianAndrieux/Jarvis/internal/features"
 	"github.com/JulianAndrieux/Jarvis/internal/webapp"
 )
 
@@ -104,7 +105,19 @@ func (s *Server) handleFolderMove(w http.ResponseWriter, r *http.Request) {
 		folderError(w, r, err)
 		return
 	}
-	w.Header().Set("HX-Redirect", folderURL(id))
+	s.afterMove(w, r, id)
+}
+
+// afterMove : réponse d'un déplacement réussi. Depuis le glisser-déposer
+// (then=stay, option features.FolderDragDrop), la page courante est
+// rechargée, comme l'Explorateur reste où il est ; sinon, comme avant, on
+// ouvre dest.
+func (s *Server) afterMove(w http.ResponseWriter, r *http.Request, dest string) {
+	if r.FormValue("then") == "stay" && s.Features.Enabled(features.FolderDragDrop) {
+		w.Header().Set("HX-Refresh", "true")
+	} else {
+		w.Header().Set("HX-Redirect", folderURL(dest))
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -156,8 +169,7 @@ func (s *Server) handleDocumentsMove(w http.ResponseWriter, r *http.Request) {
 		templates.FolderMessage("Déplacement incomplet : "+err.Error()).Render(r.Context(), w)
 		return
 	}
-	w.Header().Set("HX-Redirect", folderURL(folder))
-	w.WriteHeader(http.StatusOK)
+	s.afterMove(w, r, folder)
 }
 
 // handleDocumentFolder range un document depuis sa fiche.
@@ -273,6 +285,7 @@ func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 			v.Subfolders[i].Children = nil
 		}
 		v.Options = folderOptions(tree)
+		v.DragDrop = s.Features.Enabled(features.FolderDragDrop)
 
 		switch {
 		case v.Searching && (filters.Scope == "all" || folderID == ""):
@@ -316,7 +329,7 @@ func (s *Server) handleDocuments(w http.ResponseWriter, r *http.Request) {
 func buildFolderNodes(tree *webapp.FolderTree, parent string, counts map[string]int, open map[string]bool, current string) []templates.FolderNode {
 	var out []templates.FolderNode
 	for _, f := range tree.Children(parent) {
-		n := templates.FolderNode{ID: f.ID, Name: f.Name, Open: open[f.ID], Current: f.ID == current && current != ""}
+		n := templates.FolderNode{ID: f.ID, Parent: parent, Name: f.Name, Open: open[f.ID], Current: f.ID == current && current != ""}
 		for _, d := range tree.Descendants(f.ID) {
 			n.Count += counts[d]
 		}

@@ -305,3 +305,19 @@ plus d'onglet, `/admin/map` en 404.
 **Dernière vérification** : jamais
 **Notes** : la carte est gardée tant que le dépôt ne change pas ; après un
 déploiement, la première visite la reconstruit (moins d'une seconde).
+
+### REC-29 — Glisser-déposer dans Documents
+**Geste** : sur l'instance de test, allumer l'option « Glisser-déposer dans
+Documents » (Admin › Fonctionnalités). Dans Documents, glisser un dossier
+sur un autre dans l'arbre, puis sur « 🏠 Racine », puis un dossier sur son
+propre sous-dossier (tuile ou fil d'Ariane) ; cocher deux documents et les
+glisser sur un dossier ; glisser une carte non cochée seule.
+**Attendu** : déplacements faits, la page courante se recharge (on reste
+où l'on est) ; refus « … lui-même … » affiché au-dessus de la grille ;
+chaque déplacement apparaît dans l'onglet Activité. Un clic sans glisser
+ouvre toujours le dossier ; glisser ne replie ni ne déplie l'arbre. Option
+éteinte : ni curseur « main », ni glisser.
+**Dernière vérification** : jamais
+**Notes** : un refus peut s'afficher hors écran si l'arbre est long
+(`#folder-message`, au-dessus de la grille). Au doigt (iPhone), le glisser
+n'est pas pris en charge : les menus « ↪ Déplacer » restent.
