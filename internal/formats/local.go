@@ -261,8 +261,7 @@ var convEnv = &safecmd.Allow{
 // convCommand : un outil de conversion dans son propre groupe (tué au
 // délai), environnement sur liste blanche (ni URI MongoDB ni secret) et,
 // avec Sandbox, enfermé (SEC-13) : sans réseau, ~/.jarvis et les autres
-// secrets masqués, seuls work et writable en écriture, le dossier de src
-// en lecture.
+// secrets masqués, seuls work et writable en écriture, src seul en lecture.
 func (c *LocalConverter) convCommand(ctx context.Context, work, src string, writable []string, bin string, args ...string) (*exec.Cmd, error) {
 	cmd := safecmd.Command(ctx, bin, args...)
 	cmd.Env = safecmd.Env(os.Environ(), convEnv)
@@ -276,8 +275,11 @@ func (c *LocalConverter) convCommand(ctx context.Context, work, src string, writ
 		Network:  sandbox.None,
 		Chdir:    work,
 	}
-	if dir := filepath.Dir(src); src != "" && !within(dir, work) {
-		abs, err := filepath.Abs(dir)
+	// Le fichier seul, jamais son dossier : un original posé dans /tmp
+	// rendrait /tmp en lecture seule (LibreOffice ne démarre plus) et
+	// montrerait à l'outil tout ce qui s'y trouve.
+	if src != "" && !within(src, work) {
+		abs, err := filepath.Abs(src)
 		if err != nil {
 			return nil, fmt.Errorf("formats: %w", err)
 		}

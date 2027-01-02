@@ -84,7 +84,12 @@ func runHelper(t *testing.T, s *Sandbox, p Policy, mode, arg string) error {
 
 func TestReal_HiddenJarvisUnreadable(t *testing.T) {
 	s := realSandbox(t)
-	home := t.TempDir()
+	// Hors de /tmp, que le bac à sable remplace : le témoin n'y lirait rien.
+	home, err := os.MkdirTemp("/var/tmp", "jarvis-sandbox-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
 	secret := filepath.Join(home, ".jarvis", "secret.key")
 	os.MkdirAll(filepath.Dir(secret), 0o700)
 	os.WriteFile(secret, []byte("secret"), 0o600)

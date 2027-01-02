@@ -38,7 +38,7 @@ func TestLocalConverter_SofficeRunsInSandboxWithoutNetwork(t *testing.T) {
 	if !sandboxtest.Has(a, "--bind", profile, profile) {
 		t.Errorf("profil non inscriptible : %q", a)
 	}
-	if !sandboxtest.Has(a, "--ro-bind", filepath.Dir(src), filepath.Dir(src)) {
+	if !sandboxtest.Has(a, "--ro-bind", src, src) || sandboxtest.Has(a, "--ro-bind", filepath.Dir(src), filepath.Dir(src)) {
 		t.Errorf("dossier source non lisible : %q", a)
 	}
 	work := ""
