@@ -84,6 +84,9 @@ func TestUserPages_ContentInsideContainer(t *testing.T) {
 	if c := firstContentClass(t, getFrom(newCamerasServer(t), "/cameras", "100.119.126.105:1").Body.String()); !hasAnyClass(c, containers...) {
 		t.Errorf("/cameras : contenu hors conteneur (classe %q)", c)
 	}
+	if c := firstContentClass(t, getFrom(newNetworkServer(t), "/network", "100.119.126.105:1").Body.String()); !hasAnyClass(c, containers...) {
+		t.Errorf("/network : contenu hors conteneur (classe %q)", c)
+	}
 	cs, _, _ := newChangesetServer(t)
 	check(cs, "/changes")
 }

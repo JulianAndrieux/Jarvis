@@ -143,6 +143,7 @@ relecture visuelle ne tourne qu'après une relecture du code favorable
 | `internal/sandbox` | Bac à sable bubblewrap (Linux, sans root) du code des tickets et des conversions : nouvel espace de PID, racine en lecture seule, `~/.jarvis` et autres secrets masqués, réseau coupé au choix ; `--sandbox=auto\|on\|off` (SEC-17, SEC-13) | — |
 | `internal/sandbox/sandboxtest` | Faux bubblewrap pour les tests des autres paquets (note ses arguments, lance la commande) | — |
 | `internal/appicon` | Icônes de l'application web installable, dessinées en Go | — |
+| `internal/netwatch` | Surveillance du réseau Tailscale en lecture seule : constats, alertes sur ce qui change | — |
 | `internal/cameras` | Relais d'une liste fermée de flux go2rtc (image fixe, HLS) | — |
 
 **Intelligence artificielle**
@@ -262,6 +263,7 @@ Routes principales (toutes dans `cmd/jarvisapp`) :
   historique), `/assistant/{id}` (+ `thread`, `messages`, modifications à
   valider), réglages, `/assistant/schedules…`.
 - Marchés : `/markets`, `/markets/{slug}` (+ suivre, note).
+- Réseau (option, propriétaire) : `/network`, `/network/check`.
 - Caméras : `/cameras`, `/cameras/{name}/…`.
 - Tickets : `/tickets`, `/tickets/{id}` et ses actions (analyser,
   valider, développer, accepter, annuler, reprendre, ressusciter, pousser,
@@ -474,6 +476,7 @@ Flags principaux de `jarvisapp` (liste complète : `jarvisapp -h`) :
 | Tickets | `--ticket-default-agent`, `--ticket-autopilot`, `--ticket-pickup`, `--ticket-auto-retry`, `--ticket-auto-push`, `--agent-dev`, `--agent-review`, `--visual-review`, `--deploy`, `--claude-bin`, `--claude-timeout` |
 | Marchés | `--polymarket`, `--collect`, `--news-feeds`, `--gdelt-url`, `--collect-tags` |
 | Sauvegarde | `--backup`, `--backup-time`, `--backup-keep`, `--backup-upload-cmd` |
+| Réseau Tailscale | option « Onglet Réseau » (Admin > Fonctionnalités), `--network-interval`, `--network-state`, `--tailscale-bin` |
 | Caméras | `--cameras-url` |
 | Supervision | `--monitor`, `--monitor-interval`, `--availability-file`, `--atlas-quota-mb`, `--nvidia-smi` |
 

@@ -284,3 +284,12 @@ chemin (`/api/oauth/profile`), l'en-tête `anthropic-beta` et les champs
 `account.uuid` / `organization.uuid` ne sont confirmés qu'ici. En cas
 d'avertissement, ne pas assouplir vers une acceptation : corriger le
 format lu.
+
+### REC-27 — Surveillance du réseau Tailscale
+**Geste** : option « Onglet Réseau » allumée, ouvrir l'onglet Réseau et comparer à
+la console Tailscale ; puis ajouter un appareil au réseau.
+**Attendu** : mêmes appareils et mêmes expirations ; une seule
+notification « Nouvel appareil dans ton réseau » en 5 minutes au plus.
+**Dernière vérification** : 2027-01-02
+**Notes** : instance de test, vrai réseau ; nouvel appareil simulé en le
+retirant des appareils déjà connus.

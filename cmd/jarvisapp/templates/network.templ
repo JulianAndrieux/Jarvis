@@ -1,0 +1,89 @@
+package templates
+
+import (
+	"github.com/JulianAndrieux/Jarvis/internal/netwatch"
+	"strings"
+	"time"
+)
+
+// NetworkPage : l'état du réseau Tailscale, en lecture seule.
+templ NetworkPage(s netwatch.Status) {
+	@Layout("Réseau", "network") {
+		<style>
+			/* « html » : plus précis que la bordure de .card des thèmes. */
+			html .card.net-find { border-left: 4px solid var(--border); }
+			html .card.net-find.net-critical { border-left-color: var(--danger); }
+			html .card.net-find.net-warning { border-left-color: var(--warn); }
+			.net-find p { margin: .35rem 0 0; }
+			.net-head { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
+			.net-table { overflow-x: auto; }
+			.net-table table { width: 100%; }
+			.net-table th, .net-table td { white-space: nowrap; }
+			@media (max-width: 700px) {
+				.net-table thead { display: none; }
+				.net-table tr { display: block; padding: .6rem 0; border-bottom: 1px solid var(--border); }
+				.net-table td { display: block; border: 0; padding: .1rem 0; white-space: normal; }
+				.net-table td[data-l]::before { content: attr(data-l) " : "; color: var(--muted); }
+				.net-table td:empty { display: none; }
+			}
+		</style>
+		<div class="page-wide">
+			<div class="page-title net-head">
+				<h2>Réseau Tailscale</h2>
+				<form method="post" action="/network/check"><button type="submit">Vérifier maintenant</button></form>
+			</div>
+			if s.Err != "" {
+				<p class="error">La dernière lecture de Tailscale a échoué : ce qui suit peut être dépassé. { s.Err }</p>
+			}
+			{{ summary, todo := netSummary(s) }}
+			if s.Err == "" || !s.CheckedAt.IsZero() {
+				<p class={ templ.KV("warn-box", todo), templ.KV("ok-box", !todo && !s.CheckedAt.IsZero()) }>{ summary }</p>
+			}
+			for _, f := range s.Findings {
+				<div class={ "card", "net-find", netLevelClass(f.Level) }>
+					<div class="net-head"><strong>{ f.Title }</strong><span class="muted">{ f.Level.Label() }</span></div>
+					if f.Detail != "" {
+						<p>{ f.Detail }</p>
+					}
+					if f.Fix != "" {
+						<p class="muted">{ f.Fix }</p>
+					}
+				</div>
+			}
+			if len(s.Snapshot.Devices) > 0 {
+				<div class="card net-table">
+					<h3>Appareils</h3>
+					<table>
+						<thead><tr><th>Nom</th><th>Système</th><th>Vu</th><th>Ajouté le</th><th>Accès jusqu'au</th><th>Donne accès à</th></tr></thead>
+						<tbody>
+							for _, d := range s.Snapshot.Devices {
+								<tr>
+									<td>
+										<strong>{ d.Name }</strong>
+										if d.Self {
+											<span class="muted">(ce PC)</span>
+										}
+										if netNew(d, time.Now()) {
+											<span class="badge badge-interface">nouveau</span>
+										}
+										<br/><small class="muted">{ d.Address }</small>
+									</td>
+									<td data-l="Système">{ d.OS }</td>
+									<td data-l="Vu">{ netSeen(d) }</td>
+									<td data-l="Ajouté le">{ netDay(d.Created) }</td>
+									<td data-l="Accès jusqu'au">{ netExpiry(d) }</td>
+									<td data-l="Donne accès à">{ strings.Join(d.Routes, ", ") }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			<p class="muted">
+				Dernière vérification : { netWhen(s.CheckedAt) }. Jarvis lit Tailscale et te prévient ; il ne change jamais rien.
+				Il ne voit pas d'ici les règles d'accès, ni ce que tes autres appareils publient.
+				<a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Console Tailscale</a>
+			</p>
+		</div>
+	}
+}

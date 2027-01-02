@@ -12,6 +12,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/backup"
 	"github.com/JulianAndrieux/Jarvis/internal/calendar"
 	"github.com/JulianAndrieux/Jarvis/internal/collect"
+	"github.com/JulianAndrieux/Jarvis/internal/netwatch"
 	"github.com/JulianAndrieux/Jarvis/internal/news"
 	"github.com/JulianAndrieux/Jarvis/internal/polymarket"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
@@ -33,6 +34,13 @@ type httpFlags struct {
 	AuthConfig, CamerasURL        string
 	ModuleDir                     string
 	FeaturesFile                  string
+}
+
+// networkFlags : surveillance du réseau Tailscale (onglet Réseau, allumé
+// dans Admin > Fonctionnalités).
+type networkFlags struct {
+	Bin, State string
+	Interval   time.Duration
 }
 
 type modelFlags struct {
@@ -174,6 +182,7 @@ type appFlags struct {
 	Monitor   monitorFlags
 	Sandbox   sandboxFlags
 	Log       logFlags
+	Network   networkFlags
 }
 
 // logFlags : le journal (audit QUA-09).
@@ -230,6 +239,9 @@ func registerFlags(fs *flag.FlagSet) *appFlags {
 	fs.StringVar(&db.Projects, "projects-collection", "projects", "Collection MongoDB des projets (onglet Projets)")
 	fs.StringVar(&db.ProjectLinks, "project-links-collection", "project_links", "Collection MongoDB des éléments rattachés aux projets")
 	fs.StringVar(&db.Markets, "markets-collection", "market_watches", "Collection MongoDB des marchés Polymarket suivis (onglet Marchés)")
+	fs.StringVar(&f.Network.Bin, "tailscale-bin", "", "Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)")
+	fs.StringVar(&f.Network.State, "network-state", defaultNetworkState(), "Appareils et constats déjà signalés — fichier local 0600 ; vide = en mémoire")
+	fs.DurationVar(&f.Network.Interval, "network-interval", netwatch.DefaultInterval, "Intervalle des lectures du réseau Tailscale")
 	fs.BoolVar(&h.TailnetOnly, "tailnet-only", true, "Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local")
 	fs.StringVar(&h.CamerasURL, "cameras-url", "http://127.0.0.1:1984", "Onglet Caméras : adresse locale de go2rtc (vide = désactivé)")
 	fs.BoolVar(&mk.Polymarket, "polymarket", true, "Onglet Marchés : lecture de l'API publique de Polymarket (jalon 53, exception réseau n° 7) ; false = aucune requête vers Polymarket")

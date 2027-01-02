@@ -427,6 +427,16 @@ entrée de quelques lignes par ticket récent ; le détail va dans
 `docs/jalons.md` (norme `claudemd_norm_test.go` : 12 lignes par entrée, 700
 lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
 
+- **Onglet Réseau (surveillance de Tailscale) : fait (02/01/2027).**
+  - `internal/netwatch` ne fait que **lire** (`readOnlyCommands`, norme) :
+    décision de l'utilisateur, tant que Jarvis s'ouvre sans connexion un
+    intrus s'en servirait pour s'ouvrir le réseau. Lecture partielle =
+    erreur, jamais « tout va bien ».
+  - Option `features.Network` : éteinte, rien n'est lu ; allumée, la
+    première lecture suit en quelques secondes, sans redémarrage.
+  - Reste : règles d'accès et journal par l'API (clé en lecture seule à
+    créer par l'utilisateur), puis connexion Google, puis point de sortie.
+
 - **Ticket « Audit 18 — CLAUDE.md court, historique dans `docs/jalons.md` [QUA-06] » : fait.**
   - Historique déplacé tel quel dans `docs/jalons.md` ; CLAUDE.md garde
     contexte, contraintes, exceptions et règles en vigueur ; la page

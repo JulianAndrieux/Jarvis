@@ -67,6 +67,9 @@ func requiresOwner(p string) bool {
 		return true
 	case p == "/tickets" || strings.HasPrefix(p, "/tickets/"):
 		return true
+	case p == "/network" || strings.HasPrefix(p, "/network/"):
+		// La carte du réseau et de ses points faibles.
+		return true
 	case p == "/emails/settings" || p == "/emails/sync":
 		// La boîte mail est celle de l'instance : un membre pourrait sinon
 		// la remplacer, ou faire partir le mot de passe enregistré vers son

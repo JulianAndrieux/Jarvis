@@ -41,6 +41,7 @@ import (
 	"github.com/JulianAndrieux/Jarvis/internal/formats"
 	"github.com/JulianAndrieux/Jarvis/internal/googleauth"
 	"github.com/JulianAndrieux/Jarvis/internal/mail"
+	"github.com/JulianAndrieux/Jarvis/internal/netwatch"
 	"github.com/JulianAndrieux/Jarvis/internal/notes"
 	"github.com/JulianAndrieux/Jarvis/internal/notify"
 	"github.com/JulianAndrieux/Jarvis/internal/projectinfo"
@@ -62,6 +63,8 @@ import (
 // interne (aucune dépendance croisée entre elles) — seule la présentation
 // (nav, layout) est commune.
 type Server struct {
+	// Network : surveillance de Tailscale (nil = onglet désactivé).
+	Network *netwatch.Watcher
 	// Cameras : flux des caméras de la maison (nil = onglet désactivé).
 	Cameras *cameras.Client
 	// Features : options d'activation (nil = toutes éteintes).
@@ -243,6 +246,7 @@ func (s *Server) Routes() chi.Router {
 	// (ou est renvoyée vers la connexion). C'est le seul endroit où une
 	// portée entre dans l'application.
 	r.Use(s.withScope)
+	r.Use(s.withNetworkTab)
 
 	s.authRoutes(r)
 	s.pwaRoutes(r)
@@ -291,6 +295,7 @@ func (s *Server) Routes() chi.Router {
 	s.calendarRoutes(r)
 	s.marketRoutes(r)
 	s.cameraRoutes(r)
+	s.networkRoutes(r)
 	s.assistantRoutes(r)
 	s.shortcutsRoutes(r)
 	r.Get("/sidebar", s.handleSidebar)

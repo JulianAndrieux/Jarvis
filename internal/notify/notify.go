@@ -83,6 +83,9 @@ const (
 	// KindSecurityCritical : l'agent sécurité a trouvé une faille critique
 	// nouvelle (réservée au propriétaire).
 	KindSecurityCritical Kind = "security_critical"
+	// KindNetworkAlert : la surveillance du réseau Tailscale a vu du
+	// nouveau (réservée au propriétaire).
+	KindNetworkAlert Kind = "network_alert"
 )
 
 // Category : la catégorie d'un genre d'événement.
@@ -96,7 +99,7 @@ func (k Kind) Category() Category {
 		return CatTickets
 	case KindScheduleReady, KindScheduleFailed:
 		return CatSchedules
-	case KindSecurityCritical:
+	case KindSecurityCritical, KindNetworkAlert:
 		return CatSecurity
 	}
 	return ""

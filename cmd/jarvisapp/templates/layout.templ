@@ -813,6 +813,9 @@ templ Layout(title string, active string) {
 						<a href="/documents" class={ templ.KV("active", active == "documents") }><span class="nav-icon">📄</span>Documents</a>
 						<a href="/markets" class={ templ.KV("active", active == "markets") }><span class="nav-icon">📈</span>Marchés</a>
 						<a href="/cameras" class={ templ.KV("active", active == "cameras") }><span class="nav-icon">📷</span>Caméras</a>
+						if hasNetworkTab(ctx) {
+							<a href="/network" class={ templ.KV("active", active == "network") }><span class="nav-icon">🛡</span>Réseau</a>
+						}
 						<a href="/tickets" class={ templ.KV("active", active == "tickets") }><span class="nav-icon">🎫</span>Tickets</a>
 						<a href="/import" class={ templ.KV("active", active == "upload") }><span class="nav-icon">⬆️</span>Importer</a>
 						<a href="/notifications" class={ templ.KV("active", active == "notifications") }><span class="nav-icon">🔔</span>Notifications</a>

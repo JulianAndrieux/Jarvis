@@ -172,6 +172,10 @@
     	Supervision de la machine (charge, disponibilité, tailles) dans Admin › Supervision (default true)
   -monitor-interval duration
     	Intervalle des mesures de charge de la machine (default 15s)
+  -network-interval duration
+    	Intervalle des lectures du réseau Tailscale (default 5m0s)
+  -network-state string
+    	Appareils et constats déjà signalés — fichier local 0600 ; vide = en mémoire (default "/home/jarvis-test/.jarvis/network-watch.json")
   -news-feeds string
     	Flux RSS/Atom relevés (Nom=https://…, séparés par des virgules) ; vide : aucun (default "Federal Reserve=https://www.federalreserve.gov/feeds/press_all.xml,BCE=https://www.ecb.europa.eu/rss/press.html,BBC World=https://feeds.bbci.co.uk/news/world/rss.xml,Guardian World=https://www.theguardian.com/world/rss,NYT Politics=https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml,Politico=https://rss.politico.com/politics-news.xml,Le Monde International=https://www.lemonde.fr/international/rss_full.xml,CoinDesk=https://www.coindesk.com/arc/outboundfeeds/rss/,Cointelegraph=https://cointelegraph.com/rss")
   -notes-collection string
@@ -218,6 +222,8 @@
     	État de l'agent sécurité (dernier commit audité, constats) — fichier local 0600 ; vide = en mémoire, chaque redémarrage refait un audit complet (default "/home/jarvis-test/.jarvis/security-audit.json")
   -tailnet-only
     	Ne répondre qu'à Tailscale et à la machine elle-même, jamais au réseau local (default true)
+  -tailscale-bin string
+    	Client Tailscale en ligne de commande ; vide = recherché (Linux, Windows vu de WSL, macOS)
   -tasks-collection string
     	Collection MongoDB des tâches (section À faire de la page Notes) (default "tasks")
   -ticket-auto-push

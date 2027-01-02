@@ -36,7 +36,13 @@ type Feature struct {
 //  3. un test éteinte (comportement d'avant) et un test allumée.
 //
 // Une fois allumée en prod et stable, retirer l'entrée et la condition.
-var declared = []Feature{}
+var declared = []Feature{
+	{ID: Network, Name: "Onglet Réseau", Since: "02/01/2027",
+		Description: "Surveille ton réseau Tailscale en lecture seule : appareils, points à corriger, et une notification quand un appareil arrive ou qu'une protection tombe."},
+}
+
+// Network : surveillance du réseau Tailscale (internal/netwatch).
+const Network = "reseau"
 
 // Declared rend les fonctionnalités connues de cette version.
 func Declared() []Feature { return append([]Feature(nil), declared...) }

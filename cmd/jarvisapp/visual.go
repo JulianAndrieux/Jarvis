@@ -72,6 +72,8 @@ func withCheckIsolation(site checkTarget, overrides map[string]string) map[strin
 	overrides["security-audit"] = "false"
 	overrides["security-audit-state"] = ""
 	overrides["mail-config"] = ""
+	// Réseau : éteint (features-file vide) et aucun état écrit.
+	overrides["network-state"] = ""
 	// Agendas (ticket « Agenda ») : jamais téléchargés depuis une instance
 	// de contrôle.
 	overrides["calendar-config"] = ""

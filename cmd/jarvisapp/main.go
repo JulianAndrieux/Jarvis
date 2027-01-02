@@ -213,6 +213,7 @@ func run(f *appFlags) error {
 	if err != nil {
 		return err
 	}
+	lc.Go("réseau", wireNetwork(srv, f.Network, notifier, hasAuth).Run)
 	// Audit SEC-05 : posé avant le règlement d'un déploiement, la reprise
 	// des orphelins et la relève (plus bas).
 	for _, line := range applyDeployHold(tw.Manager, hasAuth, home, f.Tickets.Autopilot, f.Tickets.AutoPush) {
