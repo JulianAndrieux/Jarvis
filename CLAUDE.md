@@ -414,6 +414,9 @@ En cas de contradiction avec l'historique, cette section fait foi.
   démarrage (jalon 57). `jobs` et `jobs_files.*` restent en local
   seulement (`--db-local-only`) : **ne jamais les passer à `Mirror`
   depuis Atlas, il supprimerait la bibliothèque** (30/12/2026).
+- Instance de test : portable dédié du tailnet, même `main`, base et modèles
+  à lui, données fictives, sans Atlas, mail, GitHub ni tickets ; mise à jour
+  par `scripts/test_deploy.sh` (`docs/instance-de-test.md`).
 - Serveur actuel : Linux (WSL2) sous systemd. LibreOffice et
   `heif-convert` installés hors apt (`~/.local/opt/libreoffice`, lanceurs
   dans `~/go/bin`), pas mis à jour par apt (30/12/2026).
@@ -562,6 +565,13 @@ lignes en tout). Reste à valider en conditions réelles : `docs/recette.md`.
     sans poids ; un `MultiReviewer` vide n'accepte rien.
   - Tests : `TestMultiReviewer_StopsAfterFailure`,
     `TestManager_FailedCodeReviewNeverAutoDeploys`.
+- **Ticket « Fonctionnalités et instance de test » (02/01/2027) : fait.**
+  - `internal/features` et Admin > Fonctionnalités : nouveautés éteintes par
+    défaut, réglage par machine, sans redémarrage ; norme sur les options.
+  - Machine de test (`docs/instance-de-test.md`, `scripts/test_deploy.sh`).
+  - Schéma d'Architecture : machine de test (joignable, version),
+    fonctionnalités allumées, systemd au lieu du lanceur sous Linux, base
+    locale quand `MONGO_URI` désigne la machine.
 
 ## Décisions tranchées
 - Granularité des résultats : **un JSON par page**, plus la vue fusionnée
